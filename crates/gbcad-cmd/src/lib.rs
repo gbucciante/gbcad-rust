@@ -463,7 +463,7 @@ impl Engine {
         if d.constraints.is_empty() {
             return vec![];
         }
-        let mut ids: Vec<EntityId> = d.constraints.iter().flat_map(|c| std::iter::once(c.a.ent).chain(c.b.map(|b| b.ent))).collect();
+        let mut ids: Vec<EntityId> = d.constraints.iter().flat_map(|c| c.refs().map(|r| r.ent).collect::<Vec<_>>()).collect();
         ids.sort_unstable();
         ids.dedup();
         ids.into_iter().filter_map(|id| d.get(id).map(|e| (id, e.geom.clone()))).collect()

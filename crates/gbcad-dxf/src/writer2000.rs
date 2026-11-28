@@ -321,7 +321,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 3);
+    table(&mut body, "APPID", &t_appid, 4);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
@@ -333,6 +333,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_ANNO");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD_CON");
     body.p(70, 0);
     body.p(0, "ENDTAB");
 
@@ -837,6 +841,37 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
     if e.props.annotative && matches!(e.geom, Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. }) {
         b.p(1001, "GBCAD_ANNO");
         b.p(1070, 1);
+    }
+    // vincoli: l'oggetto porta il suo numero e i vincoli di cui è il primo riferimento
+    let cons = &ctx.doc.constraints;
+    if e.id != 0 && cons.iter().any(|c| c.refs().any(|r| r.ent == e.id)) && matches!(e.geom, Geom::Line { .. } | Geom::Polyline { .. } | Geom::Circle { .. } | Geom::Arc { .. } | Geom::Point { .. }) {
+        b.p(1001, "GBCAD_CON");
+        b.p(1071, e.id);
+        for c in cons.iter().filter(|c| c.a.ent == e.id) {
+            b.p(1002, "{");
+            b.p(1000, c.kind.key());
+            for r in [Some(c.a), c.b, c.c] {
+                match r {
+                    Some(r) => {
+                        b.p(1071, r.ent);
+                        b.p(1070, r.seg as i32);
+                        b.p(1070, r.vtx.map(|v| v as i32).unwrap_or(-1));
+                    }
+                    None => {
+                        b.p(1071, 0);
+                        b.p(1070, 0);
+                        b.p(1070, -1);
+                    }
+                }
+            }
+            if let Some(v) = c.value {
+                b.f(1040, v);
+            }
+            if !c.name.is_empty() {
+                b.p(1000, &c.name);
+            }
+            b.p(1002, "}");
+        }
     }
 }
 

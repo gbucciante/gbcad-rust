@@ -875,3 +875,101 @@ fn strumenti_testo() {
     assert!(pos("B").x.abs() < 1e-6 && pos("B").y > -50.0);
     assert!(pos("A").x < 0.0 && pos("C").x > 0.0);
 }
+
+#[test]
+fn vincoli_tangente_collineare_simmetrico_dimensionali() {
+    let mut e = eng();
+    // tangente: il cerchio si avvicina alla linea
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    type_all(&mut e, &["C", "50,20", "10"]);
+    let (l, c) = (e.st.doc.model[0].id, e.st.doc.model[1].id);
+    e.submit("GCTANGENTE");
+    e.click(p2(10.0, 0.0), Some(l));
+    e.click(p2(50.0, 30.0), Some(c));
+    match e.st.doc.get(c).unwrap().geom {
+        Geom::Circle { c: cc, r } => assert!((cc.y - r).abs() < 1e-6, "{cc:?}"),
+        _ => panic!(),
+    }
+    // raggio dimensionale: il cerchio diventa di raggio 15 e resta tangente
+    e.submit("DCRAGGIO");
+    e.click(p2(60.0, 10.0), Some(c));
+    e.submit("15");
+    match e.st.doc.get(c).unwrap().geom {
+        Geom::Circle { c: cc, r } => {
+            assert!((r - 15.0).abs() < 1e-6);
+            assert!((cc.y - 15.0).abs() < 1e-6);
+        }
+        _ => panic!(),
+    }
+    // collineare
+    type_all(&mut e, &["L", "0,50", "40,50", ""]);
+    type_all(&mut e, &["L", "60,55", "90,58", ""]);
+    let (a, b) = (e.st.doc.model[2].id, e.st.doc.model[3].id);
+    e.submit("GCCOLLINEARE");
+    e.click(p2(20.0, 50.0), Some(a));
+    e.click(p2(70.0, 56.0), Some(b));
+    match e.st.doc.get(b).unwrap().geom {
+        Geom::Line { a, b } => assert!(a.y.abs() - 50.0 < 1e-6 && (b.y - 50.0).abs() < 1e-6),
+        _ => panic!(),
+    }
+    // distanza allineata sulla lunghezza di un lato (Invio al secondo punto)
+    e.submit("DCALLINEATO");
+    e.click(p2(1.0, 50.0), Some(a));
+    e.enter();
+    e.submit("25");
+    match e.st.doc.get(a).unwrap().geom {
+        Geom::Line { a, b } => assert!((a.dist(b) - 25.0).abs() < 1e-6),
+        _ => panic!(),
+    }
+    let name = e.st.doc.constraints.iter().find(|c| c.kind == gbcad_core::constraint::ConKind::Distance).unwrap().name.clone();
+    assert_eq!(name, "d1");
+    // PARAMETRI: d1 = 30
+    type_all(&mut e, &["PARAMETRI", "d1", "30"]);
+    match e.st.doc.get(a).unwrap().geom {
+        Geom::Line { a, b } => assert!((a.dist(b) - 30.0).abs() < 1e-6),
+        _ => panic!(),
+    }
+    // simmetrico: il secondo punto si specchia rispetto all'asse verticale x=200
+    type_all(&mut e, &["L", "200,-50", "200,50", ""]);
+    type_all(&mut e, &["PO", "180,10", ""]);
+    type_all(&mut e, &["PO", "215,14", ""]);
+    assert!(e.is_idle());
+    let n = e.st.doc.model.len();
+    let (ax, p1, p2_) = (e.st.doc.model[n - 3].id, e.st.doc.model[n - 2].id, e.st.doc.model[n - 1].id);
+    e.submit("GCSIMMETRICO");
+    e.click(p2(180.0, 10.0), Some(p1));
+    e.click(p2(215.0, 14.0), Some(p2_));
+    e.click(p2(200.0, 0.0), Some(ax));
+    match e.st.doc.get(p2_).unwrap().geom {
+        Geom::Point { p, .. } => assert!(p.approx_eq(p2(220.0, 10.0), 1e-6), "{p:?} {:?}", e.st.log.iter().rev().take(6).collect::<Vec<_>>()),
+        _ => panic!(),
+    }
+    // angolo di 30° fra due linee
+    type_all(&mut e, &["L", "0,-100", "50,-100", ""]);
+    type_all(&mut e, &["L", "0,-100", "30,-60", ""]);
+    let n = e.st.doc.model.len();
+    let (l1, l2) = (e.st.doc.model[n - 2].id, e.st.doc.model[n - 1].id);
+    e.submit("DCANGOLARE");
+    e.click(p2(40.0, -100.0), Some(l1));
+    e.click(p2(15.0, -80.0), Some(l2));
+    e.submit("30");
+    match e.st.doc.get(l2).unwrap().geom {
+        Geom::Line { a, b } => assert!(((b - a).angle().to_degrees() - 30.0).abs() < 1e-4, "{:?}", (b - a).angle().to_degrees()),
+        _ => panic!(),
+    }
+}
+
+#[test]
+fn autovincola_un_rettangolo() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "40,20"]);
+    type_all(&mut e, &["L", "40,0", "60,0", ""]);
+    e.submit("AUTOVINCOLA");
+    e.submit("T");
+    e.enter();
+    use gbcad_core::constraint::ConKind;
+    let count = |k: ConKind| e.st.doc.constraints.iter().filter(|c| c.kind == k).count();
+    // il rettangolo: 2 orizzontali e 2 verticali; la linea: 1 orizzontale
+    assert_eq!(count(ConKind::Horizontal), 3);
+    assert_eq!(count(ConKind::Vertical), 2);
+}

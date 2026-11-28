@@ -1085,7 +1085,26 @@ impl App {
                                 });
                                 rb::column(ui, |ui| {
                                     sm(ui, &mut g2, "gcconcentric", "Concentrico", "Vincolo concentrico (GCCONCENTRICO)");
+                                    sm(ui, &mut g2, "gctangent", "Tangente", "Vincolo tangente (GCTANGENTE)");
+                                    sm(ui, &mut g2, "gccollinear", "Collineare", "Vincolo collineare (GCCOLLINEARE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcsymmetric", "Simmetrico", "Vincolo simmetrico rispetto a una linea (GCSIMMETRICO)");
                                     sm(ui, &mut g2, "constraintbar", "Mostra/Nascondi", "Barre dei vincoli (VINCBARRE)");
+                                });
+                                b(ui, "autoconstrain", "Autovincola", "Vincoli automatici sugli oggetti selezionati (AUTOVINCOLA)");
+                            });
+                            rb::panel(ui, "Dimensionale", |ui| {
+                                b(ui, "dcaligned", "Allineato", "Vincolo di distanza fra due punti (DCALLINEATO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dchorizontal", "Orizzontale", "Distanza orizzontale (DCORIZZONTALE)");
+                                    sm(ui, &mut g2, "dcvertical", "Verticale", "Distanza verticale (DCVERTICALE)");
+                                    sm(ui, &mut g2, "dcangular", "Angolare", "Angolo fra due linee (DCANGOLARE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dcradius", "Raggio", "Raggio di un cerchio o arco (DCRAGGIO)");
+                                    sm(ui, &mut g2, "dcdiameter", "Diametro", "Diametro di un cerchio o arco (DCDIAMETRO)");
+                                    sm(ui, &mut g2, "dcedit", "Parametri", "Cambia il valore di d1, ang1… (PARAMETRI)");
                                 });
                             });
                             rb::panel(ui, "Gestisci", |ui| {

@@ -793,6 +793,72 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "textchars" => {
             p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "+ab", egui::FontId::proportional(s * 0.32), G);
         }
+        "gctangent" => {
+            circ(0.5, 0.42, 0.25, G);
+            ln((0.08, 0.67), (0.92, 0.67), Y);
+        }
+        "gccollinear" => {
+            ln((0.08, 0.8), (0.45, 0.55), G);
+            ln((0.55, 0.48), (0.92, 0.22), Y);
+            for k in 0..4 {
+                let t = 0.25 * k as f32;
+                grip(0.08 + 0.84 * t, 0.8 - 0.58 * t, Color32::from_gray(110));
+            }
+        }
+        "gcsymmetric" => {
+            for k in 0..6 {
+                let y = 0.1 + 0.14 * k as f32;
+                ln((0.5, y), (0.5, y + 0.08), Color32::from_gray(150));
+            }
+            pl(&[(0.12, 0.75), (0.3, 0.3), (0.4, 0.6)], G);
+            pl(&[(0.88, 0.75), (0.7, 0.3), (0.6, 0.6)], Y);
+        }
+        "autoconstrain" => {
+            poly(&[(0.15, 0.3), (0.75, 0.3), (0.75, 0.85), (0.15, 0.85)], G);
+            p.rect_filled(Rect::from_center_size(q(0.15, 0.3), Vec2::splat(s * 0.12)), 0.0, Color32::from_rgb(120, 200, 255));
+            p.rect_filled(Rect::from_center_size(q(0.75, 0.85), Vec2::splat(s * 0.12)), 0.0, Color32::from_rgb(120, 200, 255));
+            fill(&[(0.7, 0.05), (0.95, 0.05), (0.82, 0.25)], Y);
+        }
+        "dcaligned" | "dchorizontal" | "dcvertical" => {
+            let c = Color32::from_rgb(90, 170, 255);
+            match id {
+                "dcvertical" => {
+                    ln((0.3, 0.15), (0.3, 0.85), G);
+                    arrow((0.7, 0.5), (0.7, 0.15), c);
+                    arrow((0.7, 0.5), (0.7, 0.85), c);
+                }
+                "dchorizontal" => {
+                    ln((0.15, 0.75), (0.85, 0.75), G);
+                    arrow((0.5, 0.35), (0.15, 0.35), c);
+                    arrow((0.5, 0.35), (0.85, 0.35), c);
+                }
+                _ => {
+                    ln((0.15, 0.85), (0.8, 0.35), G);
+                    arrow((0.38, 0.4), (0.12, 0.6), c);
+                    arrow((0.38, 0.4), (0.65, 0.18), c);
+                }
+            }
+            p.text(q(0.55, 0.6), egui::Align2::CENTER_CENTER, "d1", egui::FontId::proportional(s * 0.24), c);
+        }
+        "dcangular" => {
+            let c = Color32::from_rgb(90, 170, 255);
+            ln((0.12, 0.85), (0.9, 0.85), G);
+            ln((0.12, 0.85), (0.75, 0.2), G);
+            arc(0.12, 0.85, 0.5, 0.0, 0.8, c);
+        }
+        "dcradius" | "dcdiameter" => {
+            let c = Color32::from_rgb(90, 170, 255);
+            circ(0.5, 0.5, 0.38, G);
+            if id == "dcradius" {
+                arrow((0.5, 0.5), (0.77, 0.23), c);
+            } else {
+                arrow((0.23, 0.77), (0.77, 0.23), c);
+            }
+        }
+        "dcedit" => {
+            let c = Color32::from_rgb(90, 170, 255);
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "fx", egui::FontId::proportional(s * 0.5), c);
+        }
         "revcloud" => {
             for k in 0..6 {
                 let a0 = k as f32 * std::f32::consts::TAU / 6.0;

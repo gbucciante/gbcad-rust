@@ -13,6 +13,11 @@ pub struct ReadReport {
     pub entities: usize,
     /// Tipi di entità non ancora gestiti, con il numero di occorrenze.
     pub skipped: BTreeMap<String, usize>,
+    /// vincoli letti, con i numeri degli oggetti com'erano nel file (si rimappano alla fine)
+    #[doc(hidden)]
+    pub cons: Vec<gbcad_core::constraint::Constraint>,
+    #[doc(hidden)]
+    pub con_ids: Vec<(usize, EntityId)>,
 }
 
 struct Pairs {
@@ -150,7 +155,25 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
     if !doc.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Viewport { .. })) {
         add_default_viewport(&mut doc);
     }
+    // gli oggetti vincolati: dal numero che avevano nel file al nuovo numero
+    let model_pos: std::collections::HashMap<usize, usize> = doc.model.iter().enumerate().map(|(i, e)| (e.id as usize, i)).filter(|(k, _)| *k != 0).collect();
     doc.renumber();
+    if !rep.cons.is_empty() {
+        let map: std::collections::HashMap<EntityId, EntityId> = model_pos.iter().map(|(old, i)| (*old as EntityId, doc.model[*i].id)).collect();
+        for mut c in std::mem::take(&mut rep.cons) {
+            let ok = [Some(&mut c.a), c.b.as_mut(), c.c.as_mut()].into_iter().flatten().all(|r| match map.get(&r.ent) {
+                Some(n) => {
+                    r.ent = *n;
+                    true
+                }
+                None => false,
+            });
+            if ok {
+                doc.constraints.push(c);
+            }
+        }
+    }
+    rep.con_ids.clear();
     rep.entities = doc.model.len() + doc.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
     // i blocchi anonimi *U delle direttrici e delle tabelle ricostruite non servono più
     let mut used = std::collections::BTreeSet::new();
@@ -428,6 +451,8 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
         let r = Rec { codes: &p.codes[*a..*b], vals: &p.vals[*a..*b] };
         let paper = r.i(67).unwrap_or(0) == 1;
         let props = props_of(&r);
+        let n_before = out.len();
+        read_constraints(&r, rep, n_before);
         let mut push = |g: Geom, pr: Props| out.push((Entity::with_props(g, pr), paper));
         match t.as_str() {
             "LINE" => push(Geom::Line { a: r.p(10), b: r.p(11) }, props),
@@ -693,6 +718,12 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
             }
         }
         k += 1;
+    }
+    // gli oggetti vincolati riprendono per ora il numero che avevano nel file
+    for (idx, cid) in std::mem::take(&mut rep.con_ids) {
+        if let Some(o) = out.get_mut(idx) {
+            o.0.id = cid;
+        }
     }
     out
 }
@@ -989,5 +1020,38 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
             Some(Geom::Table { p, cols: sizes[..nc].to_vec(), rows: sizes[nc..nc + nr].to_vec(), cells: cells.into_iter().map(|c| decode_dxf_text(&c)).collect(), height, style })
         }
         _ => None,
+    }
+}
+
+/// Vincoli nei dati estesi GBCAD_CON: il numero dell'oggetto (1071) e i vincoli fra { }.
+fn read_constraints(r: &Rec, rep: &mut ReadReport, index: usize) {
+    use gbcad_core::constraint::{ConKind, Constraint, Ref};
+    let Some(start) = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD_CON") else { return };
+    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).map(|(c, v)| (*c, v.trim())).collect();
+    let Some(cid) = xd.first().filter(|x| x.0 == 1071).and_then(|x| x.1.parse::<EntityId>().ok()) else { return };
+    rep.con_ids.push((index, cid));
+    let mut i = 1;
+    while i < xd.len() {
+        if xd[i] != (1002, "{") {
+            i += 1;
+            continue;
+        }
+        let end = xd[i..].iter().position(|x| *x == (1002, "}")).map(|k| i + k).unwrap_or(xd.len());
+        let body = &xd[i + 1..end];
+        i = end + 1;
+        let strs: Vec<&str> = body.iter().filter(|x| x.0 == 1000).map(|x| x.1).collect();
+        let Some(kind) = strs.first().and_then(|k| ConKind::from_key(k)) else { continue };
+        let ents: Vec<EntityId> = body.iter().filter(|x| x.0 == 1071).filter_map(|x| x.1.parse().ok()).collect();
+        let ints: Vec<i64> = body.iter().filter(|x| x.0 == 1070).filter_map(|x| x.1.parse().ok()).collect();
+        if ents.len() < 3 || ints.len() < 6 {
+            continue;
+        }
+        let rf = |k: usize| (ents[k] != 0).then(|| Ref { ent: ents[k], seg: ints[2 * k].max(0) as usize, vtx: (ints[2 * k + 1] >= 0).then_some(ints[2 * k + 1] as usize) });
+        let Some(a) = rf(0) else { continue };
+        let mut c = Constraint::new(kind, a, rf(1));
+        c.c = rf(2);
+        c.value = body.iter().find(|x| x.0 == 1040).and_then(|x| x.1.parse().ok());
+        c.name = strs.get(1).map(|s| s.to_string()).unwrap_or_default();
+        rep.cons.push(c);
     }
 }

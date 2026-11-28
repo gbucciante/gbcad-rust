@@ -356,3 +356,77 @@ fn demo_annotazioni() {
     d.get_mut(t).unwrap().props.color = Color::Aci(7);
     std::fs::write(out, write_dxf_2000(&d)).unwrap();
 }
+
+#[test]
+fn vincoli_salvati_nel_dxf() {
+    use gbcad_core::constraint::{ConKind, Constraint, Ref};
+    let mut d = Document::new();
+    // un testo prima, così i numeri degli oggetti cambiano alla rilettura
+    d.add(Geom::Text { p: p2(0.0, 30.0), align_pt: None, height: 2.0, rot: 0.0, value: "x".into(), style: "Standard".into(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 });
+    let a = d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(50.0, 0.0) });
+    let b = d.add(Geom::Line { a: p2(50.0, 0.0), b: p2(50.0, 20.0) });
+    let c = d.add(Geom::Circle { c: p2(80.0, 10.0), r: 5.0 });
+    d.constraints.push(Constraint::new(ConKind::Perpendicular, Ref { ent: a, seg: 0, vtx: None }, Some(Ref { ent: b, seg: 0, vtx: None })));
+    let mut dist = Constraint::new(ConKind::Distance, Ref { ent: a, seg: 0, vtx: Some(0) }, Some(Ref { ent: a, seg: 0, vtx: Some(1) }));
+    dist.value = Some(50.0);
+    dist.name = "d1".into();
+    d.constraints.push(dist);
+    let mut rad = Constraint::new(ConKind::Radius, Ref { ent: c, seg: 0, vtx: None }, None);
+    rad.value = Some(5.0);
+    rad.name = "rad1".into();
+    d.constraints.push(rad);
+    // il testo davanti si toglie: i numeri si spostano
+    d.model.remove(0);
+    let (d2, _) = read_dxf(&write_dxf_2000(&d)).unwrap();
+    assert_eq!(d2.constraints.len(), 3, "{:?}", d2.constraints);
+    let line_ids: Vec<EntityId> = d2.model.iter().filter(|e| matches!(e.geom, Geom::Line { .. })).map(|e| e.id).collect();
+    let circ = d2.model.iter().find(|e| matches!(e.geom, Geom::Circle { .. })).unwrap().id;
+    let p = &d2.constraints[0];
+    assert_eq!((p.kind, p.a.ent, p.b.unwrap().ent), (ConKind::Perpendicular, line_ids[0], line_ids[1]));
+    let q = &d2.constraints[1];
+    assert_eq!((q.kind, q.a.vtx, q.b.unwrap().vtx, q.value, q.name.as_str()), (ConKind::Distance, Some(0), Some(1), Some(50.0), "d1"));
+    assert_eq!((d2.constraints[2].kind, d2.constraints[2].a.ent), (ConKind::Radius, circ));
+}
+
+/// GBCAD_DEMO=file.dxf cargo test -p gbcad-dxf demo_vincoli -- --ignored
+#[test]
+#[ignore]
+fn demo_vincoli() {
+    use gbcad_core::constraint::{self as gc, ConKind, Constraint, Ref};
+    let out = std::env::var("GBCAD_DEMO").expect("GBCAD_DEMO");
+    let mut d = Document::new();
+    let pl = d.add(Geom::Polyline { verts: [p2(0.0, 0.0), p2(80.0, 2.0), p2(82.0, 40.0), p2(-1.0, 38.0)].iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect(), closed: true, width: 0.0 });
+    let c = d.add(Geom::Circle { c: p2(40.0, 20.0), r: 9.0 });
+    let c2 = d.add(Geom::Circle { c: p2(110.0, 28.0), r: 10.0 });
+    let l = d.add(Geom::Line { a: p2(90.0, 0.0), b: p2(140.0, 3.0) });
+    let s = |e, k| Ref { ent: e, seg: k, vtx: None };
+    let v = |e, k| Ref { ent: e, seg: 0, vtx: Some(k) };
+    let push = |d: &mut Document, c: Constraint| d.constraints.push(c);
+    push(&mut d, Constraint::new(ConKind::Horizontal, s(pl, 0), None));
+    push(&mut d, Constraint::new(ConKind::Perpendicular, s(pl, 0), Some(s(pl, 1))));
+    push(&mut d, Constraint::new(ConKind::Parallel, s(pl, 0), Some(s(pl, 2))));
+    push(&mut d, Constraint::new(ConKind::Perpendicular, s(pl, 2), Some(s(pl, 3))));
+    let mut w = Constraint::new(ConKind::DistH, v(pl, 0), Some(v(pl, 1)));
+    w.value = Some(80.0);
+    w.name = "d1".into();
+    push(&mut d, w);
+    let mut h = Constraint::new(ConKind::DistV, v(pl, 1), Some(v(pl, 2)));
+    h.value = Some(40.0);
+    h.name = "d2".into();
+    push(&mut d, h);
+    let mut r = Constraint::new(ConKind::Diameter, s(c, 0), None);
+    r.value = Some(20.0);
+    r.name = "dia1".into();
+    push(&mut d, r);
+    push(&mut d, Constraint::new(ConKind::Tangent, s(l, 0), Some(s(c2, 0))));
+    let mut r2 = Constraint::new(ConKind::Radius, s(c2, 0), None);
+    r2.value = Some(12.0);
+    r2.name = "rad1".into();
+    push(&mut d, r2);
+    let mut an = Constraint::new(ConKind::Angle, s(pl, 0), Some(s(l, 0)));
+    an.value = Some(5f64.to_radians());
+    an.name = "ang1".into();
+    push(&mut d, an);
+    assert_eq!(gc::solve(&mut d, &[]), 0);
+    std::fs::write(out, write_dxf_2000(&d)).unwrap();
+}

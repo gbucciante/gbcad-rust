@@ -369,8 +369,9 @@ pub fn draw_constraint_bars(p: &Painter, doc: &Document, m: &Affine) {
     use std::collections::HashMap;
     // per ogni punto di ancoraggio (arrotondato in pixel) l'elenco delle icone
     let mut bars: HashMap<(i32, i32), (Pos2, Vec<ConKind>)> = HashMap::new();
-    for c in &doc.constraints {
-        for r in std::iter::once(&c.a).chain(c.b.as_ref()) {
+    draw_dim_constraints(p, doc, m);
+    for c in doc.constraints.iter().filter(|c| !c.kind.dimensional()) {
+        for r in c.refs() {
             let Some(e) = doc.get(r.ent) else { continue };
             let Some(a) = bar_anchor(&e.geom, r) else { continue };
             let sp = pos(m, a) + egui::vec2(0.0, 14.0);
@@ -430,5 +431,94 @@ fn constraint_icon(p: &Painter, c: Pos2, h: f32, k: gbcad_core::constraint::ConK
             p.circle_stroke(c, h * 0.9, st);
             p.circle_stroke(c, h * 0.4, st);
         }
+        Tangent => {
+            p.circle_stroke(v(0.0, 0.25), h * 0.6, st);
+            p.line_segment([v(-1.0, -0.4), v(1.0, -0.4)], st);
+        }
+        Collinear => {
+            p.line_segment([v(-1.0, 0.6), v(1.0, -0.6)], st);
+            p.circle_filled(v(-0.5, 0.3), 1.8, Color32::from_gray(235));
+            p.circle_filled(v(0.5, -0.3), 1.8, Color32::from_gray(235));
+        }
+        Symmetric => {
+            p.line_segment([v(0.0, -1.0), v(0.0, 1.0)], Stroke::new(1.0_f32, Color32::from_gray(180)));
+            p.line_segment([v(-0.9, -0.6), v(-0.3, 0.6)], st);
+            p.line_segment([v(0.9, -0.6), v(0.3, 0.6)], st);
+        }
+        Distance | DistH | DistV | Angle | Radius | Diameter => {
+            p.text(c, egui::Align2::CENTER_CENTER, "d", FontId::proportional(h * 2.0), Color32::from_gray(235));
+        }
     }
+}
+
+/// Vincoli dimensionali: una quota azzurra con nome e valore (d1=50), come in AutoCAD.
+fn draw_dim_constraints(p: &Painter, doc: &Document, m: &Affine) {
+    use gbcad_core::constraint::{points, ConKind};
+    let col = Color32::from_rgb(90, 170, 255);
+    let st = Stroke::new(1.0_f32, col);
+    for c in doc.constraints.iter().filter(|c| c.kind.dimensional()) {
+        let pt = |r: &gbcad_core::constraint::Ref| doc.get(r.ent).and_then(|e| points(&e.geom).get(r.vtx.unwrap_or(0)).copied());
+        let label = format!("{}={}", c.name, match c.kind {
+            ConKind::Angle => format!("{:.1}°", c.value.unwrap_or(0.0).to_degrees()),
+            ConKind::Radius => format!("R{}", trim_num(c.value.unwrap_or(0.0))),
+            ConKind::Diameter => format!("Ø{}", trim_num(c.value.unwrap_or(0.0))),
+            _ => trim_num(c.value.unwrap_or(0.0)),
+        });
+        let (a, b, at) = match c.kind {
+            ConKind::Distance | ConKind::DistH | ConKind::DistV => {
+                let (Some(pa), Some(pb)) = (pt(&c.a), c.b.as_ref().and_then(pt)) else { continue };
+                let (sa, sb) = (pos(m, pa), pos(m, pb));
+                // linea di quota spostata di 18 px
+                let (qa, qb) = match c.kind {
+                    ConKind::DistH => {
+                        let y = sa.y.max(sb.y) + 44.0;
+                        (Pos2::new(sa.x, y), Pos2::new(sb.x, y))
+                    }
+                    ConKind::DistV => {
+                        let x = sa.x.max(sb.x) + 30.0;
+                        (Pos2::new(x, sa.y), Pos2::new(x, sb.y))
+                    }
+                    _ => {
+                        let d = sb - sa;
+                        let n = egui::vec2(d.y, -d.x).normalized() * 18.0;
+                        (sa + n, sb + n)
+                    }
+                };
+                p.line_segment([sa, qa], Stroke::new(0.8_f32, col));
+                p.line_segment([sb, qb], Stroke::new(0.8_f32, col));
+                (qa, qb, qa + (qb - qa) * 0.5)
+            }
+            ConKind::Radius | ConKind::Diameter => {
+                let Some(Geom::Circle { c: cc, r } | Geom::Arc { c: cc, r, .. }) = doc.get(c.a.ent).map(|e| &e.geom) else { continue };
+                let (sa, sb) = (pos(m, *cc), pos(m, *cc + P2::polar(*r, 0.8)));
+                (sa, sb, sa + (sb - sa) * 0.6)
+            }
+            ConKind::Angle => {
+                // l'etichetta fra i due lati
+                let anchor = |r: &gbcad_core::constraint::Ref| doc.get(r.ent).and_then(|e| gbcad_core::constraint::bar_anchor(&e.geom, r));
+                let (Some(qa), Some(qb)) = (anchor(&c.a), c.b.as_ref().and_then(anchor)) else { continue };
+                let s = pos(m, qa.lerp(qb, 0.5));
+                (s, s, s + egui::vec2(0.0, -16.0))
+            }
+            _ => continue,
+        };
+        if a != b {
+            p.line_segment([a, b], st);
+            for (x, y) in [(a, b), (b, a)] {
+                let d = (y - x).normalized() * 7.0;
+                let n = egui::vec2(-d.y, d.x) * 0.35;
+                p.add(Shape::convex_polygon(vec![x, x + d + n, x + d - n], col, Stroke::NONE));
+            }
+        }
+        let g = p.layout_no_wrap(label, FontId::proportional(12.0), col);
+        let r = Rect::from_center_size(at + egui::vec2(0.0, -8.0), g.size() + egui::vec2(6.0, 2.0));
+        p.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(20, 26, 34, 220));
+        p.galley(r.min + egui::vec2(3.0, 1.0), g, col);
+    }
+}
+
+fn trim_num(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    s.replace('.', ",")
 }
