@@ -89,15 +89,29 @@ dalla finestra, zoom e pan dentro la finestra, scala standard 1:N dalla tavolozz
   ombreggiate; le linee 2D che cadono sulla TIN vi si appoggiano.
 - Barra multifunzione: nuove schede **Parametrico** e **Rilievo**, pannelli Viste 3D e attributi.
 
+**«Aggiungi tutto quello che manca» (novembre 2026)**, confrontando comando per comando con GB-CAD JS:
+- Livelli: blocca/sblocca, esplora (LAYWALK), stati dei livelli, unisci, elimina, congela per finestra (VPFRZ/VPTHW), rapporto CSV.
+- Selezione e pulizia: gruppi, selezione rapida, OVERKILL, EXTRIM, dentro/fuori, semplifica, densifica, inverti, offset multiplo.
+- Annotazioni: direttrici multiple (MLEADER), TABELLA, NUVOLA, COPRI, sfumature, EDITTRATTEGGIO, scala di annotazione.
+- Testi: testo su arco, maiuscole, giustifica, raddrizza, adatta, spezza/unisci, prefissi e suffissi, esportazione.
+- Vincoli: tangente, collineare, simmetrico, AUTOVINCOLA e vincoli dimensionali, salvati nel DXF (dati estesi GBCAD_CON).
+- Blocchi: editor di blocchi, blocchi dinamici (allunga, ribalta, serie, visibilità) salvati come blocchi anonimi `*U`,
+  gestione e libreria con anteprime, BCOUNT, BURST, NCOPY, SOSTITUISCIBLOCCO, rinomina/elimina/seleziona.
+- Terreno e strade: quote Z per oggetto e per vertice (LINE, LWPOLYLINE, POLYLINE 3D nel DXF), strumenti di superficie
+  (reticolo, bordo, quota, pendenza, sezione 3D, drappeggio), quote (livella, da testi, annota, frecce, pendenze),
+  griglia e disegno da coordinate, progressive, blocchi/testi a progressiva, scarpate, chevron, attraversamenti,
+  piste ciclabili, traiettoria di 30 veicoli (trattrice), esportazioni CSV.
+- File e stampa: tabelle stili di stampa CTB/STB (dati zlib) e PCP, DIMEX/DIMIM (`.dim`), INSERISCIPDF con Poppler, DWG con LibreDWG allegato.
+- Interfaccia: alias personali (`gbcad.pgp`), barra di accesso rapido personalizzabile, schermo pulito (Ctrl+0),
+  input dinamico (F12), ZI/ZO/ZP/ZS, C2/C3, XOR, UCSG, MODELLO, LAYOUT, UNITA, LWDISPLAY, SCALAVP, SCALADIS.
+
 ## 4. Cosa resta
 
 | | contenuto | note |
 |---|---|---|
-| **4 (resto)** | blocchi dinamici; libreria di blocchi; traiettorie dei veicoli; vincoli dimensionali | |
-| **3 (resto)** | PDF come sottofondo, congelamento per finestra, tabelle | |
-| **2 (resto)** | direttrici (MLEADER), gruppi, annulla a differenze per disegni grandi | |
-| **5 (resto)** | solidi 3D (manifold/truck), esportazione STL/glTF, backend wgpu per modelli grandi | la vista 3D attuale disegna con egui |
-| limiti noti | i vincoli non si salvano nel DXF (AutoCAD li tiene in oggetti proprietari ACAD_ASSOC*); le immagini nel DXF sono una cornice con il percorso nei dati estesi GBCAD (non un IMAGE con IMAGEDEF); le REGIONI si salvano come polilinee chiuse; il ponte DWG non è stato provato qui | |
+| **5** | solidi 3D (manifold/truck), esportazione STL/glTF, backend wgpu per modelli grandi | la vista 3D attuale disegna con egui |
+| interfaccia | anteprima elastica nei comandi a domande (per esempio il cerchio per 2 punti mostra solo il cursore), più finestre affiancate nello spazio modello, manuale in linea | |
+| limiti noti | le immagini nel DXF sono una cornice con il percorso nei dati estesi GBCAD (non un IMAGE con IMAGEDEF); le REGIONI si salvano come polilinee chiuse; il PDF sottoposto è un'immagine (non un PDFUNDERLAY vettoriale); retinatura e fattore di scala delle tabelle CTB non si applicano; il ponte ODA non è stato provato qui (LibreDWG sì) | |
 
 ## 5. Cosa integrare dalla ricerca precedente
 
@@ -109,11 +123,11 @@ parametrico in casa, truck come nucleo intercambiabile, Fornjot chiuso, SolidCra
 | **egui / eframe** | già usato. Si passa al backend **wgpu** quando servono disegni da decine di migliaia di oggetti (oggi: OpenGL via glow, più portabile) | fase 2–3 |
 | **lyon** (tassellazione) | per tratteggi pieni, polilinee con spessore e testi a contorno | fase 2 |
 | **dxf** (crate) | utile per la *scrittura* DXF 2000+ con handle e OBJECTS, che è la parte più lunga; la *lettura* resta la nostra, già tarata sui file reali di GB-CAD | fase 2, da provare su file AutoCAD reali |
-| **DWG** | **fatto come processo esterno**: ODA File Converter (variabile `GBCAD_ODA` o percorso standard) oppure `dwg2dxf`/`dxf2dwg` di LibreDWG, così il programma non diventa GPL | da provare su una macchina con il convertitore |
+| **DWG** | **fatto come processo esterno**: ODA File Converter (variabile `GBCAD_ODA` o percorso standard) oppure `dwg2dxf`/`dxf2dwg` di LibreDWG allegati (`scripts/libredwg.sh`), così il programma non diventa GPL | LibreDWG provato |
 | **booleane 2D** (`geo`, che usa `i_overlay`) | **integrato**: UNIONE/SOTTRAI/INTERSEZIONE fra regioni | fatto |
 | **ezpz** (risolutore di vincoli di Zoo) | non usato: per i vincoli geometrici è bastato un risolutore iterativo nostro; resta il candidato per i vincoli dimensionali | dopo |
 | **spade** | **integrato**: triangolazione delle superfici TIN | fatto |
-| **pdfium-render / krilla / printpdf** | la stampa PDF è scritta in casa (crate `gbcad-plot`, nessuna dipendenza); pdfium resta il candidato per il PDF come sottofondo | sottofondo: da fare |
+| **pdfium-render / krilla / printpdf** | la stampa PDF è scritta in casa (crate `gbcad-plot`, nessuna dipendenza); il PDF sottoposto usa Poppler come processo esterno | fatto |
 | **manifold, truck, stl_io, threemf, gltf** | servono solo se si apre la fase 3D: nucleo dietro un'interfaccia nostra, come raccomandato | fase 5 |
 | **SolidCraft** | è 3D parametrico, non un clone di AutoCAD: non è una base, ma il suo codice MIT/Apache per vista e camera wgpu si può studiare | fase 5 |
 | **Fornjot** | archiviato: non usarlo | — |

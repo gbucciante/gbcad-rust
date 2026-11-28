@@ -15,22 +15,48 @@ Disegno di prova costruito solo con la riga di comando:
 
     cargo run -p gbcad-app --example demo -- demo.dxf
 
-Prove (58 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, comandi digitati come da una persona):
+Prove (88 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
 
     cargo test --workspace
 
 Su Linux servono le librerie grafiche di sistema (`libxkbcommon-x11`, `libGL`/`libEGL`,
 più un portale XDG o GTK per le finestre Apri/Salva). Su Windows e macOS non serve nulla.
 
+## Programmi esterni (facoltativi)
+
+Due funzioni usano programmi a parte, avviati come processi separati: così le loro licenze GPL
+non si estendono a GB-CAD.
+
+| funzione | programmi | dove li cerca |
+|---|---|---|
+| aprire e salvare **DWG** | `dwg2dxf`, `dxf2dwg` di LibreDWG (oppure ODA File Converter) | `GBCAD_LIBREDWG`, poi `libredwg/bin` accanto a `gbcad`, poi il PATH |
+| **INSERISCIPDF** (PDF sottoposto) | `pdfinfo`, `pdftoppm` di Poppler | `GBCAD_POPPLER`, poi `poppler/bin` (o `poppler/Library/bin`) accanto a `gbcad`, poi il PATH |
+
+- LibreDWG: `scripts/libredwg.sh` li compila in `dist/libredwg`; su Windows si usa il pacchetto win64
+  delle release di LibreDWG, copiando `dwg2dxf.exe`, `dxf2dwg.exe` e le DLL in `libredwg\bin`.
+- Poppler: su Linux è il pacchetto `poppler-utils`, su macOS `brew install poppler`; su Windows si
+  scompatta lo zip delle release di *poppler-windows* in una cartella `poppler` accanto a `gbcad.exe`
+  (dentro ci sarà `Library\bin\pdftoppm.exe`).
+
+## Impostazioni dell'utente
+
+Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config/gbcad`, oppure
+`GBCAD_CONFIG`):
+
+- `gbcad.pgp`: alias personali (ALIASEDIT), nello stesso formato di `acad.pgp` (`PP, *PLINE`);
+- `barra-rapida.txt`: i comandi della barra di accesso rapido (menu ▾ accanto alle icone, o CUI).
+
+`GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
+
 ## Com'è fatto
 
 | crate | cosa contiene | corrisponde nel JS a |
 |---|---|---|
 | `gbcad-core` | geometria, bulge, entità, livelli, tipi di linea, blocchi e attributi, riferimenti esterni, layout, snap, selezione, grip, modifiche (OFFSET, TAGLIA, RACCORDO, STIRA, UNISCI…), quote e stili, tratteggi con motivi `.pat`, regioni e booleane 2D, superfici TIN e calcoli del terreno, vincoli geometrici e risolutore, annulla | lo script `core` |
-| `gbcad-dxf` | lettura DXF ASCII R10…2018+ (anche layout, stili, tratteggi); scrittura DXF 2000 con handle e OBJECTS, oppure R12 | `parseDXF`, `writeR12`, `writeR2000` |
-| `gbcad-cmd` | motore della riga di comando: prompt, parole chiave, coordinate `@x,y` `@d<a` nell'UCS corrente, ~100 comandi con alias italiani e inglesi, collegamento al LISP | `ALIAS`, `runInput`, `startCmd`, `lispHost` |
+| `gbcad-dxf` | lettura DXF ASCII R10…2018+ (anche layout, stili, tratteggi, quote Z); scrittura DXF 2000 con handle e OBJECTS, oppure R12; file `.dim` degli stili di quota | `parseDXF`, `writeR12`, `writeR2000`, `dimFileRead/Write` |
+| `gbcad-cmd` | motore della riga di comando: prompt, parole chiave, coordinate `@x,y` `@d<a` nell'UCS corrente, circa 250 comandi con alias italiani e inglesi (e alias personali), collegamento al LISP | `ALIAS`, `runInput`, `startCmd`, `lispHost` |
 | `gbcad-lisp` | interprete AutoLISP (porting di GB-LISP), su un thread suo | lo script `lisp` (`GBLisp`) |
-| `gbcad-plot` | stampa: layout o estensioni del modello in PDF vettoriale e SVG, monocromatica, spessori | `plotLayout`, `exportPDF`, `exportSVG` |
+| `gbcad-plot` | stampa: layout o estensioni del modello in PDF vettoriale e SVG, spessori, tabelle stili di stampa CTB/STB/PCP | `plotLayout`, `exportPDF`, `exportSVG`, `ctbParse` |
 | `gbcad-app` | interfaccia egui/eframe: barra multifunzione, barra di accesso rapido, canvas, riga di comando, tavolozze Livelli e Proprietà, finestre DIMSTILE/STILE/Stampa/Console LISP, schede Modello/Layout, barra di stato | il resto dello script `ui` |
 
 Il motore dei comandi non dipende dalla finestra: ogni comando si prova "digitando"
@@ -45,7 +71,14 @@ e 3DORBITA per vederlo in 3D (scheda **Rilievo**). Vincoli geometrici dalla sche
 (GCORIZZONTALE, GCPARALLELO… o VINCORIZ, VINCPAR…). Attributi: ATTDEF, poi BLOCCO e INSERISCI;
 ATTEDIT per cambiarli. Immagini: IMMAGINE. Riferimenti esterni: XRIF.
 
+Blocchi: editor di blocchi (BEDIT) con parametri dinamici (allunga, ribalta, serie, visibilità),
+gestione e libreria dei blocchi, BCOUNT, BURST, NCOPY. Strade e terreno (scheda **Rilievo**): strumenti
+di superficie, quote Z, progressive, scarpate, segnaletica, traiettoria di 30 veicoli, esportazioni CSV.
+Stampa con tabelle `.ctb`/`.stb`; stili di quota da e verso `.dim` (DIMEX/DIMIM); PDF come sottoposto.
+
 ![Terreno in 3D](docs/schermata-3d.png)
+![Terreno e strade](docs/schermata-terreno-strade.png)
+![Editor di blocchi](docs/schermata-editor-blocchi.png)
 ![Vincoli](docs/schermata-vincoli.png)
 
 Il piano completo del porting, la mappa delle funzioni e cosa integrare dalle librerie
