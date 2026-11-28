@@ -11,10 +11,11 @@ mod annotate;
 mod civil;
 mod gc;
 mod xref;
-mod draw;
+pub mod draw;
 mod form;
 mod tools;
 mod textools;
+pub mod blocks;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -151,6 +152,9 @@ pub struct Vars {
     pub array_dx: f64,
     pub array_n: usize,
     pub insert_name: String,
+    /// scala e rotazione (gradi) proposte da INSERISCI
+    pub insert_scale: f64,
+    pub insert_rot: f64,
     /// HPNAME, HPSCALE, HPANG
     pub hatch_pattern: String,
     pub hatch_scale: f64,
@@ -171,7 +175,7 @@ pub struct Vars {
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), insert_scale: 1.0, insert_rot: 0.0, hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
     }
 }
 
@@ -385,8 +389,17 @@ impl Engine {
             return;
         };
         self.cancel_quiet();
+        if self.st.doc.bedit.is_some() && blocks::NOT_IN_EDITOR.contains(&name) {
+            let n = self.st.doc.bedit.as_ref().map(|b| b.name.clone()).unwrap_or_default();
+            self.st.msg(format!("Editor del blocco «{n}» aperto: {} si fa nel disegno. Salva con SALVABLOCCO, chiudi con CHIUDIBLOCCO e ridai il comando.", typed.trim().to_uppercase()));
+            return;
+        }
+        if self.st.doc.bedit.is_none() && blocks::ONLY_IN_EDITOR.contains(&name) {
+            self.st.msg("Questo comando vale dentro l'editor di blocchi: aprilo con EDITABLOCCO (BE) e scegli il blocco da modificare.");
+            return;
+        }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

@@ -516,7 +516,7 @@ fn attributi_attdef_inserisci_attedit() {
     let ad = e.st.doc.model.last().unwrap().clone();
     assert!(matches!(&ad.geom, Geom::AttDef { tag, height, .. } if tag == "NUMERO" && *height == 1.5));
     // blocco con cerchio + attributo
-    let blk = Block { name: "PIC".into(), base: P2::ZERO, entities: vec![Entity::new(Geom::Circle { c: P2::ZERO, r: 1.0 }), ad], xref: None };
+    let blk = Block { name: "PIC".into(), base: P2::ZERO, entities: vec![Entity::new(Geom::Circle { c: P2::ZERO, r: 1.0 }), ad], xref: None, dynamic: None };
     e.st.doc.blocks.insert("PIC".into(), blk);
     e.st.vars.insert_name = "PIC".into();
     e.submit("INSERISCI");
@@ -972,4 +972,153 @@ fn autovincola_un_rettangolo() {
     // il rettangolo: 2 orizzontali e 2 verticali; la linea: 1 orizzontale
     assert_eq!(count(ConKind::Horizontal), 3);
     assert_eq!(count(ConKind::Vertical), 2);
+}
+
+#[test]
+fn editor_di_blocchi_salva_chiude_e_punto_base() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    type_all(&mut e, &["BLOCCO", "TAVOLO", "0,0"]);
+    e.add_to_selection(&[e.st.doc.model[0].id]);
+    e.enter();
+    type_all(&mut e, &["INSERISCI", "TAVOLO", "100,100", "", ""]);
+    assert_eq!(e.st.doc.model.len(), 2);
+    let host_n = e.st.doc.model.len();
+    // nell'editor ci sono solo gli oggetti del blocco
+    type_all(&mut e, &["BE", "TAVOLO"]);
+    assert!(e.st.doc.bedit.is_some());
+    assert_eq!(e.st.doc.model.len(), 1);
+    // i comandi del disegno non si fanno nell'editor
+    e.submit("SALVA");
+    assert!(e.st.log.last().unwrap().contains("si fa nel disegno"));
+    type_all(&mut e, &["C", "5,5", "2"]);
+    type_all(&mut e, &["PUNTOBASE", "5,0"]);
+    type_all(&mut e, &["CHIUDIBLOCCO", "S"]);
+    assert!(e.st.doc.bedit.is_none());
+    assert_eq!(e.st.doc.model.len(), host_n);
+    let b = &e.st.doc.blocks["TAVOLO"];
+    assert_eq!(b.entities.len(), 2);
+    assert_eq!(b.base, p2(5.0, 0.0));
+    // le istanze sono rimaste al loro posto: il cerchio cade sempre in 105,105
+    let ins = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Insert { .. })).collect::<Vec<_>>();
+    for i in ins {
+        let parts = e.st.doc.explode_insert(&i.geom);
+        assert!(parts.iter().any(|p| matches!(p.geom, Geom::Line { a, .. } if a.dist(p2(0.0, 0.0)) < 1e-9 || a.dist(p2(100.0, 100.0)) < 1e-9)), "{parts:?}");
+    }
+    // il salvataggio con l'editor aperto scrive il disegno vero
+    type_all(&mut e, &["BE", "TAVOLO"]);
+    let dxf = gbcad_dxf::write_dxf_2000(&e.st.doc);
+    let (d2, _) = gbcad_dxf::read_dxf(&dxf).unwrap();
+    assert_eq!(d2.model.len(), host_n);
+    // senza salvare: le modifiche si perdono
+    e.st.doc.model.clear();
+    type_all(&mut e, &["BC", "N"]);
+    assert_eq!(e.st.doc.blocks["TAVOLO"].entities.len(), 2);
+}
+
+#[test]
+fn blocco_dinamico_parametri_maniglie_e_dxf() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "10,5"]);
+    type_all(&mut e, &["BE", "PORTA"]);
+    assert!(e.st.doc.bedit.as_ref().unwrap().is_new);
+    type_all(&mut e, &["REC", "0,0", "10,2"]);
+    // allungamento oltre x=5, ribaltamento sull'asse x=0, serie a passo 20, nessuno stato
+    type_all(&mut e, &["PARAMETRIDINAMICI", "5", ".", "0", ".", "20,0,10", "."]);
+    type_all(&mut e, &["BSAVE"]);
+    type_all(&mut e, &["BC"]);
+    assert!(e.st.doc.bedit.is_none());
+    assert!(e.st.doc.blocks["PORTA"].dynamic.is_some());
+    type_all(&mut e, &["INSERISCI", "PORTA", "100,0", "", ""]);
+    let id = e.st.doc.model.last().unwrap().id;
+    // la maniglia dell'allungamento: tirata di 6 a destra
+    let g = e.st.doc.get(id).unwrap().geom.clone();
+    let kinds = e.st.doc.grip_kinds(&g);
+    let gi = kinds.iter().position(|k| *k == 'X').unwrap();
+    let gp = e.st.doc.grips(&g)[gi];
+    let g2 = e.st.doc.move_grip(&g, gi, gp + p2(6.0, 0.0));
+    e.st.doc.get_mut(id).unwrap().geom = g2;
+    let ext = |e: &Engine| {
+        let mut bb = BBox::EMPTY;
+        for p in e.st.doc.explode_insert(&e.st.doc.get(id).unwrap().geom) {
+            bb.union(&e.st.doc.entity_bbox(&p));
+        }
+        bb
+    };
+    assert!((ext(&e).max.x - 116.0).abs() < 1e-9, "{:?}", ext(&e));
+    // colonne della serie dalle proprietà
+    e.submit("PROPDIN");
+    e.click(p2(100.0, 0.0), Some(id));
+    type_all(&mut e, &["C", "3"]);
+    assert!((ext(&e).max.x - 156.0).abs() < 1e-9, "{:?}", ext(&e));
+    // andata e ritorno nel DXF 2000: istanza con il suo blocco anonimo e i valori
+    let dxf = gbcad_dxf::write_dxf_2000(&e.st.doc);
+    let (d2, _) = gbcad_dxf::read_dxf(&dxf).unwrap();
+    assert_eq!(d2.blocks["PORTA"].dynamic, e.st.doc.blocks["PORTA"].dynamic);
+    assert!(!d2.blocks.keys().any(|k| k.starts_with("*U")));
+    let g = d2.model.iter().find(|x| matches!(&x.geom, Geom::Insert { name, .. } if name == "PORTA")).unwrap();
+    assert!(matches!(&g.geom, Geom::Insert { dynv: Some(i), .. } if i.dx == 6.0 && i.nx == 3));
+}
+
+#[test]
+fn bcount_burst_ncopy_sostituisci() {
+    let mut e = eng();
+    type_all(&mut e, &["C", "0,0", "1"]);
+    type_all(&mut e, &["BLOCCO", "A", "0,0"]);
+    e.add_to_selection(&[e.st.doc.model[0].id]);
+    e.enter();
+    type_all(&mut e, &["L", "0,0", "5,0", ""]);
+    type_all(&mut e, &["BLOCCO", "B", "0,0"]);
+    e.add_to_selection(&[e.st.doc.model[1].id]);
+    e.enter();
+    type_all(&mut e, &["INSERISCI", "A", "10,0", "", ""]);
+    let n0 = e.st.doc.model.len();
+    e.submit("BCOUNT");
+    assert!(e.st.log.iter().any(|l| l.starts_with("A ") && l.trim_end().ends_with('2')), "{:?}", e.st.log);
+    // sostituisci A con B
+    type_all(&mut e, &["SOSTITUISCIBLOCCO", "A", "B"]);
+    assert_eq!(e.st.doc.model.iter().filter(|x| matches!(&x.geom, Geom::Insert { name, .. } if name == "B")).count(), 3);
+    // copia annidata della linea dentro il blocco
+    let id = e.st.doc.model.last().unwrap().id;
+    e.submit("NCOPY");
+    e.click(p2(12.0, 0.0), Some(id));
+    assert_eq!(e.st.doc.model.len(), n0 + 1);
+    assert!(matches!(e.st.doc.model.last().unwrap().geom, Geom::Line { a, .. } if a == p2(10.0, 0.0)));
+    // spezza
+    e.add_to_selection(&[id]);
+    e.submit("BURST");
+    assert!(e.st.doc.get(id).is_none());
+    assert_eq!(e.st.doc.model.len(), n0 + 1);
+}
+
+/// Disegno dimostrativo dei blocchi dinamici: `GBCAD_DEMO=file.dxf cargo test -p gbcad-cmd demo_blocchi -- --ignored`
+#[test]
+#[ignore]
+fn demo_blocchi() {
+    let mut e = eng();
+    type_all(&mut e, &["-LAYER", "N", "SEDIE", "C", "4", "SEDIE", ""]);
+    type_all(&mut e, &["BE", "TAVOLO"]);
+    type_all(&mut e, &["REC", "0,0", "120,80"]);
+    type_all(&mut e, &["-LAYER", "I", "SEDIE", ""]);
+    for (x, y) in [(15.0, -30.0), (75.0, -30.0), (15.0, 90.0), (75.0, 90.0)] {
+        let a = format!("{x},{y}");
+        let b = format!("{},{}", x + 30.0, y + 20.0);
+        type_all(&mut e, &["REC", &a, &b]);
+    }
+    type_all(&mut e, &["-LAYER", "I", "0", ""]);
+    type_all(&mut e, &["PARAMETRIDINAMICI", "60", ".", "60", ".", "180,0,10", "Con sedie: SEDIE; Senza sedie:"]);
+    type_all(&mut e, &["BC", "S"]);
+    type_all(&mut e, &["INSERISCI", "TAVOLO", "0,0", "", ""]);
+    type_all(&mut e, &["INSERISCI", "TAVOLO", "0,250", "", ""]);
+    let id = e.st.doc.model.last().unwrap().id;
+    if let Some(Geom::Insert { dynv, .. }) = e.st.doc.get_mut(id).map(|x| &mut x.geom) {
+        *dynv = Some(Box::new(gbcad_core::dynblock::DynInst { dx: 60.0, nx: 3, ny: 1, ..Default::default() }));
+    }
+    type_all(&mut e, &["INSERISCI", "TAVOLO", "0,500", "", ""]);
+    let id = e.st.doc.model.last().unwrap().id;
+    if let Some(Geom::Insert { dynv, .. }) = e.st.doc.get_mut(id).map(|x| &mut x.geom) {
+        *dynv = Some(Box::new(gbcad_core::dynblock::DynInst { st: "Senza sedie".into(), nx: 2, ny: 1, ..Default::default() }));
+    }
+    let path = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "demo-blocchi.dxf".into());
+    std::fs::write(path, gbcad_dxf::write_dxf_2000(&e.st.doc)).unwrap();
 }

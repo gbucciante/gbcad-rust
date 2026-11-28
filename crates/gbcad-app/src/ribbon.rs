@@ -30,6 +30,8 @@ pub enum Tab {
     Output,
     Survey,
     Express,
+    /// scheda contestuale dell'editor di blocchi
+    BlockEditor,
 }
 
 impl Tab {
@@ -45,6 +47,7 @@ impl Tab {
             Tab::Output => "Output",
             Tab::Survey => "Rilievo",
             Tab::Express => "Strumenti",
+            Tab::BlockEditor => "Editor di blocchi",
         }
     }
 }
@@ -900,6 +903,75 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             if id == "annotative" {
                 grip(0.82, 0.25, Color32::from_rgb(120, 180, 255));
             }
+        }
+        "bedit" | "bsave" | "bsaveas" | "bclose" => {
+            // il blocco con la matita / il dischetto / la croce di chiusura
+            poly(&[(0.12, 0.35), (0.55, 0.35), (0.55, 0.85), (0.12, 0.85)], W);
+            circ(0.5, 0.32, 0.18, W);
+            match id {
+                "bedit" => {
+                    ln((0.55, 0.85), (0.9, 0.45), Y);
+                    ln((0.62, 0.9), (0.95, 0.52), Y);
+                }
+                "bclose" => {
+                    ln((0.62, 0.55), (0.92, 0.88), Color32::from_rgb(230, 80, 80));
+                    ln((0.92, 0.55), (0.62, 0.88), Color32::from_rgb(230, 80, 80));
+                }
+                _ => {
+                    fill(&[(0.6, 0.55), (0.92, 0.55), (0.92, 0.9), (0.6, 0.9)], Color32::from_rgb(90, 140, 230));
+                    fill(&[(0.67, 0.55), (0.85, 0.55), (0.85, 0.68), (0.67, 0.68)], W);
+                    if id == "bsaveas" {
+                        ln((0.66, 0.82), (0.86, 0.82), Y);
+                    }
+                }
+            }
+        }
+        "bparam" | "bdynprop" => {
+            poly(&[(0.12, 0.3), (0.7, 0.3), (0.7, 0.75), (0.12, 0.75)], W);
+            let c = Color32::from_rgb(60, 200, 255);
+            fill(&[(0.72, 0.42), (0.92, 0.52), (0.72, 0.62)], c);
+            fill(&[(0.3, 0.92), (0.4, 0.78), (0.5, 0.92)], c);
+            if id == "bparam" {
+                ln((0.45, 0.12), (0.45, 0.95), Y);
+            }
+        }
+        "bbase" => {
+            poly(&[(0.25, 0.15), (0.85, 0.15), (0.85, 0.7), (0.25, 0.7)], W);
+            ln((0.08, 0.7), (0.42, 0.7), Y);
+            ln((0.25, 0.53), (0.25, 0.87), Y);
+            p.circle_filled(q(0.25, 0.7), s * 0.06, Y);
+        }
+        "blib" | "bmanager" => {
+            for (i, (x, y)) in [(0.12_f32, 0.12_f32), (0.55, 0.12), (0.12, 0.55), (0.55, 0.55)].into_iter().enumerate() {
+                p.rect_stroke(Rect::from_min_max(q(x, y), q(x + 0.33, y + 0.33)), 1.0, Stroke::new(w, if i == 0 { Y } else { G }));
+            }
+            circ(0.285, 0.285, 0.09, W);
+            ln((0.6, 0.78), (0.83, 0.62), W);
+            if id == "bmanager" {
+                ln((0.62, 0.22), (0.83, 0.22), W);
+                ln((0.62, 0.34), (0.83, 0.34), W);
+            }
+        }
+        "bcount" => {
+            poly(&[(0.1, 0.15), (0.45, 0.15), (0.45, 0.5), (0.1, 0.5)], W);
+            p.text(q(0.68, 0.68), egui::Align2::CENTER_CENTER, "Σ", egui::FontId::proportional(s * 0.55), Y);
+        }
+        "burst" => {
+            for (a, b) in [((0.5, 0.5), (0.12, 0.12)), ((0.5, 0.5), (0.88, 0.12)), ((0.5, 0.5), (0.12, 0.88)), ((0.5, 0.5), (0.88, 0.88))] {
+                arrow(a, b, Y);
+            }
+            p.rect_stroke(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.3)), 0.0, Stroke::new(w, W));
+        }
+        "ncopy" => {
+            poly(&[(0.08, 0.1), (0.62, 0.1), (0.62, 0.6), (0.08, 0.6)], W);
+            circ(0.32, 0.35, 0.14, Y);
+            arrow((0.45, 0.45), (0.82, 0.82), G);
+            circ(0.82, 0.82, 0.1, Y);
+        }
+        "blkrepl" => {
+            poly(&[(0.08, 0.1), (0.42, 0.1), (0.42, 0.44), (0.08, 0.44)], W);
+            circ(0.72, 0.72, 0.18, Y);
+            arrow((0.4, 0.5), (0.58, 0.68), G);
         }
         "alignleft" => {
             ln((0.15, 0.1), (0.15, 0.9), Color32::from_rgb(230, 80, 80));

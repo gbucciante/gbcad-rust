@@ -2,6 +2,7 @@
 //! GB-CAD (Rust): CAD 2D con il flusso di lavoro di AutoCAD.
 
 mod app;
+mod blockpanels;
 mod dwg;
 mod panels;
 mod plotdlg;

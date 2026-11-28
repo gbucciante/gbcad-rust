@@ -356,6 +356,10 @@ pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
 }
 
 /// Linea tratteggiata in pixel (per le finestre di selezione "interseca").
+pub fn dashed_line(p: &Painter, a: Pos2, b: Pos2, stroke: Stroke) {
+    p.extend(Shape::dashed_line(&[a, b], stroke, 6.0, 4.0));
+}
+
 pub fn dashed_rect(p: &Painter, r: Rect, stroke: Stroke) {
     let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     for w in pts.windows(2) {
@@ -521,4 +525,29 @@ fn trim_num(v: f64) -> String {
     let s = format!("{v:.3}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     s.replace('.', ",")
+}
+
+/// Maniglia di un parametro dinamico: freccia doppia per gli allungamenti e le serie,
+/// freccia di ribaltamento, triangolo in giù per gli stati di visibilità.
+pub fn draw_dyn_grip(p: &Painter, c: Pos2, kind: char, col: Color32) {
+    use egui::vec2;
+    let s = 7.0;
+    let st = Stroke::new(1.0_f32, Color32::from_gray(20));
+    let tri = |pts: Vec<Pos2>| {
+        p.add(egui::Shape::convex_polygon(pts, col, st));
+    };
+    match kind {
+        'X' | 'A' => {
+            tri(vec![c + vec2(-s, -s * 0.8), c + vec2(s, 0.0), c + vec2(-s, s * 0.8)]);
+            if kind == 'A' {
+                tri(vec![c + vec2(-s * 0.8, s), c + vec2(0.0, -s), c + vec2(s * 0.8, s)]);
+            }
+        }
+        'Y' => tri(vec![c + vec2(-s * 0.8, s), c + vec2(0.0, -s), c + vec2(s * 0.8, s)]),
+        'F' | 'G' => {
+            tri(vec![c + vec2(-s, 0.0), c + vec2(-s * 0.2, -s), c + vec2(-s * 0.2, s)]);
+            tri(vec![c + vec2(s, 0.0), c + vec2(s * 0.2, -s), c + vec2(s * 0.2, s)]);
+        }
+        _ => tri(vec![c + vec2(-s, -s * 0.6), c + vec2(s, -s * 0.6), c + vec2(0.0, s * 0.8)]),
+    }
 }

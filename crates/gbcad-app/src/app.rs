@@ -56,6 +56,10 @@ pub struct App {
     images: HashMap<String, Option<egui::TextureHandle>>,
     /// vista 3D attiva (3DORBITA)
     orbit: Option<crate::view3d::Orbit>,
+    /// l'editor di blocchi era aperto al fotogramma precedente
+    bedit_seen: bool,
+    blk_mgr: crate::blockpanels::Manager,
+    blk_lib: crate::blockpanels::Library,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -135,6 +139,9 @@ impl App {
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
             images: HashMap::new(),
             orbit: None,
+            bedit_seen: false,
+            blk_mgr: Default::default(),
+            blk_lib: Default::default(),
         };
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
@@ -513,6 +520,8 @@ impl App {
                 }
                 "pspace" => self.exit_mspace(),
                 "dimstyle" => self.show_dimstyle = true,
+                "bmanager" => self.blk_mgr.open = true,
+                "blib" => self.blk_lib.open = true,
                 "textstyle" => self.show_textstyle = true,
                 "lisp" => self.show_lisp = true,
                 "orbit" => {
@@ -834,10 +843,22 @@ impl App {
         egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                for t in Tab::ALL {
+                // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
+                let bed = self.eng.st.doc.bedit.is_some();
+                if bed && !self.bedit_seen {
+                    self.tab = Tab::BlockEditor;
+                } else if !bed && self.tab == Tab::BlockEditor {
+                    self.tab = Tab::Home;
+                }
+                self.bedit_seen = bed;
+                let tabs: Vec<Tab> = Tab::ALL.into_iter().chain(bed.then_some(Tab::BlockEditor)).collect();
+                for t in tabs {
                     let sel = self.tab == t;
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(82.0, 26.0), Sense::click());
-                    if sel {
+                    let w = if t == Tab::BlockEditor { 124.0 } else { 82.0 };
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+                    if t == Tab::BlockEditor {
+                        ui.painter().rect_filled(r.shrink2(egui::vec2(1.0, 0.0)), egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, if sel { Color32::from_rgb(52, 110, 62) } else { Color32::from_rgb(40, 82, 48) });
+                    } else if sel {
                         ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 3.0, rb::HOVER);
@@ -1000,12 +1021,26 @@ impl App {
                             }
                         }
                         Tab::Insert => {
+                            let mut g2: Option<&'static str> = None;
                             rb::panel(ui, "Blocco", |ui| {
                                 b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
                                 b(ui, "block", "Crea", "Crea blocco (B)");
+                                b(ui, "bedit", "Editor\nblocchi", "Apre la definizione del blocco nell'editor (BEDIT)");
                                 b(ui, "attdef", "Definisci\nattributi", "Definizione attributo (ATT)");
                                 b(ui, "attedit", "Modifica\nattributi", "Modifica i valori degli attributi (ATE)");
                             });
+                            rb::panel(ui, "Definizione blocchi", |ui| {
+                                b(ui, "bmanager", "Gestione\nblocchi", "Elenco dei blocchi: anteprima, istanze, inserisci, modifica, rinomina, elimina");
+                                b(ui, "blib", "Libreria", "Libreria di blocchi: una cartella di DXF, un simbolo per file (BLIB)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bdynprop", "Prop. dinamiche", "Allungamento, ribaltamento, serie e stato di un blocco dinamico");
+                                    sm(ui, &mut g2, "blkrepl", "Sostituisci", "Sostituisci tutte le istanze di un blocco con un altro (BLOCKREPLACE)");
+                                    sm(ui, &mut g2, "bcount", "Conta", "Conta i blocchi (BCOUNT)");
+                                });
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
                             rb::panel(ui, "Riferimento", |ui| {
                                 b(ui, "xref", "Allega", "Allega riferimento esterno DXF (XA)");
                                 b(ui, "image", "Immagine", "Allega immagine raster (IMAGEATTACH)");
@@ -1114,8 +1149,58 @@ impl App {
                                 go.set(g2);
                             }
                         }
+                        Tab::BlockEditor => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Apri/Salva", |ui| {
+                                b(ui, "bedit", "Modifica\nblocco", "Apri un altro blocco (chiude prima questo)");
+                                b(ui, "bsave", "Salva\nblocco", "Riscrive la definizione: tutte le istanze si aggiornano (BSAVE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bsaveas", "Salva con nome", "Salva come blocco nuovo (BSAVEAS)");
+                                    sm(ui, &mut g2, "bbase", "Punto base", "Punto base del blocco: le istanze restano dove sono (PUNTOBASE)");
+                                });
+                            });
+                            rb::panel(ui, "Geometrico", |ui| {
+                                b(ui, "autoconstrain", "Autovincola", "Vincoli automatici (AUTOCONSTRAIN)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gccoincident", "Coincidente", "Vincolo coincidente");
+                                    sm(ui, &mut g2, "gchorizontal", "Orizzontale", "Vincolo orizzontale");
+                                    sm(ui, &mut g2, "gcvertical", "Verticale", "Vincolo verticale");
+                                });
+                            });
+                            rb::panel(ui, "Parametri dinamici", |ui| {
+                                b(ui, "bparam", "Parametri", "Allungamento, ribaltamento, serie e stati di visibilità (BPARAMETER)");
+                                b(ui, "attdef", "Definisci\nattributo", "Aggiunge un attributo al blocco (ATT)");
+                            });
+                            rb::panel(ui, "Chiudi", |ui| {
+                                b(ui, "bclose", "Chiudi editor\nblocchi", "Chiude l'editor e torna al disegno (BCLOSE)");
+                            });
+                            if let Some(bd) = &self.eng.st.doc.bedit {
+                                let u = gbcad_cmd::blocks::uses(&self.eng.st.doc, &bd.name);
+                                let dirty = gbcad_cmd::blocks::dirty(&self.eng.st);
+                                ui.vertical(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.label(egui::RichText::new(format!("Blocco: {}", bd.name)).color(Color32::WHITE).strong());
+                                    ui.label(egui::RichText::new(format!("{} oggetti · {} istanze · {}", self.eng.st.doc.model.len(), u, if dirty { "da salvare" } else { "salvato" })).color(Color32::from_gray(190)).small());
+                                    if bd.dynamic.is_some() {
+                                        ui.label(egui::RichText::new("Dinamico").color(Color32::from_rgb(60, 200, 255)).small());
+                                    }
+                                });
+                            }
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
                         Tab::Express => {
                             let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Blocchi", |ui| {
+                                b(ui, "burst", "Spezza\nblocco", "Esplode tenendo i valori degli attributi come testi (BURST)");
+                                b(ui, "ncopy", "Copia\nannidata", "Copia un oggetto da dentro un blocco (NCOPY)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bcount", "Conta blocchi", "Conta i blocchi (BCOUNT)");
+                                    sm(ui, &mut g2, "blkrepl", "Sostituisci", "Sostituisci un blocco con un altro (BLOCKREPLACE)");
+                                    sm(ui, &mut g2, "bselect", "Seleziona istanze", "Seleziona tutte le istanze di un blocco");
+                                });
+                            });
                             rb::panel(ui, "Layer", |ui| {
                                 b(ui, "laywalk", "Esplora\nlayer", "Mostra un layer alla volta (LAYWALK)");
                                 b(ui, "layerstate", "Stati\nlayer", "Salva, ripristina, elimina stati dei layer (LAYERSTATE)");
@@ -1324,6 +1409,10 @@ impl App {
     }
 
     fn switch_space(&mut self, s: Space) {
+        if self.eng.st.doc.bedit.is_some() && s != Space::Model {
+            self.eng.st.msg("Editor di blocchi aperto: i layout si aprono dopo CHIUDIBLOCCO.");
+            return;
+        }
         self.mspace = None;
         self.eng.cancel();
         self.eng.st.sel.clear();
@@ -1439,7 +1528,9 @@ impl App {
                     render::dashed_rect(&painter, mr, Stroke::new(1.0_f32, Color32::from_gray(170)));
                 }
             } else {
-                painter.rect_filled(rect, 0.0, Color32::from_rgb(33, 40, 48));
+                // l'editor di blocchi ha uno sfondo diverso, così si vede dove si è
+                let bg = if self.eng.st.doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
+                painter.rect_filled(rect, 0.0, bg);
                 if self.eng.st.modes.grid {
                     render::draw_grid(&painter, rect, &view, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
                 }
@@ -1592,7 +1683,8 @@ impl App {
                         if doc.is_locked(e) {
                             continue;
                         }
-                        for (gi, gp) in gbcad_core::grips::grips(&e.geom).iter().enumerate() {
+                        let kinds = doc.grip_kinds(&e.geom);
+                        for (gi, gp) in doc.grips(&e.geom).iter().enumerate() {
                             let sp = render::pos(&m, *gp);
                             let hot = self.grip == Some((*id, gi));
                             let near = hover.map(|h| (h - sp).length() < 6.0).unwrap_or(false);
@@ -1600,8 +1692,15 @@ impl App {
                                 grip_under = Some((*id, gi));
                             }
                             let col = if hot { Color32::from_rgb(255, 60, 60) } else if near { Color32::from_rgb(255, 140, 120) } else { Color32::from_rgb(40, 110, 255) };
-                            painter.rect_filled(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, col);
-                            painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+                            let k = kinds.get(gi).copied().unwrap_or(' ');
+                            if k == ' ' {
+                                painter.rect_filled(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, col);
+                                painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+                            } else {
+                                // maniglie dinamiche in azzurro, come in AutoCAD: frecce, triangoli e il menu degli stati
+                                let col = if hot || near { col } else { Color32::from_rgb(60, 200, 255) };
+                                render::draw_dyn_grip(&painter, sp, k, col);
+                            }
                         }
                     }
                 }
@@ -1612,8 +1711,8 @@ impl App {
             let mut previews = self.eng.preview(eff);
             if let Some((gid, gi)) = self.grip {
                 if let Some(e) = doc.get(gid) {
-                    previews.push(gbcad_core::grips::move_grip(&e.geom, gi, eff));
-                    let gp = gbcad_core::grips::grips(&e.geom)[gi];
+                    previews.push(doc.move_grip(&e.geom, gi, eff));
+                    let gp = doc.grips(&e.geom).get(gi).copied().unwrap_or(eff);
                     previews.push(Geom::Line { a: gp, b: eff });
                 }
             }
@@ -1641,6 +1740,45 @@ impl App {
                 render::draw_constraint_bars(&painter, doc, &m);
             }
             render::draw_ucs_icon(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
+            if let Some(bd) = &self.eng.st.doc.bedit {
+                // il punto base del blocco, sempre sopra il disegno
+                let q = render::pos(&m, bd.base);
+                let c = Color32::from_rgb(226, 163, 59);
+                painter.line_segment([q - egui::vec2(11.0, 0.0), q + egui::vec2(11.0, 0.0)], Stroke::new(1.6_f32, c));
+                painter.line_segment([q - egui::vec2(0.0, 11.0), q + egui::vec2(0.0, 11.0)], Stroke::new(1.6_f32, c));
+                painter.circle_filled(q, 4.0, c);
+                painter.text(q + egui::vec2(14.0, -4.0), egui::Align2::LEFT_BOTTOM, "punto base", FontId::proportional(11.0), c);
+                if let Some(d) = &bd.dynamic {
+                    // i tagli degli allungamenti e gli assi di ribaltamento, tratteggiati
+                    let bb = self.eng.st.doc.extents(Space::Model);
+                    let (y0, y1, x0, x1) = if bb.is_empty() { (bd.base.y - 10.0, bd.base.y + 10.0, bd.base.x - 10.0, bd.base.x + 10.0) } else { (bb.min.y, bb.max.y, bb.min.x, bb.max.x) };
+                    let cy = Color32::from_rgb(60, 200, 255);
+                    // le scritte degli allungamenti in cima/a destra, quelle dei ribaltamenti in fondo/a sinistra
+                    for (x, lab, top) in [(d.sx, "allunga X", true), (d.fx, "ribalta", false)] {
+                        if let Some(x) = x {
+                            let (a, b) = (render::pos(&m, P2::new(x, y0)), render::pos(&m, P2::new(x, y1)));
+                            render::dashed_line(&painter, a, b, Stroke::new(1.0_f32, cy));
+                            if top {
+                                painter.text(b + egui::vec2(3.0, -2.0), egui::Align2::LEFT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            } else {
+                                painter.text(a + egui::vec2(3.0, 2.0), egui::Align2::LEFT_TOP, lab, FontId::proportional(11.0), cy);
+                            }
+                        }
+                    }
+                    for (y, lab, right) in [(d.sy, "allunga Y", true), (d.fy, "ribalta", false)] {
+                        if let Some(y) = y {
+                            let (a, b) = (render::pos(&m, P2::new(x0, y)), render::pos(&m, P2::new(x1, y)));
+                            render::dashed_line(&painter, a, b, Stroke::new(1.0_f32, cy));
+                            if right {
+                                painter.text(b + egui::vec2(3.0, -2.0), egui::Align2::LEFT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            } else {
+                                painter.text(a + egui::vec2(-3.0, -2.0), egui::Align2::RIGHT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            }
+                        }
+                    }
+                }
+                painter.text(rect.left_top() + egui::vec2(10.0, 8.0), egui::Align2::LEFT_TOP, format!("Editor di blocchi: {}", bd.name), FontId::proportional(13.0), Color32::from_rgb(150, 220, 160));
+            }
 
             // mirino
             if let (true, Some(h)) = (inside, hover) {
@@ -1680,7 +1818,8 @@ impl App {
                     if let Some(e) = self.eng.st.doc.get(gid).cloned() {
                         self.eng.st.checkpoint("Modifica con i grip");
                         let before = self.eng.constrained_snapshot();
-                        self.eng.st.doc.get_mut(gid).unwrap().geom = gbcad_core::grips::move_grip(&e.geom, gi, eff);
+                        let ng = self.eng.st.doc.move_grip(&e.geom, gi, eff);
+                        self.eng.st.doc.get_mut(gid).unwrap().geom = ng;
                         self.eng.resolve_constraints(before);
                     }
                 } else {
@@ -1851,6 +1990,8 @@ impl eframe::App for App {
             }
         }
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
+        crate::blockpanels::manager_window(ctx, &mut self.blk_mgr, &mut self.eng);
+        crate::blockpanels::library_window(ctx, &mut self.blk_lib, &mut self.eng);
         panels::textstyle_window(ctx, &mut self.show_textstyle, &mut self.ts_sel, &mut self.eng);
         if let Some(p) = panels::lisp_console(ctx, &mut self.show_lisp, &mut self.lisp_buf, &mut self.eng) {
             if p {

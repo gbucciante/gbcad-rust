@@ -66,6 +66,23 @@ pub struct Block {
     pub entities: Vec<Entity>,
     /// Riferimento esterno: il percorso del disegno collegato (il contenuto viene ricaricato).
     pub xref: Option<String>,
+    /// Parametri del blocco dinamico.
+    pub dynamic: Option<crate::dynblock::DynDef>,
+}
+
+/// L'editor di blocchi aperto (BEDIT): nel modello ci sono gli oggetti del blocco, il disegno vero
+/// aspetta da parte in `host` e torna al suo posto alla chiusura.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockEdit {
+    pub name: String,
+    pub host: Vec<Entity>,
+    pub host_space: Space,
+    pub base: P2,
+    /// punto base della definizione salvata (se cambia, le istanze restano dove sono)
+    pub saved_base: P2,
+    pub dynamic: Option<crate::dynblock::DynDef>,
+    /// la definizione nuova non esiste ancora
+    pub is_new: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +192,8 @@ pub struct Document {
     pub anno_scale: f64,
     /// Scala della finestra di layout in corso di disegno (la impostano la vista e la stampa).
     pub anno_vp: std::cell::Cell<Option<f64>>,
+    /// Editor di blocchi aperto.
+    pub bedit: Option<BlockEdit>,
     next_id: EntityId,
 }
 
@@ -208,6 +227,7 @@ impl Document {
             vp_frozen: BTreeMap::new(),
             anno_scale: 1.0,
             anno_vp: std::cell::Cell::new(None),
+            bedit: None,
             next_id: 1,
         }
     }
@@ -343,10 +363,22 @@ impl Document {
     /* ----- blocchi ----- */
     /// Le entità di un INSERT nel sistema del disegno (un livello di annidamento; i blocchi annidati restano INSERT).
     pub fn explode_insert(&self, g: &Geom) -> Vec<Entity> {
-        let Geom::Insert { name, p, sx, sy, rot, attrs } = g else { return vec![] };
+        let Geom::Insert { name, p, sx, sy, rot, attrs, dynv } = g else { return vec![] };
         let Some(b) = self.blocks.get(name) else { return vec![] };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
-        b.entities
+        let dents;
+        let src: &[Entity] = match (&b.dynamic, dynv) {
+            (Some(d), Some(i)) => {
+                dents = d.apply(&b.entities, i);
+                &dents
+            }
+            (Some(d), None) if !d.states.is_empty() => {
+                dents = d.apply(&b.entities, &crate::dynblock::DynInst::default());
+                &dents
+            }
+            _ => &b.entities,
+        };
+        src
             .iter()
             .map(|e| {
                 // gli attributi mostrano il valore dell'inserimento (o quello predefinito)
@@ -360,6 +392,86 @@ impl Document {
                 Entity { id: 0, props: e.props.clone(), geom: g.transformed(&m) }
             })
             .collect()
+    }
+
+    /* ----- blocchi dinamici ----- */
+    /// Le maniglie dinamiche di un inserimento: (tipo, punto nel disegno). Vedi [`crate::dynblock::DynDef::grips`].
+    pub fn dyn_grips(&self, g: &Geom) -> Vec<(char, P2)> {
+        let Geom::Insert { name, p, sx, sy, rot, dynv, .. } = g else { return vec![] };
+        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let Some(d) = &b.dynamic else { return vec![] };
+        let inst = dynv.as_deref().cloned().unwrap_or_default();
+        let one = crate::dynblock::DynInst { nx: 1, ny: 1, ..inst.clone() };
+        let mut bb = BBox::EMPTY;
+        for e in d.apply(&b.entities, &one) {
+            bb.union(&self.entity_bbox(&e));
+        }
+        let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
+        let ext = (!bb.is_empty()).then_some(bb);
+        d.grips(ext, b.base, &inst).into_iter().map(|(k, q)| (k, m.apply(q))).collect()
+    }
+
+    /// Tutte le maniglie di un oggetto: quelle normali e, per i blocchi dinamici, quelle dei parametri.
+    pub fn grips(&self, g: &Geom) -> Vec<P2> {
+        let mut v = crate::grips::grips(g);
+        v.extend(self.dyn_grips(g).into_iter().map(|x| x.1));
+        v
+    }
+    /// Il tipo di ogni maniglia (' ' = normale).
+    pub fn grip_kinds(&self, g: &Geom) -> Vec<char> {
+        let mut v = vec![' '; crate::grips::grips(g).len()];
+        v.extend(self.dyn_grips(g).into_iter().map(|x| x.0));
+        v
+    }
+
+    /// Sposta la maniglia `i`: per quelle dinamiche cambia i valori dell'istanza.
+    pub fn move_grip(&self, g: &Geom, i: usize, np: P2) -> Geom {
+        let n0 = crate::grips::grips(g).len();
+        if i < n0 {
+            return crate::grips::move_grip(g, i, np);
+        }
+        let dg = self.dyn_grips(g);
+        let Some(&(kind, old)) = dg.get(i - n0) else { return g.clone() };
+        let Geom::Insert { name, p, sx, sy, rot, dynv, .. } = g else { return g.clone() };
+        let Some(b) = self.blocks.get(name) else { return g.clone() };
+        let Some(d) = &b.dynamic else { return g.clone() };
+        let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
+        let Some(inv) = m.invert() else { return g.clone() };
+        let (lo, ln) = (inv.apply(old), inv.apply(np));
+        let mut inst = dynv.as_deref().cloned().unwrap_or_default();
+        match kind {
+            'X' => inst.dx += ln.x - lo.x,
+            'Y' => inst.dy += ln.y - lo.y,
+            'F' => inst.fx = !inst.fx,
+            'G' => inst.fy = !inst.fy,
+            'A' => {
+                if let Some(a) = &d.ar {
+                    let (nx, ny) = d.counts(&inst);
+                    if a.dx.abs() > 1e-12 {
+                        inst.nx = (nx as f64 + ((ln.x - lo.x) / a.dx).round()).max(1.0) as u32;
+                    }
+                    if a.dy.abs() > 1e-12 {
+                        inst.ny = (ny as f64 + ((ln.y - lo.y) / a.dy).round()).max(1.0) as u32;
+                    }
+                    let (nx, ny) = d.counts(&inst);
+                    inst.nx = nx;
+                    inst.ny = ny;
+                }
+            }
+            'S' => {
+                // la maniglia degli stati passa allo stato seguente
+                let cur = d.states.iter().position(|s| s.0.eq_ignore_ascii_case(&inst.st)).unwrap_or(0);
+                if let Some(s) = d.states.get((cur + 1) % d.states.len().max(1)) {
+                    inst.st = s.0.clone();
+                }
+            }
+            _ => {}
+        }
+        let mut out = g.clone();
+        if let Geom::Insert { dynv, .. } = &mut out {
+            *dynv = (!inst.is_default()).then(|| Box::new(inst));
+        }
+        out
     }
 
     /// Carica (o ricarica) un riferimento esterno: il modello di `x` diventa il blocco `name`,
@@ -383,7 +495,7 @@ impl Document {
             if b.xref.is_some() || bn.starts_with('*') {
                 continue;
             }
-            self.blocks.insert(pre(bn), Block { name: pre(bn), base: b.base, entities: b.entities.iter().map(fix).collect(), xref: None });
+            self.blocks.insert(pre(bn), Block { name: pre(bn), base: b.base, entities: b.entities.iter().map(fix).collect(), xref: None, dynamic: b.dynamic.clone() });
         }
         for l in &x.layers {
             if l.name == "0" || self.layer(&pre(&l.name)).is_some() {
@@ -394,7 +506,7 @@ impl Document {
             self.layers.push(nl);
         }
         let ents = x.model.iter().map(fix).collect();
-        self.blocks.insert(name.to_string(), Block { name: name.to_string(), base: P2::ZERO, entities: ents, xref: Some(path.to_string()) });
+        self.blocks.insert(name.to_string(), Block { name: name.to_string(), base: P2::ZERO, entities: ents, xref: Some(path.to_string()), dynamic: None });
     }
 
     /// Stacca un riferimento esterno: via il blocco, i suoi dipendenti, i livelli e gli inserimenti.
@@ -413,7 +525,7 @@ impl Document {
 
     /// Gli attributi di un inserimento come (etichetta, testo già posizionato nel disegno).
     pub fn insert_attribs(&self, g: &Geom) -> Vec<(String, Geom)> {
-        let Geom::Insert { name, p, sx, sy, rot, attrs } = g else { return vec![] };
+        let Geom::Insert { name, p, sx, sy, rot, attrs, .. } = g else { return vec![] };
         let Some(b) = self.blocks.get(name) else { return vec![] };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
         b.entities

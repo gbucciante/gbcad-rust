@@ -278,7 +278,7 @@ fn blank(kind: &str, doc: &Document) -> Option<Geom> {
         "TEXT" => Geom::Text { p: o, align_pt: None, height: doc.header.textsize, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 },
         "MTEXT" => Geom::MText { p: o, height: doc.header.textsize, width: 0.0, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), attach: 1 },
         "ATTDEF" => Geom::AttDef { p: o, height: doc.header.textsize, rot: 0.0, tag: "TAG".into(), prompt: String::new(), value: String::new(), style: doc.current_text_style.clone() },
-        "INSERT" => Geom::Insert { name: String::new(), p: o, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] },
+        "INSERT" => Geom::Insert { name: String::new(), p: o, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None },
         "SOLID" | "TRACE" => Geom::Solid { pts: [o; 4] },
         "SPLINE" => Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![], closed: false },
         _ => return None,

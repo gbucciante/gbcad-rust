@@ -1274,6 +1274,7 @@ name = "gbcad-cmd"
 version = "0.1.0"
 dependencies = [
  "gbcad-core",
+ "gbcad-dxf",
  "gbcad-lisp",
 ]
 

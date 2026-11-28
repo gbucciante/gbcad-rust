@@ -135,7 +135,7 @@ impl XrefPlace {
     fn place(&mut self, st: &mut State, rot: f64) -> Flow {
         let Some(p) = self.p else { return Flow::Done };
         st.checkpoint("Riferimento esterno");
-        st.add(Geom::Insert { name: self.name.clone(), p, sx: self.scale, sy: self.scale, rot, attrs: vec![] });
+        st.add(Geom::Insert { name: self.name.clone(), p, sx: self.scale, sy: self.scale, rot, attrs: vec![], dynv: None });
         st.msg(format!("Riferimento esterno {} collegato.", self.name));
         Flow::Done
     }

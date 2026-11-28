@@ -281,8 +281,8 @@ impl Geom {
             },
             Geom::Insert { name, p, sx, sy, rot, .. } => {
                 let dir = m.apply_vec(P2::polar(1.0, *rot));
-                let attrs = if let Geom::Insert { attrs, .. } = self { attrs.clone() } else { vec![] };
-                Geom::Insert { name: name.clone(), p: m.apply(*p), sx: sx * k, sy: if mir { -sy * k } else { sy * k }, rot: dir.angle(), attrs }
+                let (attrs, dynv) = if let Geom::Insert { attrs, dynv, .. } = self { (attrs.clone(), dynv.clone()) } else { (vec![], None) };
+                Geom::Insert { name: name.clone(), p: m.apply(*p), sx: sx * k, sy: if mir { -sy * k } else { sy * k }, rot: dir.angle(), attrs, dynv }
             }
             Geom::AttDef { p, height, rot, tag, prompt, value, style } => Geom::AttDef { p: m.apply(*p), height: height * k, rot: text_rot(m, *rot), tag: tag.clone(), prompt: prompt.clone(), value: value.clone(), style: style.clone() },
             Geom::Surface { name, pts, tris } => Geom::Surface {

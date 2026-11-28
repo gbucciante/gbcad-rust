@@ -1138,8 +1138,8 @@ impl Command for BlockCmd {
                     e.id = i as u64 + 1;
                 }
                 st.doc.remove(&ids);
-                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents, xref: None });
-                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] });
+                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents, xref: None, dynamic: None });
+                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None });
                 st.vars.insert_name = self.name.clone();
                 st.msg(format!("Blocco {} creato con {} oggetti.", self.name, ids.len()));
                 return Flow::Done;
@@ -1197,8 +1197,8 @@ impl Command for InsertCmd {
             (1, Input::Point(p)) => {
                 self.p = p;
                 self.step = 2;
-                self.scale = 1.0;
-                st.ask(Want::Value, "Fattore di scala <1>:");
+                self.scale = if st.vars.insert_scale.abs() > 1e-12 { st.vars.insert_scale } else { 1.0 };
+                st.ask(Want::Value, &format!("Fattore di scala <{}>:", fmt(self.scale)));
             }
             (2, Input::Value(v)) if v.abs() > 1e-12 => {
                 self.scale = v;
@@ -1207,7 +1207,7 @@ impl Command for InsertCmd {
             (2, Input::Enter) => self.ask_rot(st),
             (3, Input::Value(v)) => return self.commit(st, rad(v)),
             (3, Input::Point(q)) => return self.commit(st, self.p.angle_to(q)),
-            (3, Input::Enter) => return self.commit(st, 0.0),
+            (3, Input::Enter) => return self.commit(st, rad(st.vars.insert_rot)),
             (4, Input::Text(t)) => return self.next_attr(st, Some(t)),
             (4, Input::Enter) => return self.next_attr(st, None),
             (_, Input::Enter) => return Flow::Done,
@@ -1217,9 +1217,9 @@ impl Command for InsertCmd {
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
         if self.step == 1 {
-            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] }]
+            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }]
         } else if self.step == 3 {
-            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c), attrs: vec![] }]
+            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c), attrs: vec![], dynv: None }]
         } else {
             vec![]
         }
@@ -1234,7 +1234,7 @@ impl InsertCmd {
     }
     fn ask_rot(&mut self, st: &mut State) {
         self.step = 3;
-        st.ask(Want::Value, "Angolo di rotazione <0>:");
+        st.ask(Want::Value, &format!("Angolo di rotazione <{}>:", fmt(st.vars.insert_rot)));
         st.prompt.base = Some(self.p);
     }
     fn commit(&mut self, st: &mut State, rot: f64) -> Flow {
@@ -1270,7 +1270,7 @@ impl InsertCmd {
     }
     fn finish(&mut self, st: &mut State) -> Flow {
         st.checkpoint("Inserisci");
-        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.rot, attrs: std::mem::take(&mut self.attrs) });
+        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.rot, attrs: std::mem::take(&mut self.attrs), dynv: None });
         Flow::Done
     }
 }

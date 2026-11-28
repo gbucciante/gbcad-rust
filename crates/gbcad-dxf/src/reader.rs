@@ -411,7 +411,8 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
             } else if !upper.starts_with("*MODEL_SPACE") && !name.is_empty() {
                 // 70 & 4: riferimento esterno, il percorso nel codice 1 (il contenuto si ricarica dal file)
                 let xref = if r.i(70).unwrap_or(0) & 4 != 0 { r.s(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) } else { None };
-                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref });
+                let dynamic = gbcad_strings(&r, "DYN").and_then(|v| gbcad_core::dynblock::decode_def(&v));
+                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref, dynamic });
             }
             i = k + 1;
             continue;
@@ -594,7 +595,13 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 }
                 match gbcad_annot(&r) {
                     Some(g) => push(g, props),
-                    None => push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs }, props),
+                    None => {
+                        // istanza di blocco dinamico: il blocco anonimo *U è la sua forma, il nome vero è nei dati estesi
+                        let dy = gbcad_strings(&r, "DYNI");
+                        let dynv = dy.as_ref().and_then(|v| gbcad_core::dynblock::DynInst::decode(v.first()?)).map(Box::new);
+                        let name = dy.as_ref().and_then(|v| v.get(1)).filter(|_| dynv.is_some()).map(|s| s.trim().to_string()).unwrap_or(name);
+                        push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs, dynv }, props)
+                    }
                 }
                 k = j;
                 continue;
@@ -701,7 +708,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => {
                         // le altre quote (ordinate) si mostrano col loro blocco anonimo
                         if let Some(bn) = r.s(2) {
-                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] }, props);
+                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }, props);
                         }
                     }
                 }
@@ -967,6 +974,13 @@ fn push_vertex(v: &mut Vec<Vertex>, p: P2, bulge: f64) {
         }
     }
     v.push(Vertex { p, bulge });
+}
+
+/// Le stringhe (1000) dei dati estesi GBCAD che cominciano con la parola `kind`.
+fn gbcad_strings(r: &Rec, kind: &str) -> Option<Vec<String>> {
+    let start = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD")?;
+    let mut it = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).filter(|(c, _)| **c == 1000).map(|(_, v)| v.to_string());
+    (it.next()?.trim() == kind).then(|| it.collect())
 }
 
 /// Direttrici e tabelle di GB-CAD: un INSERT di blocco anonimo con i dati estesi GBCAD.

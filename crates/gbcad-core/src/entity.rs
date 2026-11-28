@@ -111,7 +111,7 @@ pub enum Geom {
     Text { p: P2, align_pt: Option<P2>, height: f64, rot: f64, value: String, style: String, h: HAlign, v: VAlign, width_factor: f64 },
     MText { p: P2, height: f64, width: f64, rot: f64, value: String, style: String, attach: u8 },
     /// Blocco inserito; `attrs` sono i valori degli attributi (etichetta, valore).
-    Insert { name: String, p: P2, sx: f64, sy: f64, rot: f64, attrs: Vec<(String, String)> },
+    Insert { name: String, p: P2, sx: f64, sy: f64, rot: f64, attrs: Vec<(String, String)>, dynv: Option<Box<crate::dynblock::DynInst>> },
     /// Pieno a 3 o 4 vertici (SOLID), nell'ordine DXF 1-2-4-3.
     Solid { pts: [P2; 4] },
     /// Quota lineare/allineata: punti misurati, posizione della linea di quota, testo (vuoto = misura).

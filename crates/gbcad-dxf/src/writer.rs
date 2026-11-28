@@ -260,6 +260,14 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 }
             }
         }
+        Geom::Insert { dynv: Some(_), .. } => {
+            // blocco dinamico: in R12 l'istanza si scrive esplosa
+            if let Some(parts) = modify::explode(doc, e) {
+                for s in parts {
+                    write_entity(w, doc, &s, paper);
+                }
+            }
+        }
         Geom::Insert { name, p, sx, sy, rot, .. } => {
             let atts = doc.insert_attribs(&e.geom);
             w.common("INSERT", pr, paper);

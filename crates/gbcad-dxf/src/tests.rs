@@ -82,8 +82,8 @@ pub fn full_sample() -> Document {
     d.add(gbcad_core::hatch::make_hatch(vec![sq(200.0, 200.0, 40.0)], "BRICK", 2.0, 0.5));
     // blocco con quota dentro, e un inserimento
     let be = vec![Entity { id: 1, props: Props::default(), geom: Geom::Line { a: p2(0.0, 0.0), b: p2(5.0, 5.0) } }];
-    d.blocks.insert("SEDIA".into(), Block { name: "SEDIA".into(), base: P2::ZERO, entities: be, xref: None });
-    d.add(Geom::Insert { name: "SEDIA".into(), p: p2(400.0, 0.0), sx: 2.0, sy: 2.0, rot: 0.5, attrs: vec![] });
+    d.blocks.insert("SEDIA".into(), Block { name: "SEDIA".into(), base: P2::ZERO, entities: be, xref: None, dynamic: None });
+    d.add(Geom::Insert { name: "SEDIA".into(), p: p2(400.0, 0.0), sx: 2.0, sy: 2.0, rot: 0.5, attrs: vec![], dynv: None });
     // layout con una finestra e un testo
     d.space = Space::Layout(0);
     d.add(Geom::Viewport { c: p2(150.0, 120.0), w: 200.0, h: 150.0, view_c: p2(100.0, 100.0), view_h: 300.0, on: true });
@@ -153,11 +153,11 @@ fn write_sample_2000() {
 
 fn civil_sample() -> Document {
     let mut d = Document::new();
-    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None };
+    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None, dynamic: None };
     blk.entities.push(Entity::new(Geom::Circle { c: P2::ZERO, r: 1.0 }));
     blk.entities.push(Entity::new(Geom::AttDef { p: p2(1.5, 0.0), height: 1.0, rot: 0.0, tag: "NUMERO".into(), prompt: "Numero picchetto".into(), value: "0".into(), style: "Standard".into() }));
     d.blocks.insert(blk.name.clone(), blk);
-    d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(10.0, 20.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), "P12".into())] });
+    d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(10.0, 20.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), "P12".into())], dynv: None });
     d.add(Geom::Surface { name: "TIN".into(), pts: vec![[0.0, 0.0, 1.0], [10.0, 0.0, 2.0], [10.0, 10.0, 3.0], [0.0, 10.0, 4.0]], tris: vec![[0, 1, 2], [0, 2, 3]] });
     d.add(Geom::Image { path: "foto.png".into(), p: p2(5.0, 5.0), w: 40.0, h: 30.0, rot: 0.0 });
     d.add(Geom::Point { p: p2(3.0, 4.0), z: 7.25 });
@@ -202,7 +202,7 @@ fn xrif_salvato_come_percorso() {
     x.current_layer = "MURI".into();
     x.add(Geom::Line { a: p2(0.0, 0.0), b: p2(10.0, 0.0) });
     d.bind_xref("pianta", "pianta.dxf", &x);
-    d.add(Geom::Insert { name: "pianta".into(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] });
+    d.add(Geom::Insert { name: "pianta".into(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None });
     for s in [write_dxf_2000(&d), write_dxf_r12(&d)] {
         let (d2, _) = read_dxf(&s).unwrap();
         let b = &d2.blocks["pianta"];
@@ -241,13 +241,13 @@ fn write_demo_terreno() {
     for p in pts.iter().step_by(23) {
         d.add(Geom::Point { p: p2(p[0], p[1]), z: p[2] });
     }
-    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None };
+    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None, dynamic: None };
     blk.entities.push(Entity::new(Geom::Circle { c: P2::ZERO, r: 2.0 }));
     blk.entities.push(Entity::new(Geom::AttDef { p: p2(3.0, -1.0), height: 3.0, rot: 0.0, tag: "NUMERO".into(), prompt: "Numero picchetto".into(), value: "0".into(), style: "Standard".into() }));
     d.blocks.insert(blk.name.clone(), blk);
     d.current_layer = "0".into();
     for (k, x) in [40.0, 120.0, 200.0].iter().enumerate() {
-        d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(*x, 150.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), format!("P{}", k + 1))] });
+        d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(*x, 150.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), format!("P{}", k + 1))], dynv: None });
     }
     let out = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "/tmp/claude-0/demo-terreno.dxf".into());
     std::fs::write(out, write_dxf_2000(&d)).unwrap();

@@ -81,6 +81,9 @@ struct DimBlock {
     name: String,
     rec: String,
     parts: Vec<Geom>,
+    /// Blocchi dinamici: le entità dell'istanza (con le loro proprietà) e il punto base.
+    ents: Vec<Entity>,
+    base: P2,
 }
 
 struct Ctx<'a> {
@@ -172,7 +175,23 @@ pub fn write_dxf_2000(doc: &Document) -> String {
                 }
             };
             let parts = if is_dim { doc.dim_parts(&e.geom) } else { gbcad_core::annot::parts(&e.geom) };
-            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts });
+            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts, ents: vec![], base: P2::ZERO });
+        }
+        // istanze di blocchi dinamici: come AutoCAD, un blocco anonimo con la forma dell'istanza
+        if let Geom::Insert { name: bn, dynv: Some(i), .. } = &e.geom {
+            if let Some(b) = doc.blocks.get(bn) {
+                if let Some(d) = &b.dynamic {
+                    let name = loop {
+                        let n = format!("*U{dn}");
+                        dn += 1;
+                        if !used.contains(&n) {
+                            used.insert(n.clone());
+                            break n;
+                        }
+                    };
+                    dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts: vec![], ents: d.apply(&b.entities, i), base: b.base });
+                }
+            }
         }
     }
     let ctx = Ctx { doc, layer_ph: ph_normal.clone(), style_h, arrow_rec, dim_blocks, block_rec };
@@ -433,6 +452,14 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         let b = &doc.blocks[name];
         let anon = name.starts_with('*');
         begin(&mut body, h, &sym_block(name), b.base, if anon { 1 } else if b.xref.is_some() { 4 } else { 0 }, false, b.xref.as_deref().unwrap_or(""));
+        if let Some(d) = &b.dynamic {
+            // blocco dinamico: i parametri nei dati estesi GBCAD della definizione
+            body.p(1001, "GBCAD");
+            body.p(1000, "DYN");
+            for t in gbcad_core::dynblock::encode_def(d) {
+                body.p(1000, t);
+            }
+        }
         for e in &b.entities {
             write_entity(&mut body, &ctx, e, h, false);
         }
@@ -447,7 +474,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         end(&mut body, h, false);
     }
     for d in &dbs {
-        begin(&mut body, &d.rec, &d.name, P2::ZERO, 1, false, "");
+        begin(&mut body, &d.rec, &d.name, d.base, 1, false, "");
+        for e in &d.ents {
+            write_entity(&mut body, &ctx, e, &d.rec, false);
+        }
         for g in &d.parts {
             let e = Entity { id: 0, props: byblock_props(), geom: g.clone() };
             write_entity(&mut body, &ctx, &e, &d.rec, false);
@@ -1008,12 +1038,21 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             if !atts.is_empty() {
                 b.p(66, 1);
             }
-            b.p(2, sym_block(name));
+            match ctx.dim_blocks.get(&key(e)) {
+                Some(db) => b.p(2, &db.name),
+                None => b.p(2, sym_block(name)),
+            }
             b.pt(10, *p);
             b.f(41, *sx);
             b.f(42, *sy);
             b.f(43, 1.0);
             b.f(50, deg(norm_ang(*rot)));
+            if let Geom::Insert { dynv: Some(i), .. } = &e.geom {
+                b.p(1001, "GBCAD");
+                b.p(1000, "DYNI");
+                b.p(1000, i.encode());
+                b.p(1000, name);
+            }
             if !atts.is_empty() {
                 for (tag, t) in &atts {
                     let Geom::Text { p, height, rot, value, style, .. } = t else { continue };

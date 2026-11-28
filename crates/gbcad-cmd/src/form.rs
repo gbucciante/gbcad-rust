@@ -19,6 +19,8 @@ pub enum Step {
     Text(String, String),
     /// (messaggio, [(lettera, parola)], lettera di default)
     Kw(String, Vec<(&'static str, &'static str)>, &'static str),
+    /// domanda che dipende dallo stato e dalle risposte già date (None = saltata, risposta vuota)
+    Lazy(fn(&State, &[Ans]) -> Option<Step>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +91,14 @@ impl Form {
                 return Flow::Done;
             };
             match step {
+                Step::Lazy(f) => {
+                    let i = self.ans.len();
+                    match f(st, &self.ans) {
+                        Some(s) => self.steps[i] = s,
+                        None => self.ans.push(Ans::Text(String::new())),
+                    }
+                    continue;
+                }
                 Step::Sel(p, f) => {
                     if !st.sel.is_empty() {
                         let ids: Vec<EntityId> = std::mem::take(&mut st.sel).into_iter().filter(|i| st.doc.get(*i).is_some_and(|e| f(&e.geom))).collect();

@@ -13,6 +13,14 @@ pub use writer2000::write_dxf_2000;
 /// Copia del documento pronta per il file: i riferimenti esterni restano solo come percorso
 /// (il contenuto si ricarica dal loro file), senza i blocchi e i livelli dipendenti "XRIF|nome".
 fn for_export(doc: &gbcad_core::Document) -> std::borrow::Cow<'_, gbcad_core::Document> {
+    // con l'editor di blocchi aperto si salva il disegno vero (il blocco com'è stato salvato)
+    if let Some(b) = &doc.bedit {
+        let mut d = doc.clone();
+        d.model = b.host.clone();
+        d.space = b.host_space;
+        d.bedit = None;
+        return std::borrow::Cow::Owned(for_export(&d).into_owned());
+    }
     let xrefs: Vec<String> = doc.blocks.values().filter(|b| b.xref.is_some()).map(|b| format!("{}|", b.name)).collect();
     if xrefs.is_empty() {
         return std::borrow::Cow::Borrowed(doc);
