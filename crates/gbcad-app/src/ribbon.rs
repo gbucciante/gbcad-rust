@@ -24,21 +24,25 @@ pub enum Tab {
     Home,
     Insert,
     Annotate,
+    Parametric,
     View,
     Manage,
     Output,
+    Survey,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::View, Tab::Manage, Tab::Output];
+    pub const ALL: [Tab; 8] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::View, Tab::Manage, Tab::Output, Tab::Survey];
     pub fn label(&self) -> &'static str {
         match self {
             Tab::Home => "Inizio",
             Tab::Insert => "Inserisci",
             Tab::Annotate => "Annota",
+            Tab::Parametric => "Parametrico",
             Tab::View => "Vista",
             Tab::Manage => "Gestisci",
             Tab::Output => "Output",
+            Tab::Survey => "Rilievo",
         }
     }
 }
@@ -504,6 +508,118 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             arrow((0.55, 0.35), (0.12, 0.85), W);
             ln((0.55, 0.35), (0.9, 0.35), W);
             ln((0.6, 0.2), (0.9, 0.2), Y);
+        }
+        "gchorizontal" => {
+            ln((0.1, 0.5), (0.9, 0.5), W);
+            ln((0.1, 0.35), (0.1, 0.65), Y);
+            ln((0.9, 0.35), (0.9, 0.65), Y);
+        }
+        "gcvertical" => {
+            ln((0.5, 0.1), (0.5, 0.9), W);
+            ln((0.35, 0.1), (0.65, 0.1), Y);
+            ln((0.35, 0.9), (0.65, 0.9), Y);
+        }
+        "gcparallel" => {
+            ln((0.15, 0.85), (0.55, 0.15), W);
+            ln((0.45, 0.85), (0.85, 0.15), Y);
+        }
+        "gcperpendicular" => {
+            ln((0.1, 0.85), (0.9, 0.85), W);
+            ln((0.5, 0.85), (0.5, 0.12), Y);
+            poly(&[(0.5, 0.72), (0.63, 0.72), (0.63, 0.85)], G);
+        }
+        "gccoincident" => {
+            ln((0.1, 0.8), (0.5, 0.5), W);
+            ln((0.5, 0.5), (0.9, 0.75), W);
+            p.rect_filled(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.18)), 0.0, B);
+        }
+        "gcfix" => {
+            p.rect_filled(Rect::from_min_max(q(0.25, 0.48), q(0.75, 0.88)), 2.0, Y);
+            arc(0.5, 0.48, 0.17, 0.0, std::f32::consts::PI, Y);
+            ln((0.33, 0.48), (0.33, 0.4), Y);
+            ln((0.67, 0.48), (0.67, 0.4), Y);
+        }
+        "gcequal" => {
+            ln((0.15, 0.38), (0.85, 0.38), W);
+            ln((0.15, 0.62), (0.85, 0.62), W);
+        }
+        "gcconcentric" => {
+            circ(0.5, 0.5, 0.38, W);
+            circ(0.5, 0.5, 0.18, Y);
+        }
+        "delconstraint" => {
+            ln((0.15, 0.38), (0.85, 0.38), G);
+            ln((0.15, 0.62), (0.85, 0.62), G);
+            ln((0.2, 0.2), (0.8, 0.8), Color32::from_rgb(230, 80, 80));
+            ln((0.8, 0.2), (0.2, 0.8), Color32::from_rgb(230, 80, 80));
+        }
+        "constraintbar" => {
+            p.rect_filled(Rect::from_min_max(q(0.08, 0.35), q(0.92, 0.65)), 2.0, Color32::from_rgb(70, 74, 82));
+            ln((0.16, 0.5), (0.36, 0.5), W);
+            ln((0.45, 0.42), (0.6, 0.42), W);
+            ln((0.45, 0.58), (0.6, 0.58), W);
+            ln((0.72, 0.4), (0.72, 0.6), W);
+            ln((0.66, 0.6), (0.84, 0.6), W);
+        }
+        "3dorbit" => {
+            circ(0.5, 0.5, 0.18, W);
+            arc(0.5, 0.5, 0.4, 0.3, 2.8, B);
+            arc(0.5, 0.5, 0.4, 3.4, 5.9, B);
+            arrow((0.2, 0.32), (0.13, 0.42), B);
+            arrow((0.8, 0.68), (0.87, 0.58), B);
+        }
+        "plan" | "vs_wire" | "vs_shade" => {
+            let f = [(0.2, 0.35), (0.6, 0.35), (0.6, 0.85), (0.2, 0.85)];
+            let t = [(0.2, 0.35), (0.4, 0.15), (0.8, 0.15), (0.6, 0.35)];
+            let r = [(0.6, 0.35), (0.8, 0.15), (0.8, 0.65), (0.6, 0.85)];
+            if id == "vs_shade" {
+                fill(&f, Color32::from_rgb(70, 120, 190));
+                fill(&t, Color32::from_rgb(130, 175, 230));
+                fill(&r, Color32::from_rgb(45, 85, 140));
+            }
+            if id == "plan" {
+                poly(&[(0.15, 0.15), (0.85, 0.15), (0.85, 0.85), (0.15, 0.85)], W);
+                ln((0.15, 0.5), (0.85, 0.5), G);
+                ln((0.5, 0.15), (0.5, 0.85), G);
+            } else {
+                poly(&f, W);
+                poly(&t, W);
+                poly(&r, W);
+            }
+        }
+        "attdef" | "attedit" => {
+            poly(&[(0.08, 0.3), (0.7, 0.3), (0.92, 0.5), (0.7, 0.7), (0.08, 0.7)], W);
+            p.circle_filled(q(0.75, 0.5), s * 0.05, W);
+            p.text(q(0.38, 0.5), egui::Align2::CENTER_CENTER, if id == "attdef" { "ATT" } else { "A=" }, egui::FontId::proportional(s * 0.26), Y);
+        }
+        "importpoints" | "elev" | "elevat" => {
+            for (x, y) in [(0.2, 0.7), (0.45, 0.45), (0.7, 0.62), (0.8, 0.25), (0.3, 0.25)] {
+                ln((x - 0.06, y), (x + 0.06, y), W);
+                ln((x, y - 0.06), (x, y + 0.06), W);
+            }
+            if id == "importpoints" {
+                arrow((0.5, 0.95), (0.5, 0.65), B);
+            } else {
+                p.text(q(0.62, 0.86), egui::Align2::CENTER_CENTER, "Z", egui::FontId::proportional(s * 0.3), Y);
+            }
+        }
+        "contours" => {
+            for (r, c) in [(0.4, W), (0.27, G), (0.14, Y)] {
+                p.add(Shape::ellipse_stroke(q(0.5, 0.5), Vec2::new(r * s, r * s * 0.7), Stroke::new(w, c)));
+            }
+        }
+        "volumes" => {
+            fill(&[(0.1, 0.55), (0.9, 0.55), (0.9, 0.85), (0.1, 0.85)], Color32::from_rgb(150, 110, 70));
+            pl(&[(0.1, 0.4), (0.3, 0.3), (0.5, 0.6), (0.7, 0.35), (0.9, 0.5)], W);
+            ln((0.1, 0.55), (0.9, 0.55), Y);
+        }
+        "profile" => {
+            ln((0.1, 0.88), (0.9, 0.88), G);
+            ln((0.1, 0.88), (0.1, 0.12), G);
+            for x in [0.3, 0.5, 0.7] {
+                ln((x, 0.88), (x, 0.2), Color32::from_gray(90));
+            }
+            pl(&[(0.1, 0.65), (0.3, 0.5), (0.5, 0.58), (0.7, 0.3), (0.9, 0.4)], Color32::from_rgb(230, 80, 80));
         }
         _ => {
             p.rect_stroke(Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)), 2.0, Stroke::new(w, G));

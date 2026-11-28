@@ -56,6 +56,11 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("imageattach", "Collega immagine raster", &["IMMAGINE", "IMAGEATTACH", "IAT", "IMM"]),
     ("xattach", "Collega riferimento esterno", &["XA", "XATTACH", "XRIFALLEGA"]),
     ("xref", "Gestione riferimenti esterni", &["XR", "XREF", "XRIF", "RIFERIMENTI"]),
+    // vista 3D
+    ("3dorbit", "Orbita 3D", &["3DO", "3DORBIT", "3DORBITA", "ORBITA"]),
+    ("plan", "Vista in pianta", &["PLAN", "PIANTA"]),
+    ("vscurrent", "Stile di visualizzazione", &["VS", "VSCURRENT", "STILEVIS"]),
+    ("persp", "Prospettiva sì/no", &["PERSPECTIVE", "PROSPETTIVA"]),
     // terreno
     ("elev", "Quota corrente", &["ELEV", "QUOTACORRENTE"]),
     ("importpoints", "Importa punti da file", &["IMPORTAPUNTI", "IMPORTPOINTS", "IP"]),

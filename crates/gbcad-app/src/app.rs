@@ -54,6 +54,8 @@ pub struct App {
     lisp_buf: String,
     /// texture delle immagini raster collegate, per percorso
     images: HashMap<String, Option<egui::TextureHandle>>,
+    /// vista 3D attiva (3DORBITA)
+    orbit: Option<crate::view3d::Orbit>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -132,6 +134,7 @@ impl App {
             show_lisp: false,
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
             images: HashMap::new(),
+            orbit: None,
         };
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
@@ -500,6 +503,25 @@ impl App {
                 "dimstyle" => self.show_dimstyle = true,
                 "textstyle" => self.show_textstyle = true,
                 "lisp" => self.show_lisp = true,
+                "orbit" => {
+                    let keep = self.orbit.map(|o| (o.shaded, o.persp, o.zscale));
+                    let mut o = crate::view3d::Orbit::fit(&self.eng.st.doc);
+                    if let Some((sh, pe, zs)) = keep {
+                        (o.shaded, o.persp, o.zscale) = (sh, pe, zs);
+                    }
+                    self.orbit = Some(o);
+                    self.eng.st.msg("Trascinare per ruotare la vista. Esc o PIANTA per tornare alla pianta.");
+                }
+                "plan" => self.orbit = None,
+                "vs_shade" | "vs_wire" => {
+                    let o = self.orbit.get_or_insert_with(|| crate::view3d::Orbit::fit(&self.eng.st.doc));
+                    o.shaded = p == "vs_shade";
+                }
+                "persp" => {
+                    if let Some(o) = &mut self.orbit {
+                        o.persp = !o.persp;
+                    }
+                }
                 "osnap" => self.show_osnap = true,
                 "help" => self.show_help = true,
                 _ => {}
@@ -535,6 +557,10 @@ impl App {
             }
             esc = i.consume_key(Modifiers::NONE, Key::Escape);
         });
+        if esc && self.orbit.is_some() && self.eng.is_idle() {
+            self.orbit = None;
+            self.eng.st.msg("Vista in pianta.");
+        }
         if esc {
             self.grip = None;
             self.box_start = None;
@@ -949,6 +975,8 @@ impl App {
                             rb::panel(ui, "Blocco", |ui| {
                                 b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
                                 b(ui, "block", "Crea", "Crea blocco (B)");
+                                b(ui, "attdef", "Definisci\nattributi", "Definizione attributo (ATT)");
+                                b(ui, "attedit", "Modifica\nattributi", "Modifica i valori degli attributi (ATE)");
                             });
                             rb::panel(ui, "Riferimento", |ui| {
                                 b(ui, "xref", "Allega", "Allega riferimento esterno DXF (XA)");
@@ -987,6 +1015,57 @@ impl App {
                                 go.set(g2);
                             }
                         }
+                        Tab::Parametric => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Geometrico", |ui| {
+                                b(ui, "gccoincident", "Coinci-\ndente", "Vincolo coincidente (GCCOINCIDENTE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gchorizontal", "Orizzontale", "Vincolo orizzontale (GCORIZZONTALE)");
+                                    sm(ui, &mut g2, "gcvertical", "Verticale", "Vincolo verticale (GCVERTICALE)");
+                                    sm(ui, &mut g2, "gcfix", "Fisso", "Vincolo fisso (GCFISSO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcparallel", "Parallelo", "Vincolo parallelo (GCPARALLELO)");
+                                    sm(ui, &mut g2, "gcperpendicular", "Perpendic.", "Vincolo perpendicolare (GCPERPENDICOLARE)");
+                                    sm(ui, &mut g2, "gcequal", "Uguale", "Vincolo uguale (GCUGUALE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcconcentric", "Concentrico", "Vincolo concentrico (GCCONCENTRICO)");
+                                    sm(ui, &mut g2, "constraintbar", "Mostra/Nascondi", "Barre dei vincoli (VINCBARRE)");
+                                });
+                            });
+                            rb::panel(ui, "Gestisci", |ui| {
+                                b(ui, "delconstraint", "Elimina\nvincoli", "Elimina i vincoli degli oggetti selezionati (ELIMVINC)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Survey => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Punti", |ui| {
+                                b(ui, "importpoints", "Importa\npunti", "Importa punti N X Y Z da file di testo o CSV (IMPORTAPUNTI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "point", "Punto", "Punto: digitare x,y,z per la quota (PO)");
+                                    sm(ui, &mut g2, "elev", "Quota corrente", "Quota dei nuovi punti (ELEV)");
+                                });
+                            });
+                            rb::panel(ui, "Superficie", |ui| {
+                                b(ui, "tin", "Crea\nsuperficie", "Superficie TIN dai punti quotati (SUPERFICIE)");
+                                b(ui, "contours", "Curve di\nlivello", "Curve di livello dalla superficie (CURVELIVELLO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "elevat", "Quota in un punto", "Quota della superficie in un punto (QUOTASUP)");
+                                    sm(ui, &mut g2, "3dorbit", "Vista 3D", "Orbita 3D sulla superficie (3DORBITA)");
+                                });
+                            });
+                            rb::panel(ui, "Analisi", |ui| {
+                                b(ui, "volumes", "Volumi", "Sterro e riporto rispetto a un piano (VOLUMI)");
+                                b(ui, "profile", "Profilo", "Profilo longitudinale lungo una linea o polilinea (PROFILO)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
                         Tab::View => {
                             rb::panel(ui, "Navigazione", |ui| {
                                 b(ui, "zoomext", "Estensioni", "Zoom estensioni (ZE)");
@@ -1002,6 +1081,12 @@ impl App {
                             rb::panel(ui, "Finestre", |ui| {
                                 b(ui, "mview", "Finestra\nlayout", "Crea una finestra nel layout (MV)");
                                 b(ui, "ucs", "UCS", "Sistema di coordinate utente (UCS)");
+                            });
+                            rb::panel(ui, "Viste 3D", |ui| {
+                                b(ui, "3dorbit", "Orbita", "Orbita 3D (3DO)");
+                                b(ui, "plan", "Pianta", "Torna alla vista in pianta (PIANTA)");
+                                b(ui, "vs_shade", "Ombreggiato", "Stile di visualizzazione ombreggiato (VS O)");
+                                b(ui, "vs_wire", "Filo di\nferro", "Stile di visualizzazione filo di ferro (VS F)");
                             });
                         }
                         Tab::Manage => {
@@ -1031,6 +1116,11 @@ impl App {
                     "props" => self.show_props = !self.show_props,
                     "zoomwin" => self.run("zoom"),
                     "pdf" => self.run("exportpdf"),
+                    "xref" => self.run("xattach"),
+                    "image" => self.run("imageattach"),
+                    "vs_shade" | "vs_wire" | "persp" => {
+                        self.eng.st.panel_request = Some(c);
+                    }
                     "svg" => self.run("exportsvg"),
                     c => self.run(c),
                 }
@@ -1168,6 +1258,32 @@ impl App {
                 self.fit_pending = false;
                 self.zoom_extents();
                 self.view_prev.clear();
+            }
+            if let Some(mut o) = self.orbit {
+                if self.space() != Space::Model {
+                    self.orbit = None;
+                } else {
+                    let painter = ui.painter_at(rect);
+                    let (scroll, shift, mid) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.shift, i.pointer.middle_down()));
+                    let d = resp.drag_delta();
+                    if resp.dragged() && (shift || mid) {
+                        o.pan_by(d.x, d.y, rect);
+                    } else if resp.dragged() {
+                        o.orbit_by(d.x, d.y);
+                    }
+                    if resp.hovered() && scroll != 0.0 {
+                        o.zoom_by(scroll / 50.0);
+                    }
+                    if resp.double_clicked_by(PointerButton::Middle) {
+                        o = crate::view3d::Orbit { shaded: o.shaded, persp: o.persp, zscale: o.zscale, ..crate::view3d::Orbit::fit(&self.eng.st.doc) };
+                    }
+                    crate::view3d::draw(&painter, rect, &self.eng.st.doc, &o);
+                    if resp.dragged() || scroll != 0.0 {
+                        ctx.request_repaint();
+                    }
+                    self.orbit = Some(o);
+                    return;
+                }
             }
             let mut view = self.view();
             let painter = ui.painter_at(rect);

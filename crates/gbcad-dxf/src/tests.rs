@@ -211,3 +211,44 @@ fn xrif_salvato_come_percorso() {
         assert!(!d2.layers.iter().any(|l| l.name.contains("MURI")));
     }
 }
+
+/// Disegno dimostrativo per le schermate: collina con TIN, curve e un blocco con attributo.
+#[test]
+#[ignore]
+fn write_demo_terreno() {
+    use gbcad_core::civil;
+    let mut d = Document::new();
+    let mut pts = Vec::new();
+    for i in 0..=24 {
+        for j in 0..=18 {
+            let (x, y) = (i as f64 * 10.0 + ((i * 7 + j * 3) % 5) as f64, j as f64 * 10.0 + ((i * 3 + j * 5) % 4) as f64);
+            let z = 100.0 + 25.0 * (-((x - 90.0).powi(2) + (y - 100.0).powi(2)) / 4000.0).exp() + 12.0 * (-((x - 180.0).powi(2) + (y - 50.0).powi(2)) / 2500.0).exp() + x * 0.04;
+            pts.push([x, y, z]);
+        }
+    }
+    let tris = civil::triangulate(&pts, None);
+    d.ensure_layer("TIN").color = Color::Aci(8);
+    d.current_layer = "TIN".into();
+    d.add(Geom::Surface { name: "TIN1".into(), pts: pts.clone(), tris: tris.clone() });
+    d.ensure_layer("CURVE-PRINCIPALI").color = Color::Aci(1);
+    d.ensure_layer("CURVE-SECONDARIE").color = Color::Aci(8);
+    for c in civil::contours(&pts, &tris, 1.0) {
+        d.current_layer = if (c.z.round() as i64) % 5 == 0 { "CURVE-PRINCIPALI".into() } else { "CURVE-SECONDARIE".into() };
+        d.add(Geom::polyline(&c.pts, c.closed));
+    }
+    d.ensure_layer("PUNTI").color = Color::Aci(2);
+    d.current_layer = "PUNTI".into();
+    for p in pts.iter().step_by(23) {
+        d.add(Geom::Point { p: p2(p[0], p[1]), z: p[2] });
+    }
+    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None };
+    blk.entities.push(Entity::new(Geom::Circle { c: P2::ZERO, r: 2.0 }));
+    blk.entities.push(Entity::new(Geom::AttDef { p: p2(3.0, -1.0), height: 3.0, rot: 0.0, tag: "NUMERO".into(), prompt: "Numero picchetto".into(), value: "0".into(), style: "Standard".into() }));
+    d.blocks.insert(blk.name.clone(), blk);
+    d.current_layer = "0".into();
+    for (k, x) in [40.0, 120.0, 200.0].iter().enumerate() {
+        d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(*x, 150.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), format!("P{}", k + 1))] });
+    }
+    let out = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "/tmp/claude-0/demo-terreno.dxf".into());
+    std::fs::write(out, write_dxf_2000(&d)).unwrap();
+}

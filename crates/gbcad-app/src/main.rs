@@ -7,6 +7,7 @@ mod panels;
 mod plotdlg;
 mod render;
 mod ribbon;
+mod view3d;
 
 fn main() -> eframe::Result<()> {
     let file = std::env::args().nth(1);

@@ -12,6 +12,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "id" => Box::new(IdCmd),
         "layercl" => Box::new(LayerCl { op: None }),
         "zoom" => Box::new(ZoomCmd { a: None }),
+        "vscurrent" => Box::new(VsCmd),
         "color" | "linetype" | "ltscale" | "lweight" => Box::new(PropCmd { which: name_static(name) }),
         "laycur" | "layoff" | "layfrz" | "layiso" | "laymcur" => Box::new(LayPick { which: name_static(name) }),
         _ => {
@@ -26,6 +27,35 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
 
 fn name_static(n: &str) -> &'static str {
     crate::alias::COMMANDS.iter().find(|c| c.0 == n).map(|c| c.0).unwrap_or("")
+}
+
+/* --------- stile di visualizzazione --------- */
+
+struct VsCmd;
+
+impl Command for VsCmd {
+    fn name(&self) -> &'static str {
+        "vscurrent"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        st.ask(Want::Value, "Immettere un'opzione");
+        st.kw(&[("F", "Filo di ferro"), ("O", "Ombreggiato"), ("P", "Pianta")]);
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match inp {
+            Input::Keyword(k) => {
+                st.panel_request = Some(match k.as_str() {
+                    "F" => "vs_wire",
+                    "O" => "vs_shade",
+                    _ => "plan",
+                });
+                Flow::Done
+            }
+            Input::Enter => Flow::Done,
+            _ => Flow::Continue,
+        }
+    }
 }
 
 /* --------- comandi istantanei --------- */
@@ -56,6 +86,9 @@ impl Command for Instant {
             "dimstyle" => st.panel_request = Some("dimstyle"),
             "style" => st.panel_request = Some("textstyle"),
             "vlide" => st.panel_request = Some("lisp"),
+            "3dorbit" => st.panel_request = Some("orbit"),
+            "plan" => st.panel_request = Some("plan"),
+            "persp" => st.panel_request = Some("persp"),
             "zoomext" => st.view_request = Some(ViewRequest::Extents),
             "pan" => st.msg("Pan: trascinare con la rotella premuta (o tasto centrale)."),
             "regen" => st.msg("Rigenerazione del modello."),
