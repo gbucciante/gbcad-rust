@@ -973,6 +973,117 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             circ(0.72, 0.72, 0.18, Y);
             arrow((0.4, 0.5), (0.58, 0.68), G);
         }
+        "surftri" | "surfbordo" | "surflist" => {
+            let pts = [(0.08_f32, 0.8_f32), (0.35, 0.2), (0.62, 0.75), (0.9, 0.25)];
+            if id == "surfbordo" {
+                poly(&[(0.08, 0.8), (0.35, 0.2), (0.9, 0.25), (0.62, 0.75)], Y);
+                ln((0.35, 0.2), (0.62, 0.75), G);
+            } else {
+                poly(&[pts[0], pts[1], pts[2]], W);
+                poly(&[pts[1], pts[3], pts[2]], if id == "surflist" { G } else { Y });
+            }
+            if id == "surflist" {
+                for y in [0.2_f32, 0.4, 0.6] {
+                    ln((0.62, y), (0.95, y), W);
+                }
+            }
+        }
+        "surfquota" | "zquota" => {
+            pl(&[(0.05, 0.8), (0.3, 0.55), (0.6, 0.7), (0.95, 0.45)], G);
+            ln((0.45, 0.62), (0.45, 0.2), W);
+            p.circle_filled(q(0.45, 0.62), s * 0.06, Y);
+            p.text(q(0.72, 0.22), egui::Align2::CENTER_CENTER, "Z", egui::FontId::proportional(s * 0.36), Y);
+        }
+        "surfpend" | "zpend" | "zfrec" => {
+            ln((0.1, 0.85), (0.9, 0.85), G);
+            ln((0.1, 0.85), (0.9, 0.3), W);
+            arrow((0.25, 0.6), (0.65, 0.33), Y);
+            p.text(q(0.72, 0.68), egui::Align2::CENTER_CENTER, "%", egui::FontId::proportional(s * 0.32), Y);
+        }
+        "surfsez" => {
+            pl(&[(0.05, 0.7), (0.25, 0.5), (0.45, 0.6), (0.7, 0.35), (0.95, 0.45)], W);
+            ln((0.05, 0.9), (0.95, 0.2), R);
+        }
+        "surfdrap" => {
+            pl(&[(0.05, 0.75), (0.3, 0.55), (0.55, 0.65), (0.8, 0.45), (0.95, 0.5)], G);
+            pl(&[(0.05, 0.6), (0.3, 0.4), (0.55, 0.5), (0.8, 0.3), (0.95, 0.35)], Y);
+            arrow((0.5, 0.1), (0.5, 0.4), B);
+        }
+        "zvert" | "zliv" | "ztxt" | "zann" => {
+            pl(&[(0.1, 0.8), (0.4, 0.5), (0.65, 0.65), (0.9, 0.3)], W);
+            for (x, y) in [(0.1_f32, 0.8_f32), (0.4, 0.5), (0.65, 0.65), (0.9, 0.3)] {
+                grip(x, y, B);
+            }
+            let t = match id { "zvert" => "Z…", "zliv" => "=", "ztxt" => "T→Z", _ => "1.5" };
+            p.text(q(0.5, 0.18), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(s * 0.26), Y);
+        }
+        "ctgrid" => {
+            for t in [0.25_f32, 0.5, 0.75] {
+                ln((t, 0.1), (t, 0.9), G);
+                ln((0.1, t), (0.9, t), G);
+            }
+            for (x, y) in [(0.25_f32, 0.25_f32), (0.75, 0.75)] {
+                ln((x - 0.08, y), (x + 0.08, y), Y);
+                ln((x, y - 0.08), (x, y + 0.08), Y);
+            }
+        }
+        "ctcoord" | "ctannpt" => {
+            pl(&[(0.1, 0.85), (0.35, 0.45), (0.75, 0.6)], W);
+            p.circle_filled(q(0.35, 0.45), s * 0.06, Y);
+            p.text(q(0.6, 0.2), egui::Align2::CENTER_CENTER, if id == "ctcoord" { "X,Y" } else { "N E" }, egui::FontId::proportional(s * 0.26), Y);
+        }
+        "ctdedup" => {
+            pl(&[(0.1, 0.7), (0.5, 0.4), (0.9, 0.7)], W);
+            circ(0.5, 0.4, 0.12, R);
+            ln((0.38, 0.28), (0.62, 0.52), R);
+        }
+        "ctstaz" | "ctstablk" | "ctstatxt" => {
+            ln((0.05, 0.65), (0.95, 0.65), W);
+            for x in [0.15_f32, 0.5, 0.85] {
+                ln((x, 0.55), (x, 0.75), Y);
+            }
+            let t = match id { "ctstablk" => "▭", "ctstatxt" => "T", _ => "0+50" };
+            p.text(q(0.5, 0.32), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(s * 0.28), Y);
+        }
+        "ctchev" => {
+            poly(&[(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8)], W);
+            for x in [0.2_f32, 0.45, 0.7] {
+                pl(&[(x, 0.25), (x + 0.15, 0.5), (x, 0.75)], Y);
+            }
+        }
+        "ctzebra" => {
+            for x in [0.12_f32, 0.32, 0.52, 0.72] {
+                fill(&[(x, 0.15), (x + 0.12, 0.15), (x + 0.12, 0.85), (x, 0.85)], W);
+            }
+        }
+        "ctbike" => {
+            circ(0.27, 0.65, 0.16, W);
+            circ(0.73, 0.65, 0.16, W);
+            pl(&[(0.27, 0.65), (0.45, 0.35), (0.73, 0.65)], GR);
+            ln((0.45, 0.35), (0.6, 0.35), GR);
+        }
+        "scarpata" => {
+            ln((0.05, 0.25), (0.95, 0.25), W);
+            ln((0.05, 0.85), (0.95, 0.85), G);
+            for (i, x) in [0.12_f32, 0.27, 0.42, 0.57, 0.72, 0.87].into_iter().enumerate() {
+                ln((x, 0.25), (x, if i % 2 == 0 { 0.82 } else { 0.55 }), Y);
+            }
+        }
+        "csvtxt" | "csvpt" | "csvpl" | "csvha" | "csvblk" => {
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.08), q(0.85, 0.92)), 1.0, Stroke::new(w, W));
+            for y in [0.3_f32, 0.5, 0.7] {
+                ln((0.25, y), (0.75, y), G);
+            }
+            ln((0.5, 0.2), (0.5, 0.8), G);
+            p.text(q(0.5, 0.82), egui::Align2::CENTER_CENTER, "CSV", egui::FontId::proportional(s * 0.22), GR);
+        }
+        "veh" => {
+            arc(0.1, 0.95, 0.75, 0.0, 1.57, G);
+            arc(0.1, 0.95, 0.45, 0.0, 1.57, G);
+            p.rect_filled(Rect::from_min_max(q(0.5, 0.3), q(0.82, 0.55)), 2.0, Y);
+            p.circle_filled(q(0.57, 0.58), s * 0.06, W);
+            p.circle_filled(q(0.76, 0.58), s * 0.06, W);
+        }
         "alignleft" => {
             ln((0.15, 0.1), (0.15, 0.9), Color32::from_rgb(230, 80, 80));
             for (y, l) in [(0.25_f32, 0.7_f32), (0.45, 0.5), (0.65, 0.75), (0.85, 0.4)] {
@@ -1003,7 +1114,9 @@ pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
 
 /// Pulsante piccolo: icona 16 px e scritta a destra.
 pub fn small(ui: &mut Ui, id: &str, label: &str, tip: &str, width: f32) -> bool {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    // la scritta non deve finire sotto la colonna accanto: il pulsante si allarga se serve
+    let tw = if label.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), TEXT).size().x + 27.0 };
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width.max(tw), 22.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
         p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));

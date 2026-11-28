@@ -466,6 +466,19 @@ impl App {
                         }
                     }
                 }
+                FileRequest::TextFile => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Testo (txt, csv)", &["txt", "csv", "TXT", "CSV"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file").pick_file() {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let text = String::from_utf8_lossy(&b).into_owned();
+                                gbcad_cmd::terrain::text_file_done(&mut self.eng.st, &text);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    } else {
+                        self.eng.st.text_target = None;
+                    }
+                }
                 FileRequest::ImportPoints => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
                         match std::fs::read(&path) {
@@ -1279,9 +1292,59 @@ impl App {
                                     sm(ui, &mut g2, "3dorbit", "Vista 3D", "Orbita 3D sulla superficie (3DORBITA)");
                                 });
                             });
+                            rb::panel(ui, "Strumenti superficie", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surftri", "Reticolo", "Disegna i lati dei triangoli (SUPTRIANGOLI)");
+                                    sm(ui, &mut g2, "surfbordo", "Bordo", "Disegna il bordo della superficie (SUPBORDO)");
+                                    sm(ui, &mut g2, "surflist", "Elenco", "Elenco delle superfici del disegno (SUPERFICI)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surfquota", "Quota oggetti", "Quota di punti e blocchi presa dalla superficie (SUPQUOTA)");
+                                    sm(ui, &mut g2, "surfpend", "Pendenza", "Pendenza e direzione in un punto (SUPPENDENZA)");
+                                    sm(ui, &mut g2, "surfsez", "Sezione 3D", "Polilinea 3D della superficie lungo un percorso (SUPSEZIONE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surfdrap", "Drappeggia", "Porta polilinee e punti sulla superficie (DRAPPEGGIA)");
+                                });
+                            });
                             rb::panel(ui, "Analisi", |ui| {
                                 b(ui, "volumes", "Volumi", "Sterro e riporto rispetto a un piano (VOLUMI)");
                                 b(ui, "profile", "Profilo", "Profilo longitudinale lungo una linea o polilinea (PROFILO)");
+                            });
+                            rb::panel(ui, "Quote", |ui| {
+                                b(ui, "zquota", "Assegna\nquota", "Dà o somma una quota agli oggetti (QUOTAZ)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "zvert", "Quote vertici", "Quote dei vertici di una polilinea (TABELLAQUOTE)");
+                                    sm(ui, &mut g2, "zliv", "Livella", "Quote interpolate fra inizio e fine (LIVELLA)");
+                                    sm(ui, &mut g2, "ztxt", "Da testi", "Quote prese dai testi vicini (QUOTEDATESTO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "zann", "Annota", "Scrive le quote accanto agli oggetti (ANNOTAQUOTA)");
+                                    sm(ui, &mut g2, "zfrec", "Frecce", "Frecce di pendenza lungo una polilinea (FRECCEPENDENZA)");
+                                    sm(ui, &mut g2, "zpend", "Pendenze", "Pendenze dei tratti di una polilinea (PENDENZE)");
+                                });
+                            });
+                            rb::panel(ui, "Coordinate", |ui| {
+                                b(ui, "ctgrid", "Griglia\ncoordinate", "Reticolo con le coordinate (GRIGLIACOORD)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctcoord", "Da elenco", "Disegna da un elenco di coordinate (DACOORDINATE)");
+                                    sm(ui, &mut g2, "ctannpt", "Annota punto", "Scrive le coordinate di un punto (ANNOTAPUNTO)");
+                                    sm(ui, &mut g2, "ctdedup", "Vertici doppi", "Toglie i vertici ripetuti (PULISCIVERTICI)");
+                                });
+                            });
+                            rb::panel(ui, "Strade", |ui| {
+                                b(ui, "ctstaz", "Progressive", "Picchettamento di un tracciato (STAZIONA)");
+                                b(ui, "veh", "Traiettoria\nveicolo", "Ingombro di un veicolo lungo un percorso (TRAIETTORIA)");
+                                b(ui, "scarpata", "Scarpata", "Tacche di scarpata fra testa e piede (SCARPATA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctstablk", "Blocchi prog.", "Blocchi a progressiva e scostamento (STAZIONEBLOCCO)");
+                                    sm(ui, &mut g2, "ctstatxt", "Testi prog.", "Testi a progressiva e scostamento (STAZIONETESTO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctchev", "Zebratura", "Zebratura a chevron in un contorno (CHEVRON)");
+                                    sm(ui, &mut g2, "ctzebra", "Pedonale", "Attraversamento pedonale (ATTRAVERSAMENTO)");
+                                    sm(ui, &mut g2, "ctbike", "Ciclabile", "Pista ciclabile lungo un asse (PISTACICLABILE)");
+                                });
                             });
                             if g2.is_some() {
                                 go.set(g2);
@@ -1328,6 +1391,21 @@ impl App {
                                 b(ui, "svg", "SVG", "Esporta in SVG (EXPORTSVG)");
                                 b(ui, "saveas", "DXF", "Salva con nome (DXF 2000 o R12)");
                             });
+                            let mut g3: Option<&'static str> = None;
+                            rb::panel(ui, "Esporta dati", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g3, "csvpt", "Punti", "Punti in CSV (PUNTICSV)");
+                                    sm(ui, &mut g3, "csvtxt", "Testi", "Testi in CSV (TESTICSV)");
+                                    sm(ui, &mut g3, "csvblk", "Blocchi", "Blocchi e attributi in CSV (BLOCCHICSV)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g3, "csvpl", "Polilinee", "Vertici delle polilinee in CSV (POLILINEECSV)");
+                                    sm(ui, &mut g3, "csvha", "Tratteggi", "Aree dei tratteggi in CSV (TRATTEGGICSV)");
+                                });
+                            });
+                            if g3.is_some() {
+                                go.set(g3);
+                            }
                         }
                     }
                 });

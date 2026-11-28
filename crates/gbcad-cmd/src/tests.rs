@@ -1091,6 +1091,54 @@ fn bcount_burst_ncopy_sostituisci() {
     assert_eq!(e.st.doc.model.len(), n0 + 1);
 }
 
+#[test]
+fn terreno_bordo_quote_stazioni_traiettoria_csv() {
+    let mut e = eng();
+    let s = rilievo(&mut e);
+    let on = |e: &Engine, l: &str| e.st.doc.model.iter().filter(|x| x.props.layer == l).count();
+    // bordo della superficie
+    e.submit("SUPBORDO");
+    e.click(p2(50.0, 50.0), Some(s));
+    assert_eq!(on(&e, "BORDO"), 1);
+    // quota di un cerchio dalla superficie (z = x/10)
+    type_all(&mut e, &["C", "33,47", "1"]);
+    let c = e.st.doc.model.last().unwrap().id;
+    e.submit("SUPQUOTA");
+    e.click(p2(50.0, 50.0), Some(s));
+    e.add_to_selection(&[c]);
+    e.enter();
+    e.submit("N");
+    assert!(e.is_idle(), "{:?}", e.st.log.last());
+    assert!((e.st.doc.get(c).unwrap().props.elev - 3.3).abs() < 1e-9);
+    // quota assegnata a mano
+    type_all(&mut e, &["L", "0,-20", "100,-20", ""]);
+    let l = e.st.doc.model.last().unwrap().id;
+    e.submit("QUOTAZ");
+    e.add_to_selection(&[l]);
+    e.enter();
+    type_all(&mut e, &["12", ""]);
+    assert!((e.st.doc.get(l).unwrap().props.z_at(1) - 12.0).abs() < 1e-9);
+    // progressive ogni 25 su un tracciato di 100
+    type_all(&mut e, &["PL", "0,-50", "100,-50", ""]);
+    let pl = e.st.doc.model.last().unwrap().id;
+    e.submit("STAZIONA");
+    e.click(p2(50.0, -50.0), Some(pl));
+    type_all(&mut e, &["25", "0", "2.5", ""]);
+    assert!(e.is_idle());
+    assert_eq!(on(&e, "STAZIONI"), 10);
+    // traiettoria di un veicolo
+    e.submit("TRAIETTORIA");
+    e.click(p2(50.0, -50.0), Some(pl));
+    type_all(&mut e, &["1", "0.5", "10", "A"]);
+    assert!(e.is_idle());
+    assert!(on(&e, "TRAIETTORIA") > 3, "{:?}", e.st.log.last());
+    // esportazione CSV dei punti
+    e.submit("PUNTICSV");
+    assert_eq!(e.st.file_request, Some(FileRequest::ExportText));
+    let (_, csv) = e.st.export_text.take().unwrap();
+    assert!(csv.lines().count() >= 121, "{csv}");
+}
+
 /// Disegno dimostrativo dei blocchi dinamici: `GBCAD_DEMO=file.dxf cargo test -p gbcad-cmd demo_blocchi -- --ignored`
 #[test]
 #[ignore]
@@ -1121,4 +1169,46 @@ fn demo_blocchi() {
     }
     let path = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "demo-blocchi.dxf".into());
     std::fs::write(path, gbcad_dxf::write_dxf_2000(&e.st.doc)).unwrap();
+}
+
+/// Disegno dimostrativo di terreno e strade: `GBCAD_DEMO=file.dxf cargo test -p gbcad-cmd demo_terreno -- --ignored`
+#[test]
+#[ignore]
+fn demo_terreno() {
+    let mut e = eng();
+    let s = rilievo(&mut e);
+    e.submit("SUPTRIANGOLI");
+    e.click(p2(50.0, 50.0), Some(s));
+    e.submit("SUPBORDO");
+    e.click(p2(50.0, 50.0), Some(s));
+    // asse stradale con curva, progressive e traiettoria di un autocarro
+    type_all(&mut e, &["PL", "140,10", "200,10", "A", "230,40", "L", "230,100", ""]);
+    let asse = e.st.doc.model.last().unwrap().id;
+    e.submit("STAZIONA");
+    e.click(p2(170.0, 10.0), Some(asse));
+    type_all(&mut e, &["20", "0", "2", "km 0+"]);
+    e.submit("TRAIETTORIA");
+    e.click(p2(170.0, 10.0), Some(asse));
+    type_all(&mut e, &["Lastbil", "0.25", "15", "A"]);
+    // scarpata fra testa e piede
+    type_all(&mut e, &["L", "140,-5", "200,-5", ""]);
+    let testa = e.st.doc.model.last().unwrap().id;
+    type_all(&mut e, &["L", "140,-15", "200,-15", ""]);
+    let piede = e.st.doc.model.last().unwrap().id;
+    e.submit("SCARPATA");
+    e.click(p2(170.0, -5.0), Some(testa));
+    e.click(p2(170.0, -15.0), Some(piede));
+    type_all(&mut e, &["S", "2"]);
+    // attraversamento pedonale
+    type_all(&mut e, &["L", "250,60", "250,72", ""]);
+    let z = e.st.doc.model.last().unwrap().id;
+    e.submit("ATTRAVERSAMENTO");
+    e.click(p2(250.0, 65.0), Some(z));
+    type_all(&mut e, &["4", "0.5", "0.5"]);
+    while !e.is_idle() {
+        e.enter();
+    }
+    let path = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "demo-terreno.dxf".into());
+    std::fs::write(path, gbcad_dxf::write_dxf_2000(&e.st.doc)).unwrap();
+    eprintln!("{}", e.st.log.join("\n"));
 }

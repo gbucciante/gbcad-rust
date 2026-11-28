@@ -34,7 +34,7 @@ pub(crate) fn props_on(st: &mut State, layer: &str, aci: u8) -> Props {
 }
 
 /// Altezza dei testi di servizio proporzionata all'estensione dei dati.
-fn label_height(span: f64) -> f64 {
+pub(crate) fn label_height(span: f64) -> f64 {
     let h = span / 120.0;
     if h <= 0.0 || !h.is_finite() {
         return 1.0;
@@ -45,14 +45,14 @@ fn label_height(span: f64) -> f64 {
 }
 
 /// Passo "tondo" (1, 2, 5 × 10^n) per circa `n` divisioni.
-fn nice_step(range: f64, n: f64) -> f64 {
+pub(crate) fn nice_step(range: f64, n: f64) -> f64 {
     let raw = (range / n).max(1e-9);
     let k = 10f64.powf(raw.log10().floor());
     let m = raw / k;
     (if m < 1.5 { 1.0 } else if m < 3.5 { 2.0 } else if m < 7.5 { 5.0 } else { 10.0 }) * k
 }
 
-fn surface_of(st: &State, id: EntityId) -> Option<(Vec<[f64; 3]>, Vec<[u32; 3]>)> {
+pub(crate) fn surface_of(st: &State, id: EntityId) -> Option<(Vec<[f64; 3]>, Vec<[u32; 3]>)> {
     match &st.doc.get(id)?.geom {
         Geom::Surface { pts, tris, .. } => Some((pts.clone(), tris.clone())),
         _ => None,

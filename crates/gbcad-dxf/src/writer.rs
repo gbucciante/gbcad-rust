@@ -27,9 +27,12 @@ impl W {
         self.p(code, t);
     }
     fn pt(&mut self, code: i32, p: P2) {
+        self.ptz(code, p, 0.0);
+    }
+    fn ptz(&mut self, code: i32, p: P2, z: f64) {
         self.f(code, p.x);
         self.f(code + 10, p.y);
-        self.f(code + 20, 0.0);
+        self.f(code + 20, z);
     }
     fn common(&mut self, kind: &str, e: &Props, paper: bool) {
         self.p(0, kind);
@@ -180,17 +183,17 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
     match &e.geom {
         Geom::Line { a, b } => {
             w.common("LINE", pr, paper);
-            w.pt(10, *a);
-            w.pt(11, *b);
+            w.ptz(10, *a, pr.z_at(0));
+            w.ptz(11, *b, pr.z_at(1));
         }
         Geom::Circle { c, r } => {
             w.common("CIRCLE", pr, paper);
-            w.pt(10, *c);
+            w.ptz(10, *c, pr.elev);
             w.f(40, *r);
         }
         Geom::Arc { c, r, a0, a1 } => {
             w.common("ARC", pr, paper);
-            w.pt(10, *c);
+            w.ptz(10, *c, pr.elev);
             w.f(40, *r);
             w.f(50, deg(geom::norm_ang(*a0)));
             w.f(51, deg(geom::norm_ang(*a1)));
@@ -204,16 +207,19 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
         Geom::Polyline { verts, closed, width } => {
             w.common("POLYLINE", pr, paper);
             w.p(66, 1);
-            w.pt(10, P2::ZERO);
-            w.p(70, if *closed { 1 } else { 0 });
+            let d3 = pr.is_3d();
+            w.ptz(10, P2::ZERO, if d3 { 0.0 } else { pr.z_at(0) });
+            w.p(70, if *closed { 1 } else { 0 } | if d3 { 8 } else { 0 });
             if *width > 0.0 {
                 w.f(40, *width);
                 w.f(41, *width);
             }
-            for v in verts {
+            for (i, v) in verts.iter().enumerate() {
                 w.common("VERTEX", pr, paper);
-                w.pt(10, v.p);
-                if v.bulge != 0.0 {
+                w.ptz(10, v.p, if d3 { pr.z_at(i) } else { 0.0 });
+                if d3 {
+                    w.p(70, 32);
+                } else if v.bulge != 0.0 {
                     w.f(42, v.bulge);
                 }
             }
@@ -227,7 +233,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
         }
         Geom::Text { p, align_pt, height, rot, value, h, v, width_factor, .. } => {
             w.common("TEXT", pr, paper);
-            w.pt(10, *p);
+            w.ptz(10, *p, pr.elev);
             w.f(40, *height);
             w.p(1, encode_dxf_text(value));
             if rot.abs() > 1e-12 {

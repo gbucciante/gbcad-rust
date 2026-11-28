@@ -439,6 +439,11 @@ fn props_of(r: &Rec) -> Props {
         pr.lineweight = LineWeight::from_code(lw);
     }
     pr.ltscale = r.fd(48, 1.0);
+    // quota: 38 (polilinee leggere) o la Z del punto principale
+    pr.elev = r.f(38).or_else(|| r.f(30)).unwrap_or(0.0);
+    if !pr.elev.is_finite() {
+        pr.elev = 0.0;
+    }
     pr
 }
 
@@ -456,10 +461,21 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
         read_constraints(&r, rep, n_before);
         let mut push = |g: Geom, pr: Props| out.push((Entity::with_props(g, pr), paper));
         match t.as_str() {
-            "LINE" => push(Geom::Line { a: r.p(10), b: r.p(11) }, props),
+            "LINE" => {
+                let mut props = props;
+                let (za, zb) = (r.fd(30, 0.0), r.fd(31, 0.0));
+                props.elev = 0.0;
+                if za != 0.0 || zb != 0.0 {
+                    props.zs = vec![za, zb];
+                    if za == zb {
+                        props.set_z(za);
+                    }
+                }
+                push(Geom::Line { a: r.p(10), b: r.p(11) }, props)
+            }
             "CIRCLE" => push(Geom::Circle { c: r.p(10), r: r.fd(40, 0.0) }, props),
             "ARC" => push(Geom::Arc { c: r.p(10), r: r.fd(40, 0.0), a0: rad(r.fd(50, 0.0)), a1: rad(r.fd(51, 360.0)) }, props),
-            "POINT" => push(Geom::Point { p: r.p(10), z: r.fd(30, 0.0) }, props),
+            "POINT" => push(Geom::Point { p: r.p(10), z: r.fd(30, 0.0) }, Props { elev: 0.0, ..props }),
             "LWPOLYLINE" => {
                 let flags = r.i(70).unwrap_or(0);
                 let mut verts: Vec<Vertex> = Vec::new();
@@ -494,6 +510,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
             "POLYLINE" => {
                 let flags = r.i(70).unwrap_or(0);
                 let mut verts = Vec::new();
+                let mut zs = Vec::new();
                 let mut j = k + 1;
                 while j < recs.len() && recs[j].0 == "VERTEX" {
                     let (_, va, vb) = recs[j];
@@ -502,8 +519,19 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     // 16 = punto di controllo di una spline adattata: non è un vertice da disegnare
                     if vf & 16 == 0 && vf & 128 == 0 {
                         verts.push(Vertex { p: vr.p(10), bulge: vr.fd(42, 0.0) });
+                        zs.push(vr.fd(30, 0.0));
                     }
                     j += 1;
+                }
+                let mut props = props;
+                if flags & 8 != 0 {
+                    // polilinea 3D: le quote dei vertici
+                    props.elev = 0.0;
+                    props.zs = zs;
+                    if !props.is_3d() {
+                        let z = props.zs.first().copied().unwrap_or(0.0);
+                        props.set_z(z);
+                    }
                 }
                 if j < recs.len() && recs[j].0 == "SEQEND" {
                     j += 1;

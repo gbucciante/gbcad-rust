@@ -16,6 +16,7 @@ mod form;
 mod tools;
 mod textools;
 pub mod blocks;
+pub mod terrain;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -114,6 +115,8 @@ pub enum FileRequest {
     XrefReload,
     /// salvare il testo di `State::export_text` (CSV, rapporti)
     ExportText,
+    /// scegliere un file di testo da leggere per il comando in `State::text_target`
+    TextFile,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -239,6 +242,8 @@ pub struct State {
     pub active_vp: Option<EntityId>,
     /// comando da avviare subito dopo quello corrente (sotto-opzioni che proseguono in un altro comando)
     pub chain: Option<&'static str>,
+    /// (comando, argomenti) in attesa del file di testo chiesto con FileRequest::TextFile
+    pub text_target: Option<(&'static str, Vec<String>)>,
 }
 
 impl State {
@@ -334,6 +339,7 @@ impl Engine {
                 export_text: None,
                 active_vp: None,
                 chain: None,
+                text_target: None,
             },
             active: None,
             last_cmd: None,
@@ -399,7 +405,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

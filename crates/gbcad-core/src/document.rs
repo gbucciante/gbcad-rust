@@ -277,7 +277,7 @@ impl Document {
 
     /// Proprietà correnti per una nuova entità (livello, colore, tipo e spessore correnti).
     pub fn current_props(&self) -> Props {
-        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0, annotative: false }
+        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
     }
 
     /* ----- spazi ----- */

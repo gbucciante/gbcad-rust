@@ -63,11 +63,32 @@ pub struct Props {
     pub ltscale: f64,
     /// Annotativo: l'altezza è in millimetri di carta e si moltiplica per la scala di annotazione.
     pub annotative: bool,
+    /// Quota (elevazione) dell'oggetto: il disegno resta in pianta, la quota è un dato in più
+    /// (punti dei cerchi, blocchi, testi, polilinee a quota costante).
+    pub elev: f64,
+    /// Quote dei vertici (linee: inizio e fine; polilinee 3D: una per vertice). Vuoto = tutti a `elev`.
+    pub zs: Vec<f64>,
 }
 
 impl Default for Props {
     fn default() -> Self {
-        Props { layer: "0".into(), color: Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0, annotative: false }
+        Props { layer: "0".into(), color: Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
+    }
+}
+
+impl Props {
+    /// La quota del vertice `i`.
+    pub fn z_at(&self, i: usize) -> f64 {
+        self.zs.get(i).copied().unwrap_or(self.elev)
+    }
+    /// Ha quote diverse da un vertice all'altro.
+    pub fn is_3d(&self) -> bool {
+        self.zs.iter().any(|z| (z - self.zs[0]).abs() > 1e-12)
+    }
+    /// Stessa quota per tutto l'oggetto.
+    pub fn set_z(&mut self, z: f64) {
+        self.elev = z;
+        self.zs.clear();
     }
 }
 

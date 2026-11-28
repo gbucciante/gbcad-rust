@@ -44,6 +44,11 @@ impl W {
         self.pt2(code, p);
         self.f(code + 20, 0.0);
     }
+    /// Punto con la sua quota.
+    fn ptz(&mut self, code: i32, p: P2, z: f64) {
+        self.pt2(code, p);
+        self.f(code + 20, z);
+    }
     fn text(&mut self, code: i32, s: &str) {
         self.p(code, encode_dxf_text(s));
     }
@@ -676,7 +681,7 @@ fn sym_block(n: &str) -> String {
 }
 
 fn byblock_props() -> Props {
-    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0, annotative: false }
+    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
 }
 
 /// Le frecce non piene, come blocchi di dimensione 1 (scalati da DIMASZ).
@@ -911,19 +916,19 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
         Geom::Line { a, b: q } => {
             common(b, "LINE", pr, owner, paper);
             b.p(100, "AcDbLine");
-            b.pt(10, *a);
-            b.pt(11, *q);
+            b.ptz(10, *a, pr.z_at(0));
+            b.ptz(11, *q, pr.z_at(1));
         }
         Geom::Circle { c, r } => {
             common(b, "CIRCLE", pr, owner, paper);
             b.p(100, "AcDbCircle");
-            b.pt(10, *c);
+            b.ptz(10, *c, pr.elev);
             b.f(40, *r);
         }
         Geom::Arc { c, r, a0, a1 } => {
             common(b, "ARC", pr, owner, paper);
             b.p(100, "AcDbCircle");
-            b.pt(10, *c);
+            b.ptz(10, *c, pr.elev);
             b.f(40, *r);
             b.p(100, "AcDbArc");
             b.f(50, deg(norm_ang(*a0)));
@@ -935,6 +940,24 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             b.pt2(10, *p);
             b.f(30, *z);
         }
+        Geom::Polyline { verts, closed, .. } if pr.is_3d() => {
+            // quote diverse sui vertici: polilinea 3D, come le linee di rottura dei rilievi
+            common(b, "POLYLINE", pr, owner, paper);
+            let ph = b.next - 1;
+            b.p(100, "AcDb3dPolyline");
+            b.p(66, 1);
+            b.ptz(10, P2::ZERO, 0.0);
+            b.p(70, 8 | if *closed { 1 } else { 0 });
+            let owner_v = format!("{ph:X}");
+            for (i, v) in verts.iter().enumerate() {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbVertex");
+                b.p(100, "AcDb3dPolylineVertex");
+                b.ptz(10, v.p, pr.z_at(i));
+                b.p(70, 32);
+            }
+            common(b, "SEQEND", pr, &owner_v, paper);
+        }
         Geom::Polyline { verts, closed, width } => {
             common(b, "LWPOLYLINE", pr, owner, paper);
             b.p(100, "AcDbPolyline");
@@ -942,6 +965,10 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             b.p(70, if *closed { 1 } else { 0 } | 128);
             if *width > 0.0 {
                 b.f(43, *width);
+            }
+            let z = pr.z_at(0);
+            if z != 0.0 {
+                b.f(38, z);
             }
             for v in verts {
                 b.pt2(10, v.p);
@@ -978,7 +1005,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
         Geom::Text { p, align_pt, height, rot, value, style, h, v, width_factor } => {
             common(b, "TEXT", pr, owner, paper);
             b.p(100, "AcDbText");
-            b.pt(10, *p);
+            b.ptz(10, *p, pr.elev);
             b.f(40, *height);
             b.text(1, value);
             if rot.abs() > 1e-12 {
@@ -1001,7 +1028,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             };
             if hj != 0 || vj != 0 {
                 b.p(72, hj);
-                b.pt(11, align_pt.unwrap_or(*p));
+                b.ptz(11, align_pt.unwrap_or(*p), pr.elev);
             }
             b.p(100, "AcDbText");
             if vj != 0 {
@@ -1011,7 +1038,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
         Geom::MText { p, height, width, rot, value, style, attach } => {
             common(b, "MTEXT", pr, owner, paper);
             b.p(100, "AcDbMText");
-            b.pt(10, *p);
+            b.ptz(10, *p, pr.elev);
             b.f(40, *height);
             b.f(41, *width);
             b.p(71, *attach);
@@ -1042,7 +1069,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
                 Some(db) => b.p(2, &db.name),
                 None => b.p(2, sym_block(name)),
             }
-            b.pt(10, *p);
+            b.ptz(10, *p, pr.elev);
             b.f(41, *sx);
             b.f(42, *sy);
             b.f(43, 1.0);
