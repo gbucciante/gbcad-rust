@@ -134,6 +134,8 @@ pub struct Document {
     pub current_text_style: String,
     pub dim_styles: Vec<DimStyle>,
     pub current_dim_style: String,
+    /// Vincoli geometrici (non salvati nel DXF 2000 standard: vedi dati estesi).
+    pub constraints: Vec<crate::constraint::Constraint>,
     next_id: EntityId,
 }
 
@@ -161,6 +163,7 @@ impl Document {
             current_text_style: "Standard".into(),
             dim_styles: vec![DimStyle::default(), DimStyle::standard()],
             current_dim_style: "ISO-25".into(),
+            constraints: Vec::new(),
             next_id: 1,
         }
     }
@@ -313,6 +316,55 @@ impl Document {
                 Entity { id: 0, props: e.props.clone(), geom: g.transformed(&m) }
             })
             .collect()
+    }
+
+    /// Carica (o ricarica) un riferimento esterno: il modello di `x` diventa il blocco `name`,
+    /// i suoi blocchi e livelli prendono il prefisso "name|" come in AutoCAD.
+    pub fn bind_xref(&mut self, name: &str, path: &str, x: &Document) {
+        let pre = |n: &str| format!("{name}|{n}");
+        let fix = |e: &Entity| {
+            let mut e = e.clone();
+            if e.props.layer != "0" {
+                e.props.layer = pre(&e.props.layer);
+            }
+            if let Geom::Insert { name: n, .. } = &mut e.geom {
+                *n = pre(n);
+            }
+            e
+        };
+        // via i contenuti dipendenti di un caricamento precedente
+        let dep = format!("{name}|");
+        self.blocks.retain(|k, _| !k.starts_with(&dep));
+        for (bn, b) in &x.blocks {
+            if b.xref.is_some() || bn.starts_with('*') {
+                continue;
+            }
+            self.blocks.insert(pre(bn), Block { name: pre(bn), base: b.base, entities: b.entities.iter().map(fix).collect(), xref: None });
+        }
+        for l in &x.layers {
+            if l.name == "0" || self.layer(&pre(&l.name)).is_some() {
+                continue;
+            }
+            let mut nl = l.clone();
+            nl.name = pre(&l.name);
+            self.layers.push(nl);
+        }
+        let ents = x.model.iter().map(fix).collect();
+        self.blocks.insert(name.to_string(), Block { name: name.to_string(), base: P2::ZERO, entities: ents, xref: Some(path.to_string()) });
+    }
+
+    /// Stacca un riferimento esterno: via il blocco, i suoi dipendenti, i livelli e gli inserimenti.
+    pub fn detach_xref(&mut self, name: &str) -> usize {
+        let dep = format!("{name}|");
+        self.blocks.retain(|k, _| k != name && !k.starts_with(&dep));
+        self.layers.retain(|l| !l.name.starts_with(&dep));
+        let is_ref = |e: &Entity| matches!(&e.geom, Geom::Insert { name: n, .. } if n == name);
+        let before = self.model.len() + self.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
+        self.model.retain(|e| !is_ref(e));
+        for l in &mut self.layouts {
+            l.entities.retain(|e| !is_ref(e));
+        }
+        before - self.model.len() - self.layouts.iter().map(|l| l.entities.len()).sum::<usize>()
     }
 
     /// Gli attributi di un inserimento come (etichetta, testo già posizionato nel disegno).

@@ -59,6 +59,8 @@ fn layer_name(s: &str) -> String {
 /// Scrive il documento in DXF R12. Spline ed ellissi diventano polilinee, le quote e i testi
 /// multilinea vengono esplosi (R12 non li conosce come li conosce AutoCAD 2000+).
 pub fn write_dxf_r12(doc: &Document) -> String {
+    let prepared = crate::for_export(doc);
+    let doc = &prepared;
     let mut w = W { s: String::with_capacity(1 << 16) };
     let bb = doc.extents(Space::Model);
     let (mn, mx) = if bb.is_empty() { (P2::ZERO, P2::new(420.0, 297.0)) } else { (bb.min, bb.max) };
@@ -144,9 +146,12 @@ pub fn write_dxf_r12(doc: &Document) -> String {
         w.p(0, "BLOCK");
         w.p(8, "0");
         w.p(2, &b.name);
-        w.p(70, if b.name.starts_with('*') { 1 } else { 0 });
+        w.p(70, if b.name.starts_with('*') { 1 } else if b.xref.is_some() { 4 } else { 0 });
         w.pt(10, b.base);
         w.p(3, &b.name);
+        if let Some(x) = &b.xref {
+            w.p(1, x);
+        }
         for e in &b.entities {
             write_entity(&mut w, doc, e, false);
         }

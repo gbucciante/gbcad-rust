@@ -193,3 +193,21 @@ fn roundtrip_attributi_tin_immagine() {
     let (d3, _) = read_dxf(&write_dxf_r12(&d)).unwrap();
     check_civil(&d3);
 }
+
+#[test]
+fn xrif_salvato_come_percorso() {
+    let mut d = Document::new();
+    let mut x = Document::new();
+    x.ensure_layer("MURI");
+    x.current_layer = "MURI".into();
+    x.add(Geom::Line { a: p2(0.0, 0.0), b: p2(10.0, 0.0) });
+    d.bind_xref("pianta", "pianta.dxf", &x);
+    d.add(Geom::Insert { name: "pianta".into(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] });
+    for s in [write_dxf_2000(&d), write_dxf_r12(&d)] {
+        let (d2, _) = read_dxf(&s).unwrap();
+        let b = &d2.blocks["pianta"];
+        assert_eq!(b.xref.as_deref(), Some("pianta.dxf"));
+        assert!(b.entities.is_empty(), "il contenuto si ricarica dal file");
+        assert!(!d2.layers.iter().any(|l| l.name.contains("MURI")));
+    }
+}

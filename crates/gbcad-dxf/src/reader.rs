@@ -377,7 +377,9 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                     doc.layouts[li].entities.push(en);
                 }
             } else if !upper.starts_with("*MODEL_SPACE") && !name.is_empty() {
-                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref: None });
+                // 70 & 4: riferimento esterno, il percorso nel codice 1 (il contenuto si ricarica dal file)
+                let xref = if r.i(70).unwrap_or(0) & 4 != 0 { r.s(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) } else { None };
+                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref });
             }
             i = k + 1;
             continue;

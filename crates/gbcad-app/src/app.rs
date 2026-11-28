@@ -52,6 +52,8 @@ pub struct App {
     mspace: Option<(usize, EntityId)>,
     show_lisp: bool,
     lisp_buf: String,
+    /// texture delle immagini raster collegate, per percorso
+    images: HashMap<String, Option<egui::TextureHandle>>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -129,6 +131,7 @@ impl App {
             mspace: None,
             show_lisp: false,
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
+            images: HashMap::new(),
         };
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
@@ -281,6 +284,8 @@ impl App {
                         self.eng.st.msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
                     }
                     self.file = Some(path);
+                    self.reload_xrefs();
+                    self.images.clear();
                     self.views.clear();
                     self.view_prev.clear();
                     self.fit_pending = true;
@@ -289,6 +294,56 @@ impl App {
             },
             Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
         }
+    }
+
+    /// Percorso di un file collegato (immagine o riferimento): com'è, o accanto al disegno.
+    fn resolve(&self, p: &str) -> PathBuf {
+        let pb = PathBuf::from(p);
+        if pb.exists() {
+            return pb;
+        }
+        if let Some(dir) = self.file.as_ref().and_then(|f| f.parent()) {
+            let rel = dir.join(&pb);
+            if rel.exists() {
+                return rel;
+            }
+            if let Some(name) = pb.file_name() {
+                return dir.join(name);
+            }
+        }
+        pb
+    }
+
+    fn reload_xrefs(&mut self) {
+        let dir_res: Vec<(String, PathBuf)> = self.eng.st.doc.blocks.values().filter_map(|b| b.xref.clone()).map(|p| (p.clone(), self.resolve(&p))).collect();
+        if dir_res.is_empty() {
+            return;
+        }
+        self.eng.reload_xrefs(|p| {
+            let real = dir_res.iter().find(|(a, _)| a == p).map(|(_, r)| r.clone()).unwrap_or_else(|| PathBuf::from(p));
+            let b = std::fs::read(&real).map_err(|e| e.to_string())?;
+            gbcad_dxf::read_dxf_bytes(&b).map(|(d, _)| d).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Texture di un'immagine collegata (caricata una volta; None se il file manca).
+    fn image_texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.images.get(path) {
+            return t.clone();
+        }
+        let real = self.resolve(path);
+        let tex = image::open(&real).ok().map(|img| {
+            // le immagini molto grandi si riducono per la memoria video
+            let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
+            let rgba = img.to_rgba8();
+            let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+            ctx.load_texture(path, ci, egui::TextureOptions::LINEAR)
+        });
+        if tex.is_none() {
+            self.eng.st.msg(format!("Immagine non trovata: {path}"));
+        }
+        self.images.insert(path.to_string(), tex.clone());
+        tex
     }
 
     fn save_to(&mut self, path: PathBuf) {
@@ -372,6 +427,23 @@ impl App {
                         self.load_lisp(&path);
                     }
                 }
+                FileRequest::ImageAttach => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Immagini", &["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file immagine").pick_file() {
+                        match image::image_dimensions(&path) {
+                            Ok((w, h)) => self.eng.attach_image(&path.to_string_lossy(), w, h),
+                            Err(e) => self.eng.st.msg(format!("Immagine non leggibile: {e}")),
+                        }
+                    }
+                }
+                FileRequest::XrefAttach => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Disegno DXF", &["dxf", "DXF"]).set_title("Seleziona file di riferimento").pick_file() {
+                        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| gbcad_dxf::read_dxf_bytes(&b).map_err(|e| e.to_string())) {
+                            Ok((x, _)) => self.eng.attach_xref(&path.to_string_lossy(), &x),
+                            Err(e) => self.eng.st.msg(format!("Impossibile caricare il riferimento: {e}")),
+                        }
+                    }
+                }
+                FileRequest::XrefReload => self.reload_xrefs(),
                 FileRequest::ImportPoints => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
                         match std::fs::read(&path) {
@@ -1153,6 +1225,19 @@ impl App {
                 view = self.view();
             }
 
+            // immagini raster dello spazio visualizzato (le texture si caricano qui, prima di prendere il documento)
+            let img_list: Vec<(String, [P2; 5])> = {
+                let d = &self.eng.st.doc;
+                let ents = match self.mspace {
+                    Some((i, _)) => &d.layouts[i].entities,
+                    None => d.ents(),
+                };
+                ents.iter().filter(|e| d.is_visible(e)).filter_map(|e| match &e.geom {
+                    Geom::Image { path, .. } => gbcad_core::tess::image_frame(&e.geom).map(|f| (path.clone(), f)),
+                    _ => None,
+                }).collect()
+            };
+            let img_tex: Vec<(egui::TextureHandle, [P2; 5])> = img_list.into_iter().filter_map(|(p, f)| self.image_texture(ctx, &p).map(|t| (t, f))).collect();
             let m = view.to_screen(rect);
             let vp_now = self.vp_affine();
             let doc = &self.eng.st.doc;
@@ -1182,6 +1267,14 @@ impl App {
                 }
             }
 
+            for (t, f) in &img_tex {
+                let mut mesh = egui::Mesh::with_texture(t.id());
+                for (k, (u, v)) in [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)].into_iter().enumerate() {
+                    mesh.vertices.push(egui::epaint::Vertex { pos: render::pos(&m, f[k]), uv: egui::pos2(u, v), color: Color32::WHITE });
+                }
+                mesh.indices = vec![0, 1, 2, 0, 2, 3];
+                painter.add(egui::Shape::mesh(mesh));
+            }
             for e in disp_ents {
                 if matches!(e.geom, Geom::Viewport { .. }) {
                     continue;
@@ -1286,6 +1379,9 @@ impl App {
                 }
             }
 
+            if self.eng.st.vars.show_constraints && !doc.constraints.is_empty() {
+                render::draw_constraint_bars(&painter, doc, &m);
+            }
             render::draw_ucs_icon(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
 
             // mirino
@@ -1325,7 +1421,9 @@ impl App {
                 if let Some((gid, gi)) = self.grip.take() {
                     if let Some(e) = self.eng.st.doc.get(gid).cloned() {
                         self.eng.st.checkpoint("Modifica con i grip");
+                        let before = self.eng.constrained_snapshot();
                         self.eng.st.doc.get_mut(gid).unwrap().geom = gbcad_core::grips::move_grip(&e.geom, gi, eff);
+                        self.eng.resolve_constraints(before);
                     }
                 } else {
                     match want {

@@ -98,6 +98,8 @@ fn key(e: &Entity) -> usize {
 
 /// Scrive il documento in DXF 2000 (AC1015).
 pub fn write_dxf_2000(doc: &Document) -> String {
+    let prepared = crate::for_export(doc);
+    let doc = &prepared;
     let mut w = W { s: String::with_capacity(1 << 18), next: 0x20 };
     // handle fissi
     let t_vport = "8".to_string();
@@ -376,7 +378,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     /* ---------- BLOCKS ---------- */
     body.p(0, "SECTION");
     body.p(2, "BLOCKS");
-    let begin = |b: &mut W, rec: &str, name: &str, base: P2, flags: i32, paper: bool| {
+    let begin = |b: &mut W, rec: &str, name: &str, base: P2, flags: i32, paper: bool, path: &str| {
         let h = b.h();
         b.p(0, "BLOCK");
         b.p(5, h);
@@ -391,7 +393,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         b.p(70, flags);
         b.pt(10, base);
         b.p(3, name);
-        b.p(1, "");
+        b.p(1, path);
     };
     let end = |b: &mut W, rec: &str, paper: bool| {
         let h = b.h();
@@ -405,10 +407,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         b.p(8, "0");
         b.p(100, "AcDbBlockEnd");
     };
-    begin(&mut body, &rec_model, "*Model_Space", P2::ZERO, 0, false);
+    begin(&mut body, &rec_model, "*Model_Space", P2::ZERO, 0, false, "");
     end(&mut body, &rec_model, false);
     for (i, (r, _)) in paper_recs.iter().enumerate() {
-        begin(&mut body, r, &paper_block_name(i), P2::ZERO, 0, true);
+        begin(&mut body, r, &paper_block_name(i), P2::ZERO, 0, true, "");
         if i > 0 {
             // i layout non attivi hanno le loro entità nel blocco
             if let Some(l) = doc.layouts.get(i) {
@@ -420,14 +422,14 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     for (name, h) in sorted(&ctx.block_rec) {
         let b = &doc.blocks[name];
         let anon = name.starts_with('*');
-        begin(&mut body, h, &sym_block(name), b.base, if anon { 1 } else { 0 }, false);
+        begin(&mut body, h, &sym_block(name), b.base, if anon { 1 } else if b.xref.is_some() { 4 } else { 0 }, false, b.xref.as_deref().unwrap_or(""));
         for e in &b.entities {
             write_entity(&mut body, &ctx, e, h, false);
         }
         end(&mut body, h, false);
     }
     for (name, h) in sorted_static(&ctx.arrow_rec) {
-        begin(&mut body, h, name, P2::ZERO, 0, false);
+        begin(&mut body, h, name, P2::ZERO, 0, false, "");
         for g in arrow_block_geoms(ArrowKind::from_block(name)) {
             let e = Entity { id: 0, props: byblock_props(), geom: g };
             write_entity(&mut body, &ctx, &e, h, false);
@@ -435,7 +437,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         end(&mut body, h, false);
     }
     for d in &dbs {
-        begin(&mut body, &d.rec, &d.name, P2::ZERO, 1, false);
+        begin(&mut body, &d.rec, &d.name, P2::ZERO, 1, false, "");
         for g in &d.parts {
             let e = Entity { id: 0, props: byblock_props(), geom: g.clone() };
             write_entity(&mut body, &ctx, &e, &d.rec, false);

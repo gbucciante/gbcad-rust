@@ -320,3 +320,73 @@ pub fn dashed_rect(p: &Painter, r: Rect, stroke: Stroke) {
         p.extend(Shape::dashed_line(&[w[0], w[1]], stroke, 6.0, 4.0));
     }
 }
+
+/// Barre dei vincoli geometrici: icone grigie accanto agli oggetti vincolati, come in AutoCAD.
+pub fn draw_constraint_bars(p: &Painter, doc: &Document, m: &Affine) {
+    use gbcad_core::constraint::{bar_anchor, ConKind};
+    use std::collections::HashMap;
+    // per ogni punto di ancoraggio (arrotondato in pixel) l'elenco delle icone
+    let mut bars: HashMap<(i32, i32), (Pos2, Vec<ConKind>)> = HashMap::new();
+    for c in &doc.constraints {
+        for r in std::iter::once(&c.a).chain(c.b.as_ref()) {
+            let Some(e) = doc.get(r.ent) else { continue };
+            let Some(a) = bar_anchor(&e.geom, r) else { continue };
+            let sp = pos(m, a) + egui::vec2(0.0, 14.0);
+            let key = ((sp.x / 4.0) as i32, (sp.y / 4.0) as i32);
+            let entry = bars.entry(key).or_insert((sp, vec![]));
+            entry.1.push(c.kind);
+        }
+    }
+    let s = 14.0;
+    for (_, (sp, kinds)) in bars {
+        let w = kinds.len() as f32 * (s + 2.0) + 2.0;
+        let r0 = Rect::from_min_size(sp - egui::vec2(w / 2.0, s / 2.0 + 2.0), egui::vec2(w, s + 4.0));
+        p.rect_filled(r0, 2.0, Color32::from_rgb(70, 74, 82));
+        p.rect_stroke(r0, 2.0, Stroke::new(1.0_f32, Color32::from_gray(140)));
+        for (i, k) in kinds.iter().enumerate() {
+            let c = r0.min + egui::vec2(2.0 + i as f32 * (s + 2.0) + s / 2.0, 2.0 + s / 2.0);
+            constraint_icon(p, c, s * 0.42, *k);
+        }
+    }
+}
+
+fn constraint_icon(p: &Painter, c: Pos2, h: f32, k: gbcad_core::constraint::ConKind) {
+    use gbcad_core::constraint::ConKind::*;
+    let st = Stroke::new(1.5_f32, Color32::from_gray(235));
+    let v = |x: f32, y: f32| c + egui::vec2(x * h, y * h);
+    match k {
+        Horizontal => {
+            p.line_segment([v(-1.0, 0.0), v(1.0, 0.0)], st);
+            p.line_segment([v(-1.0, -0.5), v(-1.0, 0.5)], st);
+            p.line_segment([v(1.0, -0.5), v(1.0, 0.5)], st);
+        }
+        Vertical => {
+            p.line_segment([v(0.0, -1.0), v(0.0, 1.0)], st);
+            p.line_segment([v(-0.5, -1.0), v(0.5, -1.0)], st);
+            p.line_segment([v(-0.5, 1.0), v(0.5, 1.0)], st);
+        }
+        Parallel => {
+            p.line_segment([v(-0.9, 0.7), v(-0.1, -0.9)], st);
+            p.line_segment([v(0.1, 0.9), v(0.9, -0.7)], st);
+        }
+        Perpendicular => {
+            p.line_segment([v(-0.9, 0.8), v(0.9, 0.8)], st);
+            p.line_segment([v(0.0, 0.8), v(0.0, -0.9)], st);
+        }
+        Coincident => {
+            p.rect_filled(Rect::from_center_size(c, egui::vec2(h * 0.9, h * 0.9)), 0.0, Color32::from_rgb(120, 200, 255));
+        }
+        Fix => {
+            p.rect_filled(Rect::from_min_max(v(-0.7, -0.1), v(0.7, 0.9)), 1.0, Color32::from_rgb(240, 200, 90));
+            p.circle_stroke(v(0.0, -0.3), h * 0.45, Stroke::new(1.5_f32, Color32::from_rgb(240, 200, 90)));
+        }
+        Equal => {
+            p.line_segment([v(-0.8, -0.35), v(0.8, -0.35)], st);
+            p.line_segment([v(-0.8, 0.35), v(0.8, 0.35)], st);
+        }
+        Concentric => {
+            p.circle_stroke(c, h * 0.9, st);
+            p.circle_stroke(c, h * 0.4, st);
+        }
+    }
+}

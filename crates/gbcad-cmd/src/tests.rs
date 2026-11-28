@@ -547,3 +547,60 @@ fn attributi_attdef_inserisci_attedit() {
     e.submit("P8");
     assert!(matches!(&e.st.doc.get(ins).unwrap().geom, Geom::Insert { attrs, .. } if attrs[0].1 == "P8"));
 }
+
+#[test]
+fn vincoli_parallelo_segue_la_rotazione() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    type_all(&mut e, &["L", "0,50", "100,70", ""]);
+    let (a, b) = (e.st.doc.model[0].id, e.st.doc.model[1].id);
+    e.submit("GCPARALLELO");
+    e.click(p2(50.0, 0.0), Some(a));
+    e.click(p2(50.0, 60.0), Some(b));
+    let dir = |e: &Engine, id| match e.st.doc.get(id).unwrap().geom {
+        Geom::Line { a, b } => (b - a).norm(),
+        _ => panic!(),
+    };
+    assert!(dir(&e, b).cross(p2(1.0, 0.0)).abs() < 1e-9, "la seconda diventa parallela alla prima");
+    // si ruota la prima di 30°: la seconda la segue
+    e.submit("RUOTA");
+    e.click(p2(50.0, 0.0), Some(a));
+    type_all(&mut e, &["", "0,0", "30"]);
+    assert!(e.is_idle());
+    assert!(dir(&e, a).cross(dir(&e, b)).abs() < 1e-6);
+    assert!((dir(&e, a).angle() - 30f64.to_radians()).abs() < 1e-9, "chi viene modificato resta come l'ha messo l'utente");
+    // vincolo orizzontale sulla prima: conflitto con la rotazione? no, la rotazione la guida e il solutore segnala
+    e.submit("ELIMVINC");
+    e.click(p2(0.0, 0.0), Some(b));
+    e.submit("");
+    assert!(e.st.doc.constraints.is_empty());
+    e.submit("U");
+    assert_eq!(e.st.doc.constraints.len(), 1, "ANNULLA ripristina il vincolo");
+}
+
+#[test]
+fn xrif_allega_ricarica_stacca_e_immagine() {
+    let mut x = Document::new();
+    x.ensure_layer("MURI");
+    x.current_layer = "MURI".into();
+    x.add(Geom::Line { a: p2(0.0, 0.0), b: p2(10.0, 0.0) });
+    let mut e = eng();
+    e.attach_xref("/disegni/pianta.dxf", &x);
+    type_all(&mut e, &["100,0", "2", "0"]);
+    assert!(e.is_idle());
+    assert_eq!(e.st.doc.blocks["pianta"].xref.as_deref(), Some("/disegni/pianta.dxf"));
+    assert!(e.st.doc.layer("pianta|MURI").is_some());
+    let ex = e.st.doc.extents(Space::Model);
+    assert!((ex.max.x - 120.0).abs() < 1e-9);
+    // ricarica con il file cambiato
+    x.add(Geom::Line { a: p2(0.0, 0.0), b: p2(0.0, 30.0) });
+    assert_eq!(e.reload_xrefs(|_| Ok(x.clone())), 1);
+    assert_eq!(e.st.doc.blocks["pianta"].entities.len(), 2);
+    type_all(&mut e, &["XRIF", "S", "pianta"]);
+    assert!(e.st.doc.blocks.is_empty() && e.st.doc.model.is_empty());
+    assert!(e.st.doc.layer("pianta|MURI").is_none());
+    // immagine: punto, larghezza, rotazione
+    e.attach_image("foto.png", 400, 300);
+    type_all(&mut e, &["10,10", "40", ""]);
+    assert!(matches!(e.st.doc.model.last().unwrap().geom, Geom::Image { w, h, .. } if w == 40.0 && h == 30.0));
+}

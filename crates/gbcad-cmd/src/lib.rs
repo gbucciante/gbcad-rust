@@ -8,6 +8,8 @@
 pub mod alias;
 mod annot;
 mod civil;
+mod gc;
+mod xref;
 mod draw;
 mod lisp;
 mod lispdxf;
@@ -99,6 +101,12 @@ pub enum FileRequest {
     AppLoad,
     /// IMPORTAPUNTI: scegliere un file di punti (testo/CSV)
     ImportPoints,
+    /// IMMAGINE: scegliere un file raster
+    ImageAttach,
+    /// XRIF: scegliere un disegno DXF da collegare
+    XrefAttach,
+    /// XRIF Ricarica
+    XrefReload,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -143,11 +151,13 @@ pub struct Vars {
     pub hatch_angle: f64,
     /// ELEV: quota dei nuovi punti quando non si digita la Z
     pub elev: f64,
+    /// barre dei vincoli visibili
+    pub show_constraints: bool,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0 }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true }
     }
 }
 
@@ -353,7 +363,7 @@ impl Engine {
         };
         self.cancel_quiet();
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -365,6 +375,13 @@ impl Engine {
             Flow::Done => self.finish(),
             Flow::Continue => self.active = Some(cmd),
         }
+    }
+
+    pub(crate) fn finish_pub(&mut self) {
+        self.finish();
+    }
+    pub(crate) fn set_active(&mut self, c: Box<dyn Command>) {
+        self.active = Some(c);
     }
 
     fn finish(&mut self) {
@@ -399,7 +416,9 @@ impl Engine {
             Input::Point(p) => Some(p),
             _ => None,
         };
+        let before = self.constrained_snapshot();
         let flow = cmd.input(&mut self.st, inp);
+        self.resolve_constraints(before);
         if let Some(p) = pt {
             self.st.last_point = Some(p);
         }
@@ -410,6 +429,33 @@ impl Engine {
         }
         self.st.snap_override = None;
         self.lisp_after_input();
+    }
+
+    /// Geometria attuale degli oggetti vincolati (per capire dopo chi è stato modificato).
+    pub fn constrained_snapshot(&self) -> Vec<(EntityId, Geom)> {
+        let d = &self.st.doc;
+        if d.constraints.is_empty() {
+            return vec![];
+        }
+        let mut ids: Vec<EntityId> = d.constraints.iter().flat_map(|c| std::iter::once(c.a.ent).chain(c.b.map(|b| b.ent))).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().filter_map(|id| d.get(id).map(|e| (id, e.geom.clone()))).collect()
+    }
+
+    /// Dopo una modifica: gli oggetti vincolati cambiati guidano, gli altri si adattano.
+    pub fn resolve_constraints(&mut self, before: Vec<(EntityId, Geom)>) {
+        if before.is_empty() {
+            return;
+        }
+        let drivers: Vec<EntityId> = before.iter().filter(|(id, g)| self.st.doc.get(*id).is_none_or(|e| &e.geom != g)).map(|(id, _)| *id).collect();
+        if drivers.is_empty() {
+            return;
+        }
+        let bad = gbcad_core::constraint::solve(&mut self.st.doc, &drivers);
+        if bad > 0 {
+            self.st.msg(format!("{bad} vincoli non soddisfatti dopo la modifica."));
+        }
     }
 
     /// Invio (o barra spaziatrice) con la riga di comando vuota.

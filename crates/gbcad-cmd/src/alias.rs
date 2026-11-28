@@ -41,6 +41,21 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     // attributi
     ("attdef", "Definizione attributo", &["ATT", "ATTDEF", "DEFATT", "DEFINISCIATTRIBUTO"]),
     ("attedit", "Modifica attributi", &["ATE", "ATTEDIT", "EATTEDIT", "EDITATT", "MODIFICAATTRIBUTI"]),
+    // vincoli geometrici
+    ("gchorizontal", "Vincolo orizzontale", &["GCHORIZONTAL", "VINCORIZ", "GCORIZZONTALE"]),
+    ("gcvertical", "Vincolo verticale", &["GCVERTICAL", "VINCVERT", "GCVERTICALE"]),
+    ("gcparallel", "Vincolo parallelo", &["GCPARALLEL", "VINCPAR", "GCPARALLELO"]),
+    ("gcperpendicular", "Vincolo perpendicolare", &["GCPERPENDICULAR", "VINCPERP", "GCPERPENDICOLARE"]),
+    ("gccoincident", "Vincolo coincidente", &["GCCOINCIDENT", "VINCCOINC", "GCCOINCIDENTE"]),
+    ("gcfix", "Vincolo fisso", &["GCFIX", "VINCFISSO", "GCFISSO"]),
+    ("gcequal", "Vincolo uguale", &["GCEQUAL", "VINCUGUALE", "GCUGUALE"]),
+    ("gcconcentric", "Vincolo concentrico", &["GCCONCENTRIC", "VINCCONC", "GCCONCENTRICO"]),
+    ("delconstraint", "Elimina vincoli", &["DELCON", "DELCONSTRAINT", "ELIMVINC"]),
+    ("constraintbar", "Barre dei vincoli", &["CBAR", "CONSTRAINTBAR", "VINCBARRE"]),
+    // immagini e riferimenti esterni
+    ("imageattach", "Collega immagine raster", &["IMMAGINE", "IMAGEATTACH", "IAT", "IMM"]),
+    ("xattach", "Collega riferimento esterno", &["XA", "XATTACH", "XRIFALLEGA"]),
+    ("xref", "Gestione riferimenti esterni", &["XR", "XREF", "XRIF", "RIFERIMENTI"]),
     // terreno
     ("elev", "Quota corrente", &["ELEV", "QUOTACORRENTE"]),
     ("importpoints", "Importa punti da file", &["IMPORTAPUNTI", "IMPORTPOINTS", "IP"]),

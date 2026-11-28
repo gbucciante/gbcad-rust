@@ -10,6 +10,25 @@ pub use text::{decode_dxf_text, encode_dxf_text};
 pub use writer::write_dxf_r12;
 pub use writer2000::write_dxf_2000;
 
+/// Copia del documento pronta per il file: i riferimenti esterni restano solo come percorso
+/// (il contenuto si ricarica dal loro file), senza i blocchi e i livelli dipendenti "XRIF|nome".
+fn for_export(doc: &gbcad_core::Document) -> std::borrow::Cow<'_, gbcad_core::Document> {
+    let xrefs: Vec<String> = doc.blocks.values().filter(|b| b.xref.is_some()).map(|b| format!("{}|", b.name)).collect();
+    if xrefs.is_empty() {
+        return std::borrow::Cow::Borrowed(doc);
+    }
+    let mut d = doc.clone();
+    let dep = |n: &str| xrefs.iter().any(|x| n.starts_with(x.as_str()));
+    d.blocks.retain(|k, _| !dep(k));
+    for b in d.blocks.values_mut() {
+        if b.xref.is_some() {
+            b.entities.clear();
+        }
+    }
+    d.layers.retain(|l| !dep(&l.name));
+    std::borrow::Cow::Owned(d)
+}
+
 #[derive(Debug)]
 pub enum DxfError {
     Binary,
