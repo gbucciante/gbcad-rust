@@ -20,6 +20,6 @@ pub mod snap;
 pub mod tess;
 
 pub use color::Color;
-pub use document::{TextStyle, Block, Document, History, Layer, Layout, Linetype, Space};
+pub use document::{Block, Document, Group, History, Layer, LayerState, Layout, Linetype, Space, TextStyle};
 pub use entity::{PatLine, DimKind, Entity, EntityId, Geom, HAlign, LineWeight, Props, VAlign, Vertex};
 pub use geom::{p2, Affine, ArcGeom, BBox, P2};

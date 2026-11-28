@@ -11,6 +11,8 @@ mod civil;
 mod gc;
 mod xref;
 mod draw;
+mod form;
+mod tools;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -107,6 +109,8 @@ pub enum FileRequest {
     XrefAttach,
     /// XRIF Ricarica
     XrefReload,
+    /// salvare il testo di `State::export_text` (CSV, rapporti)
+    ExportText,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -153,11 +157,13 @@ pub struct Vars {
     pub elev: f64,
     /// barre dei vincoli visibili
     pub show_constraints: bool,
+    /// PICKSTYLE: un clic su un membro seleziona tutto il gruppo
+    pub group_sel: bool,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true }
     }
 }
 
@@ -215,6 +221,12 @@ pub struct State {
     pub ucs_prev: Vec<Ucs>,
     /// Z digitata con il punto corrente ("x,y,z"), se c'era.
     pub typed_z: Option<f64>,
+    /// (nome di file proposto, contenuto) per FileRequest::ExportText
+    pub export_text: Option<(String, String)>,
+    /// finestra di layout attiva (MSPAZIO), impostata dall'interfaccia
+    pub active_vp: Option<EntityId>,
+    /// comando da avviare subito dopo quello corrente (sotto-opzioni che proseguono in un altro comando)
+    pub chain: Option<&'static str>,
 }
 
 impl State {
@@ -307,6 +319,9 @@ impl Engine {
                 ucs: Ucs::default(),
                 ucs_prev: Vec::new(),
                 typed_z: None,
+                export_text: None,
+                active_vp: None,
+                chain: None,
             },
             active: None,
             last_cmd: None,
@@ -363,7 +378,7 @@ impl Engine {
         };
         self.cancel_quiet();
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -388,6 +403,9 @@ impl Engine {
         self.active = None;
         self.st.prompt = Prompt::idle();
         self.st.snap_override = None;
+        if let Some(next) = self.st.chain.take() {
+            self.run(next);
+        }
     }
 
     fn cancel_quiet(&mut self) {
@@ -615,7 +633,18 @@ impl Engine {
     }
 
     pub fn add_to_selection(&mut self, ids: &[EntityId]) {
-        for id in ids {
+        // con la selezione a gruppi un membro porta con sé tutto il suo gruppo
+        let mut ids: Vec<EntityId> = ids.to_vec();
+        if self.st.vars.group_sel && !self.st.doc.groups.is_empty() && self.want() != Want::Entity {
+            let mut extra = Vec::new();
+            for g in &self.st.doc.groups {
+                if g.ids.iter().any(|i| ids.contains(i)) {
+                    extra.extend(g.ids.iter().copied().filter(|i| self.st.doc.get(*i).is_some()));
+                }
+            }
+            ids.extend(extra);
+        }
+        for id in &ids {
             if !self.st.sel.contains(id) {
                 self.st.sel.push(*id);
             }

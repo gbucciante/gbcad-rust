@@ -166,7 +166,11 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     let m = Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
                     prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
                     // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
+                    let frozen = doc.vp_frozen.get(&e.id);
                     for me in &doc.model {
+                        if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
+                            continue;
+                        }
                         add_entity(&mut prims, doc, me, &m, s, 1.0);
                     }
                     prims.push(Prim::ClipEnd);

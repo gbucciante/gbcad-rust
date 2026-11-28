@@ -101,6 +101,35 @@ impl TextStyle {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub name: String,
+    pub ids: Vec<EntityId>,
+}
+
+/// Uno stato dei livelli: per ogni livello acceso, congelato, bloccato e colore.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerState {
+    pub name: String,
+    pub layers: Vec<(String, bool, bool, bool, Color)>,
+}
+
+impl LayerState {
+    pub fn capture(name: &str, doc: &Document) -> Self {
+        LayerState { name: name.to_string(), layers: doc.layers.iter().map(|l| (l.name.clone(), l.on, l.frozen, l.locked, l.color)).collect() }
+    }
+    pub fn restore(&self, doc: &mut Document) -> usize {
+        let mut n = 0;
+        for (nm, on, fr, lk, c) in &self.layers {
+            if let Some(l) = doc.layer_mut(nm) {
+                (l.on, l.frozen, l.locked, l.color) = (*on, *fr, *lk, *c);
+                n += 1;
+            }
+        }
+        n
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Header {
     pub ltscale: f64,
     pub textsize: f64,
@@ -136,6 +165,12 @@ pub struct Document {
     pub current_dim_style: String,
     /// Vincoli geometrici (non salvati nel DXF 2000 standard: vedi dati estesi).
     pub constraints: Vec<crate::constraint::Constraint>,
+    /// Gruppi con nome (GRUPPO): toccandone un membro si selezionano tutti.
+    pub groups: Vec<Group>,
+    /// Stati dei livelli salvati (GESTIONE STATI LIVELLO).
+    pub layer_states: Vec<LayerState>,
+    /// Livelli congelati solo in una finestra di layout (id della finestra → nomi).
+    pub vp_frozen: BTreeMap<EntityId, Vec<String>>,
     next_id: EntityId,
 }
 
@@ -164,6 +199,9 @@ impl Document {
             dim_styles: vec![DimStyle::default(), DimStyle::standard()],
             current_dim_style: "ISO-25".into(),
             constraints: Vec::new(),
+            groups: Vec::new(),
+            layer_states: Vec::new(),
+            vp_frozen: BTreeMap::new(),
             next_id: 1,
         }
     }

@@ -413,6 +413,7 @@ impl App {
     }
 
     fn handle_requests(&mut self, ctx: &egui::Context) {
+        self.eng.st.active_vp = self.mspace.map(|(_, id)| id);
         if let Some(r) = self.eng.st.file_request.take() {
             match r {
                 FileRequest::New => self.request(ctx, Pending::New),
@@ -447,6 +448,17 @@ impl App {
                     }
                 }
                 FileRequest::XrefReload => self.reload_xrefs(),
+                FileRequest::ExportText => {
+                    if let Some((name, text)) = self.eng.st.export_text.take() {
+                        let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "txt".into());
+                        if let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext.as_str()]).set_title("Salva").save_file() {
+                            match std::fs::write(&path, text.as_bytes()) {
+                                Ok(_) => self.eng.st.msg(format!("Salvato {}", path.display())),
+                                Err(e) => self.eng.st.msg(format!("Impossibile salvare: {e}")),
+                            }
+                        }
+                    }
+                }
                 FileRequest::ImportPoints => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
                         match std::fs::read(&path) {
@@ -943,12 +955,27 @@ impl App {
                                             }
                                         }
                                     });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("laylck", "Blocca il layer di un oggetto (LAYLCK)"), ("layulk", "Sblocca tutti i layer (LAYULK)"), ("laywalk", "Esplora layer (LAYWALK)"), ("laymrg", "Unisci layer (LAYMRG)"), ("laydel", "Elimina layer e oggetti (LAYDEL)"), ("layerstate", "Gestore stati layer (LAYERSTATE)"), ("vpfrz", "Congela nella finestra corrente (VPFRZ)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
                                 });
                             });
                             rb::panel(ui, "Blocco", |ui| {
                                 b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
                                 rb::column(ui, |ui| {
                                     sm(ui, &mut g2, "block", "Crea", "Crea blocco (B)");
+                                });
+                            });
+                            rb::panel(ui, "Gruppi", |ui| {
+                                b(ui, "group", "Gruppo", "Crea un gruppo (G)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ungroup", "Separa", "Separa il gruppo (SGRUPPA)");
+                                    sm(ui, &mut g2, "groupedit", "Elenco gruppi", "Gruppi del disegno (GRUPPI)");
+                                    sm(ui, &mut g2, "pickstyle", "Selezione gruppo", "Selezione per gruppi sì/no (PICKSTYLE)");
                                 });
                             });
                             rb::panel(ui, "Proprietà", |ui| {
@@ -965,6 +992,7 @@ impl App {
                                     sm(ui, &mut g2, "area", "Area", "Area (AA)");
                                     sm(ui, &mut g2, "list", "Elenca", "Elenca (LI)");
                                     sm(ui, &mut g2, "id", "Punto ID", "Coordinate di un punto (ID)");
+                                    sm(ui, &mut g2, "qselect", "Selezione rapida", "Selezione rapida per tipo, layer, colore (QSELECT)");
                                 });
                             });
                             if g2.is_some() {
@@ -1036,6 +1064,54 @@ impl App {
                             });
                             rb::panel(ui, "Gestisci", |ui| {
                                 b(ui, "delconstraint", "Elimina\nvincoli", "Elimina i vincoli degli oggetti selezionati (ELIMVINC)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Express => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Layer", |ui| {
+                                b(ui, "laywalk", "Esplora\nlayer", "Mostra un layer alla volta (LAYWALK)");
+                                b(ui, "layerstate", "Stati\nlayer", "Salva, ripristina, elimina stati dei layer (LAYERSTATE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "laymrg", "Unisci", "Unisci layer (LAYMRG)");
+                                    sm(ui, &mut g2, "laydel", "Elimina", "Elimina un layer e i suoi oggetti (LAYDEL)");
+                                    sm(ui, &mut g2, "laymove", "Cambia layer", "Sposta oggetti su un layer (LAYMCH)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "laylckcur", "Blocca corr.", "Blocca o sblocca il layer corrente");
+                                    sm(ui, &mut g2, "layoffothers", "Spegni altri", "Spegne tutti i layer tranne il corrente");
+                                    sm(ui, &mut g2, "layreport", "Rapporto CSV", "Elenco dei layer in CSV");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "vpfrz", "Congela in fin.", "Congela layer nella finestra attiva (VPFRZ)");
+                                    sm(ui, &mut g2, "vpthw", "Scongela in fin.", "Scongela layer nella finestra attiva (VPTHW)");
+                                });
+                            });
+                            rb::panel(ui, "Selezione", |ui| {
+                                b(ui, "qselect", "Selezione\nrapida", "Selezione rapida (QSELECT)");
+                                b(ui, "inout", "Dentro/\nfuori", "Elimina oggetti dentro o fuori un contorno (DENTROFUORI)");
+                            });
+                            rb::panel(ui, "Modifica", |ui| {
+                                b(ui, "overkill", "Elimina\nduplicati", "Elimina oggetti doppi e sovrapposti (OVERKILL)");
+                                b(ui, "extrim", "Taglia\ntutto", "Taglia tutto da un lato di un contorno (EXTRIM)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "simplify", "Semplifica", "Toglie i vertici inutili (SEMPLIFICA)");
+                                    sm(ui, &mut g2, "densify", "Densifica", "Aggiunge vertici a passo fisso (DENSIFICA)");
+                                    sm(ui, &mut g2, "reverse", "Inverti", "Inverte il verso (REVERSE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "multioffset", "Offset multiplo", "Copie parallele su uno o due lati (MULTIOFFSET)");
+                                    sm(ui, &mut g2, "bestfit", "Interpola", "Retta o cerchio che meglio approssima i punti (MIGLIORADATT)");
+                                });
+                            });
+                            rb::panel(ui, "Testo", |ui| {
+                                b(ui, "alignleft", "Allinea\nsinistra", "Allinea i testi a sinistra (ALLINEASX)");
+                                b(ui, "exporttext", "Esporta\ntesti", "Esporta i testi in CSV (ESPORTATESTI)");
+                            });
+                            rb::panel(ui, "Utilità", |ui| {
+                                b(ui, "lengths", "Somma\nlunghezze", "Somma delle lunghezze (LUNGHEZZE)");
                             });
                             if g2.is_some() {
                                 go.set(g2);
@@ -1373,7 +1449,11 @@ impl App {
                             let k = h / view_h.max(1e-12);
                             let vm = m.then_pre(Affine::translate(*c)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
                             let vp = painter.with_clip_rect(vr.intersect(rect));
+                            let frozen = doc.vp_frozen.get(&e.id);
                             for me in &doc.model {
+                                if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
+                                    continue;
+                                }
                                 render::draw_entity(&vp, doc, me, &vm, &style, None);
                             }
                         }

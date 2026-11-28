@@ -604,3 +604,103 @@ fn xrif_allega_ricarica_stacca_e_immagine() {
     type_all(&mut e, &["10,10", "40", ""]);
     assert!(matches!(e.st.doc.model.last().unwrap().geom, Geom::Image { w, h, .. } if w == 40.0 && h == 30.0));
 }
+
+#[test]
+fn livelli_blocca_unisci_stati_elimina() {
+    let mut e = eng();
+    type_all(&mut e, &["-LAYER", "N", "A, B, C", ""]);
+    for (l, y) in [("A", 0.0), ("B", 10.0), ("C", 20.0)] {
+        type_all(&mut e, &["-LA", "I", l, ""]);
+        type_all(&mut e, &["L", &format!("0,{y}"), &format!("10,{y}"), ""]);
+    }
+    let (a, b, c) = (e.st.doc.model[0].id, e.st.doc.model[1].id, e.st.doc.model[2].id);
+    // blocca il livello di A
+    e.submit("BLOCCALIVELLO");
+    e.click(p2(5.0, 0.0), Some(a));
+    e.enter();
+    assert!(e.st.doc.layer("A").unwrap().locked);
+    e.submit("LAYULK");
+    assert!(!e.st.doc.layer("A").unwrap().locked);
+    // stato dei livelli: salva, spegni gli altri, ripristina
+    type_all(&mut e, &["SALVASTATO", "tutti accesi"]);
+    e.submit("SPEGNIALTRI");
+    assert!(!e.st.doc.layer("A").unwrap().on);
+    assert!(e.st.doc.layer("C").unwrap().on);
+    type_all(&mut e, &["LAYERSTATE", "R", "tutti accesi"]);
+    assert!(e.is_idle());
+    assert!(e.st.doc.layer("A").unwrap().on);
+    // unisci A e B in C
+    e.submit("UNISCILIVELLI");
+    e.click(p2(5.0, 0.0), Some(a));
+    e.click(p2(5.0, 10.0), Some(b));
+    e.enter();
+    e.click(p2(5.0, 20.0), Some(c));
+    assert!(e.st.doc.layer("A").is_none() && e.st.doc.layer("B").is_none());
+    assert!(e.st.doc.model.iter().all(|x| x.props.layer == "C"));
+    // elimina il livello C con i suoi oggetti
+    type_all(&mut e, &["-LA", "I", "0", ""]);
+    type_all(&mut e, &["ELIMINALIVELLO", "C"]);
+    assert!(e.st.doc.model.is_empty());
+    assert!(e.st.doc.layer("C").is_none());
+}
+
+#[test]
+fn gruppi_e_selezione_rapida() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    type_all(&mut e, &["C", "5,5", "2"]);
+    type_all(&mut e, &["L", "0,20", "10,20", ""]);
+    let (l1, _c1, _l2) = (e.st.doc.model[0].id, e.st.doc.model[1].id, e.st.doc.model[2].id);
+    e.submit("GRUPPO");
+    e.submit("T");
+    e.enter();
+    e.submit("tutto");
+    assert_eq!(e.st.doc.groups.len(), 1);
+    // un clic su un membro seleziona tutto il gruppo
+    e.submit("SPOSTA");
+    e.click(p2(5.0, 0.0), Some(l1));
+    assert_eq!(e.st.sel.len(), 3);
+    e.cancel();
+    e.cancel();
+    e.submit("SGRUPPA");
+    e.click(p2(5.0, 0.0), Some(l1));
+    assert!(e.st.doc.groups.is_empty());
+    // selezione rapida: solo le linee
+    type_all(&mut e, &["QSELECT", "L", "", "", ""]);
+    assert_eq!(e.st.sel.len(), 2);
+}
+
+#[test]
+fn pulizia_overkill_inverti_semplifica_lunghezze() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    type_all(&mut e, &["L", "5,0", "20,0", ""]);
+    e.submit("OVERKILL");
+    e.submit("T");
+    e.enter();
+    e.enter();
+    assert_eq!(e.st.doc.model.len(), 1);
+    assert!((e.st.doc.model[0].geom.length() - 20.0).abs() < 1e-9);
+    e.submit("INVERTI");
+    e.submit("T");
+    e.enter();
+    match e.st.doc.model[0].geom {
+        Geom::Line { a, .. } => assert!(a.approx_eq(p2(20.0, 0.0), 1e-9)),
+        _ => panic!(),
+    }
+    // polilinea quasi dritta: si semplifica a due vertici
+    type_all(&mut e, &["PL", "0,10", "5,10.01", "10,10", "15,9.99", "20,10", ""]);
+    e.submit("SEMPLIFICA");
+    e.click(p2(5.0, 10.0), Some(e.st.doc.model[1].id));
+    e.enter();
+    e.submit("0.1");
+    match &e.st.doc.model[1].geom {
+        Geom::Polyline { verts, .. } => assert_eq!(verts.len(), 2),
+        _ => panic!(),
+    }
+    e.submit("LUNGHEZZE");
+    e.submit("T");
+    e.enter();
+    assert!(e.st.log.iter().any(|l| l.contains("40")), "{:?}", e.st.log.iter().rev().take(3).collect::<Vec<_>>());
+}

@@ -29,10 +29,11 @@ pub enum Tab {
     Manage,
     Output,
     Survey,
+    Express,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 8] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::View, Tab::Manage, Tab::Output, Tab::Survey];
+    pub const ALL: [Tab; 9] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::View, Tab::Manage, Tab::Output, Tab::Survey, Tab::Express];
     pub fn label(&self) -> &'static str {
         match self {
             Tab::Home => "Inizio",
@@ -43,6 +44,7 @@ impl Tab {
             Tab::Manage => "Gestisci",
             Tab::Output => "Output",
             Tab::Survey => "Rilievo",
+            Tab::Express => "Strumenti",
         }
     }
 }
@@ -620,6 +622,132 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 ln((x, 0.88), (x, 0.2), Color32::from_gray(90));
             }
             pl(&[(0.1, 0.65), (0.3, 0.5), (0.5, 0.58), (0.7, 0.3), (0.9, 0.4)], Color32::from_rgb(230, 80, 80));
+        }
+        "laylck" | "layulk" | "laylckcur" => {
+            // lucchetto
+            let col = if id == "layulk" { Color32::from_rgb(120, 200, 120) } else { Y };
+            p.rect_filled(Rect::from_min_max(q(0.25, 0.48), q(0.75, 0.88)), 2.0, col);
+            if id == "layulk" {
+                arc(0.62, 0.42, 0.17, 0.0, std::f32::consts::PI, G);
+            } else {
+                arc(0.5, 0.48, 0.17, 0.0, std::f32::consts::PI, G);
+                ln((0.33, 0.48), (0.33, 0.36), G);
+                ln((0.67, 0.48), (0.67, 0.36), G);
+            }
+        }
+        "layoffothers" => {
+            p.circle_filled(q(0.3, 0.42), s * 0.16, Y);
+            p.circle_filled(q(0.7, 0.42), s * 0.16, Color32::from_rgb(110, 120, 140));
+            ln((0.2, 0.78), (0.8, 0.78), G);
+        }
+        "laydel" => {
+            for (k, y) in [0.3_f32, 0.5, 0.7].iter().enumerate() {
+                let c = if k == 1 { Color32::from_rgb(230, 80, 80) } else { G };
+                poly(&[(0.15, *y), (0.5, y - 0.12), (0.85, *y), (0.5, y + 0.12)], c);
+            }
+        }
+        "laymrg" | "laymove" => {
+            poly(&[(0.1, 0.3), (0.35, 0.2), (0.6, 0.3), (0.35, 0.4)], G);
+            poly(&[(0.1, 0.75), (0.35, 0.65), (0.6, 0.75), (0.35, 0.85)], G);
+            poly(&[(0.5, 0.55), (0.72, 0.45), (0.94, 0.55), (0.72, 0.65)], Y);
+            arrow((0.4, 0.33), (0.62, 0.5), G);
+            if id == "laymrg" {
+                arrow((0.4, 0.72), (0.62, 0.58), G);
+            }
+        }
+        "laywalk" => {
+            for (k, y) in [0.25_f32, 0.45, 0.65].iter().enumerate() {
+                let c = if k == 1 { Y } else { Color32::from_gray(110) };
+                poly(&[(0.1, *y), (0.4, y - 0.1), (0.7, *y), (0.4, y + 0.1)], c);
+            }
+            arrow((0.85, 0.2), (0.85, 0.8), G);
+        }
+        "layerstate" | "lssave" | "lsrestore" => {
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.15), q(0.85, 0.85)), 2.0, Stroke::new(w, G));
+            for (k, y) in [0.32_f32, 0.5, 0.68].iter().enumerate() {
+                p.circle_filled(q(0.3, *y), s * 0.06, if k == 1 { Color32::from_rgb(110, 120, 140) } else { Y });
+                ln((0.42, *y), (0.75, *y), G);
+            }
+        }
+        "layreport" | "exporttext" => {
+            poly(&[(0.22, 0.1), (0.62, 0.1), (0.8, 0.28), (0.8, 0.9), (0.22, 0.9)], G);
+            for y in [0.4_f32, 0.55, 0.7] {
+                ln((0.32, y), (0.7, y), Color32::from_rgb(120, 200, 120));
+            }
+        }
+        "vpfrz" | "vpthw" => {
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, G));
+            let c = if id == "vpfrz" { Color32::from_rgb(120, 180, 255) } else { Y };
+            for k in 0..3 {
+                let a = std::f32::consts::PI / 3.0 * k as f32;
+                let (dx, dy) = (0.25 * a.cos(), 0.25 * a.sin());
+                ln((0.5 - dx, 0.5 - dy), (0.5 + dx, 0.5 + dy), c);
+            }
+        }
+        "ungroup" | "groupedit" | "pickstyle" => {
+            let dash = Stroke::new(w, if id == "ungroup" { Color32::from_rgb(230, 80, 80) } else { Color32::from_rgb(120, 180, 255) });
+            let r0 = Rect::from_min_max(q(0.08, 0.12), q(0.92, 0.88));
+            for sh in Shape::dashed_line(&[r0.left_top(), r0.right_top(), r0.right_bottom(), r0.left_bottom(), r0.left_top()], dash, 3.0, 2.0) {
+                p.add(sh);
+            }
+            ln((0.2, 0.7), (0.5, 0.3), G);
+            circ(0.68, 0.6, 0.14, G);
+            if id == "pickstyle" {
+                fill(&[(0.55, 0.45), (0.85, 0.75), (0.7, 0.75), (0.62, 0.9)], Y);
+            }
+        }
+        "qselect" => {
+            poly(&[(0.12, 0.15), (0.88, 0.15), (0.58, 0.5), (0.58, 0.85), (0.42, 0.78), (0.42, 0.5)], G);
+            grip(0.78, 0.8, Color32::from_rgb(120, 180, 255));
+        }
+        "overkill" => {
+            ln((0.1, 0.4), (0.7, 0.4), G);
+            ln((0.3, 0.46), (0.9, 0.46), Color32::from_rgb(230, 80, 80));
+            ln((0.1, 0.75), (0.9, 0.75), G);
+        }
+        "extrim" => {
+            circ(0.45, 0.5, 0.25, Y);
+            for y in [0.3_f32, 0.5, 0.7] {
+                ln((0.45, y), (0.95, y), G);
+            }
+            ln((0.05, 0.5), (0.2, 0.5), Color32::from_rgb(230, 80, 80));
+        }
+        "simplify" | "densify" => {
+            let pts: Vec<(f32, f32)> = if id == "simplify" { vec![(0.1, 0.7), (0.5, 0.3), (0.9, 0.6)] } else { (0..9).map(|i| (0.1 + 0.1 * i as f32, 0.6 - 0.25 * (i as f32 * 0.7).sin())).collect() };
+            pl(&pts, G);
+            for t in &pts {
+                grip(t.0, t.1, Color32::from_rgb(120, 180, 255));
+            }
+        }
+        "reverse" => {
+            arrow((0.15, 0.35), (0.85, 0.35), G);
+            arrow((0.85, 0.7), (0.15, 0.7), Y);
+        }
+        "multioffset" => {
+            arc(0.5, 0.95, 0.3, 0.3, 2.84, G);
+            arc(0.5, 0.95, 0.5, 0.35, 2.79, Color32::from_rgb(120, 180, 255));
+            arc(0.5, 0.95, 0.7, 0.4, 2.74, Color32::from_rgb(120, 180, 255));
+        }
+        "inout" => {
+            poly(&[(0.15, 0.2), (0.75, 0.15), (0.85, 0.75), (0.25, 0.85)], Y);
+            grip(0.45, 0.5, Color32::from_rgb(230, 80, 80));
+            grip(0.93, 0.35, G);
+        }
+        "bestfit" => {
+            for t in [(0.15, 0.75), (0.3, 0.58), (0.5, 0.55), (0.65, 0.38), (0.85, 0.28)] {
+                grip(t.0, t.1, G);
+            }
+            ln((0.08, 0.8), (0.92, 0.22), Color32::from_rgb(230, 80, 80));
+        }
+        "lengths" => {
+            pl(&[(0.1, 0.55), (0.35, 0.3), (0.6, 0.55), (0.9, 0.3)], G);
+            arrow((0.1, 0.85), (0.9, 0.85), Y);
+        }
+        "alignleft" => {
+            ln((0.15, 0.1), (0.15, 0.9), Color32::from_rgb(230, 80, 80));
+            for (y, l) in [(0.25_f32, 0.7_f32), (0.45, 0.5), (0.65, 0.75), (0.85, 0.4)] {
+                ln((0.22, y), (0.22 + l, y), G);
+            }
         }
         _ => {
             p.rect_stroke(Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)), 2.0, Stroke::new(w, G));
