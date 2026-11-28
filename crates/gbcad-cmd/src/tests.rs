@@ -704,3 +704,105 @@ fn pulizia_overkill_inverti_semplifica_lunghezze() {
     e.enter();
     assert!(e.st.log.iter().any(|l| l.contains("40")), "{:?}", e.st.log.iter().rev().take(3).collect::<Vec<_>>());
 }
+
+#[test]
+fn direttrice_tabella_nuvola_copertura() {
+    let mut e = eng();
+    // direttrice: freccia, appoggio, Invio, testo
+    type_all(&mut e, &["MLEADER", "0,0", "20,10", ""]);
+    e.submit("Muro portante");
+    assert!(e.is_idle());
+    match &e.st.doc.model[0].geom {
+        Geom::Leader { pts, text, .. } => {
+            assert_eq!(pts.len(), 2);
+            assert_eq!(text, "Muro portante");
+        }
+        g => panic!("{g:?}"),
+    }
+    // le parti: freccia piena, tratto, appoggio e testo
+    let mut flat = vec![];
+    e.st.doc.flatten(&e.st.doc.model[0], &mut flat, 0);
+    assert!(flat.iter().any(|f| matches!(f.geom, Geom::Solid { .. })));
+    assert!(flat.iter().any(|f| matches!(&f.geom, Geom::MText { value, .. } if value == "Muro portante")));
+    // tabella 3 colonne, 2 righe di dati, poi una cella
+    type_all(&mut e, &["TABELLA", "3", "2", "30", "8", "Infissi", "100,0"]);
+    let t = e.st.doc.model[1].id;
+    match &e.st.doc.model[1].geom {
+        Geom::Table { cols, rows, cells, .. } => {
+            assert_eq!((cols.len(), rows.len()), (3, 4));
+            assert_eq!(cells[0], "Infissi");
+        }
+        g => panic!("{g:?}"),
+    }
+    e.submit("MODIFICATABELLA");
+    e.click(p2(145.0, -12.0), Some(t)); // riga 2, colonna 2
+    e.submit("Tipo");
+    e.enter();
+    match &e.st.doc.model[1].geom {
+        Geom::Table { cells, .. } => assert_eq!(cells[4], "Tipo"),
+        _ => panic!(),
+    }
+    // nuvola rettangolare: archi lungo il contorno
+    type_all(&mut e, &["NUVOLA", "L", "5", "0,50", "40,70"]);
+    match &e.st.doc.model[2].geom {
+        Geom::Polyline { verts, closed, .. } => {
+            assert!(*closed);
+            assert_eq!(verts.len(), 24); // perimetro 120 / 5
+            assert!(verts.iter().all(|v| v.bulge != 0.0));
+        }
+        g => panic!("{g:?}"),
+    }
+    // copertura a punti, poi cornici spente
+    type_all(&mut e, &["COPERTURA", "0,0", "10,0", "10,10", ""]);
+    assert!(matches!(&e.st.doc.model[3].geom, Geom::Wipeout { pts, frame: true } if pts.len() == 3));
+    type_all(&mut e, &["WIPEOUT", "C", "N"]);
+    assert!(matches!(&e.st.doc.model[3].geom, Geom::Wipeout { frame: false, .. }));
+}
+
+#[test]
+fn sfumatura_modifica_tratteggio_e_scala_annotativa() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "10,10"]);
+    let r = e.st.doc.model[0].id;
+    type_all(&mut e, &["IMPOSTASFUMATURA", "S", "5", "45", ""]);
+    let _ = r;
+    e.submit("SFUMATURA");
+    e.click(p2(5.0, 5.0), None);
+    e.enter();
+    assert!(e.is_idle());
+    let h = e.st.doc.model.iter().find(|x| matches!(x.geom, Geom::Hatch { .. })).expect("sfumatura creata");
+    let hid = h.id;
+    match &h.geom {
+        Geom::Hatch { grad: Some(g), solid: true, .. } => {
+            assert_eq!(g.name, "SPHERICAL");
+            assert_eq!(g.c2, Some(gbcad_core::color::aci_rgb(5)));
+        }
+        g => panic!("{g:?}"),
+    }
+    // MODIFTRATT: torna a un motivo
+    e.submit("HE");
+    e.click(p2(5.0, 5.0), Some(hid));
+    e.submit("M");
+    e.submit("ANSI31");
+    assert!(matches!(&e.st.doc.get(hid).unwrap().geom, Geom::Hatch { grad: None, solid: false, pattern, .. } if pattern == "ANSI31"), "{:?}", e.st.log.iter().rev().take(6).collect::<Vec<_>>());
+    // testo annotativo alla scala 1:50
+    type_all(&mut e, &["SCALAANNOTAZIONE", "1:50"]);
+    assert_eq!(e.st.doc.anno_scale, 50.0);
+    type_all(&mut e, &["TESTO", "0,20", "100", "0", "Nota", ""]);
+    let t = e.st.doc.model.last().unwrap().id;
+    e.st.sel = vec![t];
+    e.submit("ANNOTATIVO");
+    let te = e.st.doc.get(t).unwrap().clone();
+    assert!(te.props.annotative, "{:?} {:?}", te, e.st.log.iter().rev().take(8).collect::<Vec<_>>());
+    assert!(matches!(te.geom, Geom::Text { height, .. } if (height - 2.0).abs() < 1e-9));
+    // si vede sempre alto 100 a 1:50, 200 a 1:100
+    let hgt = |e: &Engine| {
+        let mut f = vec![];
+        e.st.doc.flatten(e.st.doc.get(t).unwrap(), &mut f, 0);
+        match f[0].geom { Geom::Text { height, .. } => height, _ => 0.0 }
+    };
+    assert!((hgt(&e) - 100.0).abs() < 1e-9);
+    e.submit("CANNOSCALE");
+    e.submit("1:100");
+    assert!((hgt(&e) - 200.0).abs() < 1e-9);
+}

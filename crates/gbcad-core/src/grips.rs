@@ -43,6 +43,8 @@ pub fn grips(g: &Geom) -> Vec<P2> {
         Geom::Viewport { c, .. } => vec![*c],
         Geom::AttDef { p, .. } | Geom::Image { p, .. } => vec![*p],
         Geom::Surface { .. } => vec![],
+        Geom::Leader { pts, .. } | Geom::Wipeout { pts, .. } => pts.clone(),
+        Geom::Table { p, cols, rows, .. } => crate::annot::table_grips(*p, cols, rows),
     }
 }
 
@@ -134,6 +136,40 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
                 _ => d = np,
             }
             Geom::Dim { kind: *kind, p1: a, p2: b, dim_pt: d, text: text.clone(), height: *height, style: style.clone() }
+        }
+        Geom::Leader { pts, text, height, style, arrow } => {
+            let mut v = pts.clone();
+            if let Some(x) = v.get_mut(i) {
+                *x = np;
+            }
+            Geom::Leader { pts: v, text: text.clone(), height: *height, style: style.clone(), arrow: *arrow }
+        }
+        Geom::Wipeout { pts, frame } => {
+            let mut v = pts.clone();
+            if let Some(x) = v.get_mut(i) {
+                *x = np;
+            }
+            Geom::Wipeout { pts: v, frame: *frame }
+        }
+        Geom::Table { p, cols, rows, cells, height, style } if i > 0 => {
+            // grip dei bordi: cambia la larghezza della colonna o l'altezza della riga
+            let (mut c2, mut r2) = (cols.clone(), rows.clone());
+            let nc = cols.len();
+            if i <= nc {
+                let left: f64 = p.x + cols[..i - 1].iter().sum::<f64>();
+                c2[i - 1] = (np.x - left).max(1e-6);
+            } else if i <= nc + rows.len() {
+                let k = i - nc - 1;
+                let top: f64 = p.y - rows[..k].iter().sum::<f64>();
+                r2[k] = (top - np.y).max(1e-6);
+            } else {
+                // angolo opposto: scala tutte le colonne e le righe
+                let (w, h): (f64, f64) = (cols.iter().sum(), rows.iter().sum());
+                let (kx, ky) = (((np.x - p.x) / w).max(1e-6), ((p.y - np.y) / h).max(1e-6));
+                c2.iter_mut().for_each(|c| *c *= kx);
+                r2.iter_mut().for_each(|r| *r *= ky);
+            }
+            Geom::Table { p: *p, cols: c2, rows: r2, cells: cells.clone(), height: *height, style: style.clone() }
         }
         _ => translate(g),
     }

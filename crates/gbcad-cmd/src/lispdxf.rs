@@ -223,6 +223,27 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(41, r(*h)));
             v.push(g(50, r(*rot)));
         }
+        Geom::Leader { pts, text, height, .. } => {
+            v.push(g(100, s("AcDbMLeader")));
+            for q in pts {
+                v.push(gp(10, *q));
+            }
+            v.push(g(304, s(text)));
+            v.push(g(40, r(*height)));
+        }
+        Geom::Table { p, cols, rows, height, .. } => {
+            v.push(g(100, s("AcDbTable")));
+            v.push(gp(10, *p));
+            v.push(g(91, i(rows.len() as i64)));
+            v.push(g(92, i(cols.len() as i64)));
+            v.push(g(140, r(*height)));
+        }
+        Geom::Wipeout { pts, .. } => {
+            v.push(g(100, s("AcDbWipeout")));
+            for q in pts {
+                v.push(gp(14, *q));
+            }
+        }
         Geom::Viewport { c, w, h, .. } => {
             v.push(g(100, s("AcDbViewport")));
             v.push(gp(10, *c));
@@ -513,7 +534,12 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 50 => *rot = num.unwrap_or(*rot),
                 _ => {}
             },
-            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } => {}
+            Geom::Leader { text, height, .. } => match code {
+                304 => *text = st.unwrap_or("").to_string(),
+                40 => *height = num.unwrap_or(*height),
+                _ => {}
+            },
+            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {}
         }
     }
     if is_poly && seen10 {

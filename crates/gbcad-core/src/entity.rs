@@ -61,11 +61,13 @@ pub struct Props {
     pub linetype: Option<String>,
     pub lineweight: LineWeight,
     pub ltscale: f64,
+    /// Annotativo: l'altezza è in millimetri di carta e si moltiplica per la scala di annotazione.
+    pub annotative: bool,
 }
 
 impl Default for Props {
     fn default() -> Self {
-        Props { layer: "0".into(), color: Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0 }
+        Props { layer: "0".into(), color: Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0, annotative: false }
     }
 }
 
@@ -115,7 +117,15 @@ pub enum Geom {
     /// Quota lineare/allineata: punti misurati, posizione della linea di quota, testo (vuoto = misura).
     Dim { kind: DimKind, p1: P2, p2: P2, dim_pt: P2, text: String, height: f64, style: String },
     /// Tratteggio: contorni chiusi (con bulge), motivo con le linee già scalate e ruotate, oppure pieno.
-    Hatch { loops: Vec<Vec<Vertex>>, pattern: String, scale: f64, angle: f64, solid: bool, lines: Vec<PatLine> },
+    Hatch { loops: Vec<Vec<Vertex>>, pattern: String, scale: f64, angle: f64, solid: bool, lines: Vec<PatLine>, grad: Option<Gradient> },
+    /// Direttrice multipla (MLEADER): freccia sul primo punto, tratti fino all'ultimo, piccolo
+    /// tratto orizzontale d'appoggio e testo multilinea.
+    Leader { pts: Vec<P2>, text: String, height: f64, style: String, arrow: f64 },
+    /// Tabella: angolo in alto a sinistra, larghezze delle colonne, altezze delle righe,
+    /// celle riga per riga (la prima riga è il titolo, a tutta larghezza se le altre celle sono vuote).
+    Table { p: P2, cols: Vec<f64>, rows: Vec<f64>, cells: Vec<String>, height: f64, style: String },
+    /// Copertura (WIPEOUT): un poligono che nasconde ciò che sta sotto, con o senza cornice.
+    Wipeout { pts: Vec<P2>, frame: bool },
     /// Finestra di layout (paper space) che mostra lo spazio modello.
     Viewport { c: P2, w: f64, h: f64, view_c: P2, view_h: f64, on: bool },
     /// Regione (REGIONE): contorni chiusi; quelli interni sono fori (regola pari-dispari).
@@ -126,6 +136,49 @@ pub enum Geom {
     AttDef { p: P2, height: f64, rot: f64, tag: String, prompt: String, value: String, style: String },
     /// Immagine raster collegata (IMMAGINE): file, angolo in basso a sinistra, larghezza, altezza, rotazione.
     Image { path: String, p: P2, w: f64, h: f64, rot: f64 },
+}
+
+/// Riempimento sfumato di un tratteggio: il primo colore è quello dell'oggetto, il secondo è `c2`
+/// (None = sfumatura a un colore verso il bianco, con `tint`). `name` come in AutoCAD:
+/// LINEAR, CYLINDER, INVCYLINDER, SPHERICAL, INVSPHERICAL, HEMISPHERICAL, CURVED.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    pub name: String,
+    pub c2: Option<[u8; 3]>,
+    pub angle: f64,
+    pub centered: bool,
+    pub tint: f64,
+}
+
+impl Gradient {
+    /// Peso (0 = primo colore, 1 = secondo) nel punto `q` di un contorno con riquadro [min, max].
+    pub fn weight(&self, q: P2, min: P2, max: P2) -> f64 {
+        let c = (min + max) * 0.5;
+        let half = ((max - min) * 0.5).len().max(1e-12);
+        let (sa, ca) = self.angle.sin_cos();
+        let along = ((q.x - c.x) * ca + (q.y - c.y) * sa) / half; // -1..1
+        let r = (q - c).len() / half;
+        let t = match self.name.to_ascii_uppercase().as_str() {
+            "CYLINDER" => along.abs(),
+            "INVCYLINDER" => 1.0 - along.abs(),
+            "SPHERICAL" => r,
+            "INVSPHERICAL" => 1.0 - r,
+            "HEMISPHERICAL" => (q - (c + P2::new(-ca, -sa) * half * 0.5)).len() / (1.5 * half),
+            "CURVED" => (along * 0.5 + 0.5).powf(0.6),
+            _ => along * 0.5 + 0.5,
+        };
+        t.clamp(0.0, 1.0)
+    }
+    /// Colore nel punto, dato il primo colore.
+    pub fn color_at(&self, c1: [u8; 3], q: P2, min: P2, max: P2) -> [u8; 3] {
+        let t = self.weight(q, min, max);
+        let c2 = self.c2.unwrap_or_else(|| {
+            let k = self.tint.clamp(0.0, 1.0);
+            [(c1[0] as f64 + (255.0 - c1[0] as f64) * k) as u8, (c1[1] as f64 + (255.0 - c1[1] as f64) * k) as u8, (c1[2] as f64 + (255.0 - c1[2] as f64) * k) as u8]
+        });
+        let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round().clamp(0.0, 255.0) as u8;
+        [mix(c1[0], c2[0]), mix(c1[1], c2[1]), mix(c1[2], c2[2])]
+    }
 }
 
 /// Riga di definizione di un motivo di tratteggio (come nei file .pat): angolo, origine,
@@ -191,6 +244,9 @@ impl Geom {
             Geom::Surface { .. } => "Superficie TIN",
             Geom::AttDef { .. } => "Definizione attributo",
             Geom::Image { .. } => "Immagine raster",
+            Geom::Leader { .. } => "Direttrice multipla",
+            Geom::Table { .. } => "Tabella",
+            Geom::Wipeout { .. } => "Copertura",
             Geom::Viewport { .. } => "Finestra",
         }
     }
@@ -213,6 +269,9 @@ impl Geom {
             Geom::Surface { .. } => "TIN",
             Geom::AttDef { .. } => "ATTDEF",
             Geom::Image { .. } => "IMAGE",
+            Geom::Leader { .. } => "MULTILEADER",
+            Geom::Table { .. } => "ACAD_TABLE",
+            Geom::Wipeout { .. } => "WIPEOUT",
             Geom::Viewport { .. } => "VIEWPORT",
         }
     }

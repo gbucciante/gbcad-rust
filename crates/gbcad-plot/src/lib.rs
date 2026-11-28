@@ -100,6 +100,37 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
                 let q: Vec<P2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|p| m.apply(*p)).collect();
                 out.push(Prim::Fill { loops: vec![q], rgb });
             }
+            Geom::Wipeout { pts, frame } => {
+                let q: Vec<P2> = pts.iter().map(|p| m.apply(*p)).collect();
+                out.push(Prim::Fill { loops: vec![q.clone()], rgb: [255, 255, 255] });
+                if *frame {
+                    let mut c = q.clone();
+                    if let Some(f0) = q.first() {
+                        c.push(*f0);
+                    }
+                    out.push(Prim::Stroke { pts: c, rgb, width });
+                }
+            }
+            g @ Geom::Hatch { grad: Some(_), .. } => {
+                // sfumatura: righe sottili perpendicolari alla direzione, a pezzi di 1 mm col loro colore
+                let tg = g.transformed(m);
+                if let Geom::Hatch { loops, grad: Some(gr), .. } = &tg {
+                    let polys = hatch::loop_polys(loops, 0.02);
+                    let bb = hatch::loops_bbox(&polys);
+                    let step = 0.25;
+                    let lines = vec![PatLine { angle: gr.angle + std::f64::consts::FRAC_PI_2, base: P2::ZERO, offset: P2::polar(step, gr.angle + std::f64::consts::PI), dashes: vec![] }];
+                    let c1 = doc.rgb_of(&f);
+                    if let Some(segs) = hatch::hatch_segments(&polys, &lines, 0.05, 200_000) {
+                        for (a, b) in segs {
+                            let n = (((b - a).len() / 1.0).ceil() as usize).max(1);
+                            for k in 0..n {
+                                let (s0, s1) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
+                                out.push(Prim::Stroke { pts: vec![s0, s1], rgb: gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max), width: step * 1.3 });
+                            }
+                        }
+                    }
+                }
+            }
             g @ Geom::Hatch { .. } => {
                 let tg = g.transformed(m);
                 if let Geom::Hatch { loops, solid, lines, .. } = &tg {
@@ -167,12 +198,14 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
                     // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
                     let frozen = doc.vp_frozen.get(&e.id);
+                    doc.anno_vp.set(Some(view_h / h));
                     for me in &doc.model {
                         if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
                             continue;
                         }
                         add_entity(&mut prims, doc, me, &m, s, 1.0);
                     }
+                    doc.anno_vp.set(None);
                     prims.push(Prim::ClipEnd);
                     // il bordo della finestra, se il suo layer si stampa
                     let lay = doc.entity_layer(e);

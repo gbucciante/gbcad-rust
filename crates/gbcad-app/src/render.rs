@@ -100,7 +100,23 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
                 p.circle_filled(s, 1.5, col);
             }
             Geom::Viewport { .. } => {}
+            Geom::Hatch { grad: Some(_), .. } if over.is_none() => draw_hatch_gradient(p, &f.geom, m, doc.rgb_of(f), st.paper_white),
             Geom::Hatch { .. } => draw_hatch(p, &f.geom, m, col, over.is_some()),
+            Geom::Wipeout { pts, frame } => {
+                if over.is_none() {
+                    let bg = if st.paper_white { Color32::WHITE } else { BG_MODEL };
+                    let loops = vec![pts.iter().map(|q| Vertex { p: *q, bulge: 0.0 }).collect::<Vec<_>>()];
+                    let h = Geom::Hatch { loops, pattern: "SOLID".into(), scale: 1.0, angle: 0.0, solid: true, lines: vec![], grad: None };
+                    draw_hatch(p, &h, m, bg, false);
+                }
+                if *frame || over.is_some() {
+                    let mut v: Vec<Pos2> = pts.iter().map(|q| pos(m, *q)).collect();
+                    if let Some(f0) = v.first().copied() {
+                        v.push(f0);
+                    }
+                    p.add(Shape::line(v, stroke));
+                }
+            }
             g => {
                 let pattern = if over.is_some() { vec![] } else { doc.pattern_of(f) };
                 for pl in tess::tessellate(g, tol) {
@@ -164,6 +180,32 @@ fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) 
         }
         // troppo fitto a questo zoom: solo il contorno, come AutoCAD
         None => boundary(p, col),
+    }
+}
+
+/// Colore di fondo dello spazio modello (le coperture lo usano per nascondere).
+pub const BG_MODEL: Color32 = Color32::from_rgb(33, 40, 48);
+
+/// Tratteggio sfumato: righe orizzontali di un pixel divise in pezzi, ciascuno col suo colore.
+fn draw_hatch_gradient(p: &Painter, g: &Geom, m: &Affine, c1: [u8; 3], paper_white: bool) {
+    let sg = g.transformed(m);
+    let Geom::Hatch { loops, grad: Some(gr), .. } = &sg else { return };
+    let polys = gbcad_core::hatch::loop_polys(loops, 0.4);
+    let bb = gbcad_core::hatch::loops_bbox(&polys);
+    let clip = p.clip_rect();
+    if bb.is_empty() || bb.max.x < clip.min.x as f64 || bb.min.x > clip.max.x as f64 || bb.max.y < clip.min.y as f64 || bb.min.y > clip.max.y as f64 {
+        return;
+    }
+    let fill = vec![gbcad_core::PatLine { angle: 0.0, base: gbcad_core::p2(0.0, 0.5), offset: gbcad_core::p2(0.0, 1.0), dashes: vec![] }];
+    let Some(segs) = gbcad_core::hatch::hatch_segments(&polys, &fill, 0.5, 6000) else { return };
+    let _ = paper_white;
+    for (a, b) in segs {
+        let n = (((b - a).len() / 6.0).ceil() as usize).max(1);
+        for k in 0..n {
+            let (s0, s1) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
+            let c = gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max);
+            p.line_segment([Pos2::new(s0.x as f32, s0.y as f32), Pos2::new(s1.x as f32 + 0.5, s1.y as f32)], Stroke::new(1.3_f32, Color32::from_rgb(c[0], c[1], c[2])));
+        }
     }
 }
 

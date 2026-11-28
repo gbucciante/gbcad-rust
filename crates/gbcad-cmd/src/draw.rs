@@ -18,7 +18,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "point" => Box::new(PointCmd),
         "text" => Box::new(TextCmd::default()),
         "mtext" => Box::new(MTextCmd::default()),
-        "textedit" => Box::new(TextEditCmd { id: None }),
+        "textedit" => Box::new(TextEditCmd { id: None, cell: None }),
         "dimlinear" => Box::new(DimCmd { aligned: false, pts: vec![] }),
         "dimaligned" => Box::new(DimCmd { aligned: true, pts: vec![] }),
         "dimradius" => Box::new(DimRadCmd { diameter: false, circ: None }),
@@ -1327,6 +1327,8 @@ impl Command for MviewCmd {
 /// o il testo sostitutivo di una quota.
 struct TextEditCmd {
     id: Option<EntityId>,
+    /// cella di una tabella (indice riga per riga)
+    cell: Option<usize>,
 }
 
 impl Command for TextEditCmd {
@@ -1343,10 +1345,19 @@ impl Command for TextEditCmd {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match inp {
-            Input::Pick(id, _) if self.id.is_none() => {
+            Input::Pick(id, at) if self.id.is_none() => {
+                if let Some(g @ Geom::Table { cols, cells, .. }) = st.doc.get(id).map(|e| &e.geom) {
+                    let (r, c) = gbcad_core::annot::table_cell_at(g, at).unwrap_or((0, 0));
+                    let k = r * cols.len() + c;
+                    self.cell = Some(k);
+                    st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
+                    self.id = Some(id);
+                    st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
+                    return Flow::Continue;
+                }
                 let cur = match st.doc.get(id).map(|e| &e.geom) {
                     Some(Geom::Text { value, .. }) => Some(value.clone()),
-                    Some(Geom::MText { value, .. }) => Some(value.replace("\\P", "\n")),
+                    Some(Geom::MText { value, .. }) | Some(Geom::Leader { text: value, .. }) => Some(value.replace("\\P", "\n")),
                     Some(Geom::Dim { text, .. }) => Some(if text.is_empty() { "<>".to_string() } else { text.clone() }),
                     _ => None,
                 };
@@ -1365,7 +1376,12 @@ impl Command for TextEditCmd {
                 if let Some(e) = st.doc.get_mut(self.id.unwrap()) {
                     match &mut e.geom {
                         Geom::Text { value, .. } => *value = t.replace('\n', " "),
-                        Geom::MText { value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
+                        Geom::MText { value, .. } | Geom::Leader { text: value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
+                        Geom::Table { cells, .. } => {
+                            if let Some(c) = self.cell.and_then(|k| cells.get_mut(k)) {
+                                *c = t.trim_end_matches('\n').replace('\n', " ");
+                            }
+                        }
                         Geom::Dim { text, .. } => *text = if t.trim() == "<>" { String::new() } else { t.trim().to_string() },
                         _ => {}
                     }

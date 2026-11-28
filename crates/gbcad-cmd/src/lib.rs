@@ -7,6 +7,7 @@
 
 pub mod alias;
 mod annot;
+mod annotate;
 mod civil;
 mod gc;
 mod xref;
@@ -159,11 +160,17 @@ pub struct Vars {
     pub show_constraints: bool,
     /// PICKSTYLE: un clic su un membro seleziona tutto il gruppo
     pub group_sel: bool,
+    /// impostazioni di SFUMATURA
+    pub grad: Gradient,
+    /// lunghezza d'arco della nuvola di revisione (0 = automatica)
+    pub revcloud_arc: f64,
+    /// WIPEOUTFRAME
+    pub wipeout_frame: bool,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
     }
 }
 
@@ -378,7 +385,7 @@ impl Engine {
         };
         self.cancel_quiet();
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

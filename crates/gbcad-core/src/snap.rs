@@ -239,6 +239,16 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
                 geom_points(&gg, modes, out);
             }
         }
+        Geom::Leader { .. } | Geom::Table { .. } => {
+            for gg in crate::annot::parts(g) {
+                geom_points(&gg, modes, out);
+            }
+        }
+        Geom::Wipeout { pts, .. } => {
+            for q in pts {
+                push(SnapKind::End, *q);
+            }
+        }
         Geom::Viewport { c, w, h, .. } => {
             let (hw, hh) = (w / 2.0, h / 2.0);
             for q in [p2(-hw, -hh), p2(hw, -hh), p2(hw, hh), p2(-hw, hh)] {

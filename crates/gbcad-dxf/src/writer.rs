@@ -253,7 +253,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 w.p(73, vj);
             }
         }
-        Geom::MText { .. } | Geom::Dim { .. } | Geom::Hatch { .. } | Geom::Region { .. } => {
+        Geom::MText { .. } | Geom::Dim { .. } | Geom::Hatch { .. } | Geom::Region { .. } | Geom::Leader { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {
             if let Some(parts) = modify::explode(doc, e) {
                 for s in parts {
                     write_entity(w, doc, &s, paper);

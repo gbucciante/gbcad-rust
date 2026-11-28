@@ -161,16 +161,18 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         all.extend(b.entities.iter());
     }
     for e in all {
-        if let Geom::Dim { .. } = e.geom {
+        if let Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. } = e.geom {
+            let is_dim = matches!(e.geom, Geom::Dim { .. });
             let name = loop {
-                let n = format!("*D{dn}");
+                let n = format!("*{}{dn}", if is_dim { "D" } else { "U" });
                 dn += 1;
                 if !used.contains(&n) {
                     used.insert(n.clone());
                     break n;
                 }
             };
-            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts: doc.dim_parts(&e.geom) });
+            let parts = if is_dim { doc.dim_parts(&e.geom) } else { gbcad_core::annot::parts(&e.geom) };
+            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts });
         }
     }
     let ctx = Ctx { doc, layer_ph: ph_normal.clone(), style_h, arrow_rec, dim_blocks, block_rec };
@@ -319,7 +321,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 2);
+    table(&mut body, "APPID", &t_appid, 3);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
@@ -327,6 +329,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD_ANNO");
     body.p(70, 0);
     body.p(0, "ENDTAB");
 
@@ -555,6 +561,9 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     hd.f(40, doc.header.ltscale);
     var(&mut hd, "$TEXTSIZE");
     hd.f(40, doc.header.textsize);
+    // scala di annotazione: $CANNOSCALE non esiste nell'intestazione DXF, si usa una variabile utente
+    var(&mut hd, "$USERR5");
+    hd.f(40, doc.anno_scale);
     var(&mut hd, "$TEXTSTYLE");
     hd.p(7, sym(&doc.current_text_style));
     var(&mut hd, "$CLAYER");
@@ -633,7 +642,7 @@ fn sym_block(n: &str) -> String {
 }
 
 fn byblock_props() -> Props {
-    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0 }
+    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0, annotative: false }
 }
 
 /// Le frecce non piene, come blocchi di dimensione 1 (scalati da DIMASZ).
@@ -823,6 +832,15 @@ fn write_viewport(b: &mut W, e: &Entity, owner: &str, id: usize, status: i32) {
 }
 
 fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
+    write_entity_body(b, ctx, e, owner, paper);
+    // oggetti annotativi: un segno nei dati estesi (dopo l'ultimo codice dell'entità)
+    if e.props.annotative && matches!(e.geom, Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. }) {
+        b.p(1001, "GBCAD_ANNO");
+        b.p(1070, 1);
+    }
+}
+
+fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
     let pr = &e.props;
     match &e.geom {
         Geom::Line { a, b: q } => {
@@ -1084,7 +1102,68 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
                 }
             }
         }
-        Geom::Hatch { loops, pattern, scale, angle, solid, lines } => {
+        Geom::Leader { pts, text, height, style, arrow } => {
+            // blocco anonimo con le parti, più i dati estesi per riaprirla come direttrice
+            let Some(db) = ctx.dim_blocks.get(&key(e)) else { return };
+            common(b, "INSERT", pr, owner, paper);
+            b.p(100, "AcDbBlockReference");
+            b.p(2, &db.name);
+            b.pt(10, P2::ZERO);
+            b.p(1001, "GBCAD");
+            b.p(1000, "LEADER");
+            b.p(1000, style);
+            b.f(1040, *height);
+            b.f(1040, *arrow);
+            for q in pts {
+                b.f(1010, q.x);
+                b.f(1020, q.y);
+                b.f(1030, 0.0);
+            }
+            for chunk in xd_chunks(text) {
+                b.p(1000, chunk);
+            }
+        }
+        Geom::Table { p, cols, rows, cells, height, style } => {
+            let Some(db) = ctx.dim_blocks.get(&key(e)) else { return };
+            common(b, "INSERT", pr, owner, paper);
+            b.p(100, "AcDbBlockReference");
+            b.p(2, &db.name);
+            b.pt(10, P2::ZERO);
+            b.p(1001, "GBCAD");
+            b.p(1000, "TABLE");
+            b.p(1000, style);
+            b.f(1040, *height);
+            b.f(1010, p.x);
+            b.f(1020, p.y);
+            b.f(1030, 0.0);
+            b.p(1070, cols.len() as i32);
+            b.p(1070, rows.len() as i32);
+            for c in cols.iter().chain(rows.iter()) {
+                b.f(1041, *c);
+            }
+            for c in cells {
+                // ogni cella: un 1002 { con i pezzi del testo }
+                b.p(1002, "{");
+                for chunk in xd_chunks(c) {
+                    b.p(1000, chunk);
+                }
+                b.p(1002, "}");
+            }
+        }
+        Geom::Wipeout { pts, frame } => {
+            common(b, "LWPOLYLINE", pr, owner, paper);
+            b.p(100, "AcDbPolyline");
+            b.p(90, pts.len());
+            b.p(70, 1 | 128);
+            for q in pts {
+                b.pt2(10, *q);
+            }
+            b.p(1001, "GBCAD");
+            b.p(1000, "WIPEOUT");
+            b.p(1070, *frame as i32);
+        }
+        Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => {
+            let solid = &(*solid || grad.is_some());
             common(b, "HATCH", pr, owner, paper);
             b.p(100, "AcDbHatch");
             b.pt(10, P2::ZERO);
@@ -1130,6 +1209,23 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
                 }
             }
             b.p(98, 0);
+            if let Some(g) = grad {
+                b.p(450, 1);
+                b.p(451, 0);
+                b.p(452, g.c2.is_none() as i32);
+                b.p(453, 2);
+                b.f(460, g.angle);
+                b.f(461, if g.centered { 0.0 } else { 1.0 });
+                b.f(462, g.tint);
+                let c1 = ctx.doc.rgb_of(e);
+                for (k, c) in [Some(c1), g.c2].into_iter().enumerate() {
+                    let c = c.unwrap_or(c1);
+                    b.f(463, k as f64);
+                    b.p(63, gbcad_core::color::nearest_aci(c) as i32);
+                    b.p(421, ((c[0] as i32) << 16) | ((c[1] as i32) << 8) | c[2] as i32);
+                }
+                b.p(470, &g.name);
+            }
         }
         Geom::Viewport { .. } => {}
     }
@@ -1219,4 +1315,19 @@ mod tests {
         assert_eq!(k.len(), c.len() + 4);
         assert_eq!(clamped_knots(5, 3).len(), 9);
     }
+}
+
+/// Testo diviso in pezzi da 250 caratteri per i dati estesi (1000 ammette al massimo 255 byte).
+fn xd_chunks(t: &str) -> Vec<String> {
+    let t = t.replace("\r\n", "\n").replace('\n', "\\P");
+    let mut v = vec![];
+    let mut cur = String::new();
+    for ch in t.chars() {
+        if cur.len() + ch.len_utf8() > 250 {
+            v.push(std::mem::take(&mut cur));
+        }
+        cur.push(ch);
+    }
+    v.push(cur);
+    v
 }

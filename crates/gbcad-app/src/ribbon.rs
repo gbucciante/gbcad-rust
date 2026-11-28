@@ -500,13 +500,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             circ(0.35, 0.4, 0.15, W);
             poly(&[(0.5, 0.5), (0.8, 0.5), (0.8, 0.8), (0.5, 0.8)], W);
         }
-        "table" => {
+        "table" | "tableedit" | "tableexport" => {
             p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
             ln((0.1, 0.38), (0.9, 0.38), W);
             ln((0.1, 0.61), (0.9, 0.61), G);
             ln((0.5, 0.38), (0.5, 0.85), G);
         }
-        "leader" => {
+        "leader" | "mleader" => {
             arrow((0.55, 0.35), (0.12, 0.85), W);
             ln((0.55, 0.35), (0.9, 0.35), W);
             ln((0.6, 0.2), (0.9, 0.2), Y);
@@ -743,6 +743,48 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             pl(&[(0.1, 0.55), (0.35, 0.3), (0.6, 0.55), (0.9, 0.3)], G);
             arrow((0.1, 0.85), (0.9, 0.85), Y);
         }
+        "revcloud" => {
+            for k in 0..6 {
+                let a0 = k as f32 * std::f32::consts::TAU / 6.0;
+                let (cx, cy) = (0.5 + 0.28 * a0.cos(), 0.5 - 0.24 * a0.sin());
+                arc(cx, cy, 0.14, a0 - 1.3, a0 + 1.3, Color32::from_rgb(230, 80, 80));
+            }
+        }
+        "wipeout" => {
+            ln((0.05, 0.3), (0.95, 0.3), G);
+            ln((0.05, 0.55), (0.95, 0.55), G);
+            ln((0.05, 0.8), (0.95, 0.8), G);
+            p.rect_filled(Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)), 0.0, Color32::from_rgb(45, 52, 62));
+            p.rect_stroke(Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)), 0.0, Stroke::new(w, Color32::from_rgb(120, 180, 255)));
+        }
+        "gradient" | "gradset" => {
+            let r0 = Rect::from_min_max(q(0.12, 0.15), q(0.88, 0.85));
+            let n = 12;
+            for i in 0..n {
+                let t = i as f32 / (n - 1) as f32;
+                let c = Color32::from_rgb((240.0 - 200.0 * t) as u8, (200.0 - 120.0 * t) as u8, (60.0 + 180.0 * t) as u8);
+                let x0 = r0.left() + r0.width() * i as f32 / n as f32;
+                p.rect_filled(Rect::from_min_max(Pos2::new(x0, r0.top()), Pos2::new(x0 + r0.width() / n as f32 + 0.5, r0.bottom())), 0.0, c);
+            }
+            p.rect_stroke(r0, 0.0, Stroke::new(w, G));
+        }
+        "hatchedit" => {
+            poly(&[(0.1, 0.2), (0.75, 0.2), (0.75, 0.85), (0.1, 0.85)], G);
+            for k in 0..4 {
+                let x = 0.1 + 0.16 * k as f32;
+                ln((x, 0.85), ((x + 0.3).min(0.75), 0.55_f32), Color32::from_gray(150));
+            }
+            ln((0.55, 0.65), (0.92, 0.12), Y);
+            fill(&[(0.5, 0.72), (0.55, 0.62), (0.6, 0.67)], Y);
+        }
+        "annoscale" | "annotative" => {
+            // triangolo dell'annotazione con la scala
+            poly(&[(0.5, 0.12), (0.88, 0.8), (0.12, 0.8)], Y);
+            ln((0.35, 0.62), (0.65, 0.62), G);
+            if id == "annotative" {
+                grip(0.82, 0.25, Color32::from_rgb(120, 180, 255));
+            }
+        }
         "alignleft" => {
             ln((0.15, 0.1), (0.15, 0.9), Color32::from_rgb(230, 80, 80));
             for (y, l) in [(0.25_f32, 0.7_f32), (0.45, 0.5), (0.65, 0.75), (0.85, 0.4)] {
@@ -757,13 +799,15 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
 
 /// Pulsante grande: icona 32 px e scritta sotto (su una o due righe), come i comandi principali di AutoCAD.
 pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(52.0, 72.0), Sense::click());
+    // la scritta non va mai a capo da sola: il pulsante si allarga quanto la riga più lunga
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT);
+    let wdt = (galley.size().x + 8.0).max(52.0);
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(wdt, 72.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
         p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
     }
     icon(p, Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0)), id);
-    let galley = ui.painter().layout(label.to_string(), egui::FontId::proportional(11.5), TEXT, 50.0);
     let gpos = Pos2::new(r.center().x - galley.size().x / 2.0, r.top() + 41.0);
     ui.painter().galley(gpos, galley, TEXT);
     resp.on_hover_text(tip).clicked()

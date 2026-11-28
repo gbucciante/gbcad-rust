@@ -252,3 +252,107 @@ fn write_demo_terreno() {
     let out = std::env::var("GBCAD_DEMO").unwrap_or_else(|_| "/tmp/claude-0/demo-terreno.dxf".into());
     std::fs::write(out, write_dxf_2000(&d)).unwrap();
 }
+
+#[test]
+fn annotazioni_andata_e_ritorno_dxf2000() {
+    let mut d = Document::new();
+    d.add(Geom::Leader { pts: vec![p2(0.0, 0.0), p2(10.0, 5.0), p2(20.0, 5.0)], text: "Riga uno\\PRiga due".into(), height: 2.5, style: "Standard".into(), arrow: 2.5 });
+    let cells = vec!["Titolo".into(), String::new(), "A".into(), "B; con punto e virgola".into()];
+    d.add(Geom::Table { p: p2(50.0, 0.0), cols: vec![20.0, 30.0], rows: vec![8.0, 6.0], cells: cells.clone(), height: 2.0, style: "Standard".into() });
+    d.add(Geom::Wipeout { pts: vec![p2(0.0, 0.0), p2(5.0, 0.0), p2(5.0, 5.0)], frame: false });
+    let loops = vec![vec![Vertex { p: p2(0.0, 0.0), bulge: 0.0 }, Vertex { p: p2(10.0, 0.0), bulge: 0.0 }, Vertex { p: p2(10.0, 10.0), bulge: 0.0 }]];
+    let mut h = gbcad_core::hatch::make_hatch(loops, "SOLID", 1.0, 0.0);
+    if let Geom::Hatch { grad, .. } = &mut h {
+        *grad = Some(gbcad_core::Gradient { name: "CYLINDER".into(), c2: Some([10, 20, 200]), angle: 0.5, centered: true, tint: 0.0 });
+    }
+    let hid = d.add(h);
+    d.get_mut(hid).unwrap().props.color = Color::Aci(1);
+    let tid = d.add(Geom::Text { p: p2(0.0, 30.0), align_pt: None, height: 2.0, rot: 0.0, value: "Annotativo".into(), style: "Standard".into(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 });
+    d.get_mut(tid).unwrap().props.annotative = true;
+    d.anno_scale = 50.0;
+    let s = write_dxf_2000(&d);
+    if let Ok(out) = std::env::var("GBCAD_ANNOT_OUT") {
+        std::fs::write(out, &s).unwrap();
+    }
+    let (d2, _) = read_dxf(&s).unwrap();
+    assert_eq!(d2.anno_scale, 50.0);
+    assert!(d2.blocks.keys().all(|k| !k.starts_with("*U")), "{:?}", d2.blocks.keys().collect::<Vec<_>>());
+    let find = |f: &dyn Fn(&Geom) -> bool| d2.model.iter().find(|e| f(&e.geom)).cloned();
+    let l = find(&|g| matches!(g, Geom::Leader { .. })).expect("direttrice");
+    assert!(matches!(&l.geom, Geom::Leader { pts, text, .. } if pts.len() == 3 && text == "Riga uno\\PRiga due"));
+    let t = find(&|g| matches!(g, Geom::Table { .. })).expect("tabella");
+    assert!(matches!(&t.geom, Geom::Table { cols, rows, cells: c, .. } if cols == &vec![20.0, 30.0] && rows.len() == 2 && c == &cells));
+    assert!(find(&|g| matches!(g, Geom::Wipeout { frame: false, pts } if pts.len() == 3)).is_some());
+    let hh = find(&|g| matches!(g, Geom::Hatch { .. })).unwrap();
+    match &hh.geom {
+        Geom::Hatch { grad: Some(g), .. } => {
+            assert_eq!(g.name, "CYLINDER");
+            assert_eq!(g.c2, Some([10, 20, 200]));
+            assert!((g.angle - 0.5).abs() < 1e-9);
+        }
+        g => panic!("{g:?}"),
+    }
+    assert!(find(&|g| matches!(g, Geom::Text { .. })).unwrap().props.annotative);
+    // R12: tutto esploso in oggetti semplici
+    let r12 = crate::write_dxf_r12(&d);
+    let (d3, _) = read_dxf(&r12).unwrap();
+    assert!(d3.model.iter().all(|e| !matches!(e.geom, Geom::Leader { .. } | Geom::Table { .. })));
+}
+
+/// Elenca i tipi di oggetto di un DXF qualsiasi: GBCAD_LEGGI=percorso cargo test -p gbcad-dxf leggi_file -- --ignored --nocapture
+#[test]
+#[ignore]
+fn leggi_file() {
+    let p = std::env::var("GBCAD_LEGGI").expect("GBCAD_LEGGI");
+    let (d, rep) = crate::read_dxf_bytes(&std::fs::read(p).unwrap()).unwrap();
+    let mut k = std::collections::BTreeMap::new();
+    for e in &d.model {
+        *k.entry(e.geom.kind_name()).or_insert(0) += 1;
+    }
+    println!("versione {} — {k:?}, scala annotazione {}", rep.version, d.anno_scale);
+}
+
+/// Disegno di prova delle annotazioni: GBCAD_DEMO=file.dxf cargo test -p gbcad-dxf demo_annotazioni -- --ignored
+#[test]
+#[ignore]
+fn demo_annotazioni() {
+    let out = std::env::var("GBCAD_DEMO").expect("GBCAD_DEMO");
+    let mut d = Document::new();
+    // pianta: un rettangolo con due muri interni
+    let rect = |d: &mut Document, a: P2, b: P2| {
+        d.add(Geom::Polyline { verts: [a, p2(b.x, a.y), b, p2(a.x, b.y)].iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect(), closed: true, width: 0.0 })
+    };
+    rect(&mut d, p2(0.0, 0.0), p2(120.0, 80.0));
+    d.add(Geom::Line { a: p2(60.0, 0.0), b: p2(60.0, 80.0) });
+    d.add(Geom::Line { a: p2(0.0, 45.0), b: p2(60.0, 45.0) });
+    // sfumatura nella stanza a destra
+    let loops = vec![[p2(60.0, 0.0), p2(120.0, 0.0), p2(120.0, 80.0), p2(60.0, 80.0)].iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect()];
+    let mut h = gbcad_core::hatch::make_hatch(loops, "SOLID", 1.0, 0.0);
+    if let Geom::Hatch { grad, .. } = &mut h {
+        *grad = Some(gbcad_core::Gradient { name: "LINEAR".into(), c2: Some([40, 90, 200]), angle: 0.6, centered: true, tint: 0.0 });
+    }
+    let hid = d.add(h);
+    d.get_mut(hid).unwrap().props.color = Color::Rgb(250, 220, 120);
+    // tratteggio nella stanza in basso a sinistra
+    let loops = vec![[p2(0.0, 0.0), p2(60.0, 0.0), p2(60.0, 45.0), p2(0.0, 45.0)].iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect()];
+    let hid = d.add(gbcad_core::hatch::make_hatch(loops, "ANSI37", 1.5, 0.0));
+    d.get_mut(hid).unwrap().props.color = Color::Aci(8);
+    // copertura sotto il testo del vano, con cornice
+    d.add(Geom::Wipeout { pts: vec![p2(14.0, 16.0), p2(46.0, 16.0), p2(46.0, 28.0), p2(14.0, 28.0)], frame: true });
+    let t = d.add(Geom::Text { p: p2(30.0, 22.0), align_pt: Some(p2(30.0, 22.0)), height: 4.0, rot: 0.0, value: "BAGNO".into(), style: "Standard".into(), h: HAlign::Center, v: VAlign::Middle, width_factor: 1.0 });
+    d.get_mut(t).unwrap().props.color = Color::Aci(2);
+    // direttrici
+    let l = d.add(Geom::Leader { pts: vec![p2(60.0, 60.0), p2(75.0, 95.0), p2(90.0, 95.0)], text: "Muro portante\\Psp. 30 cm".into(), height: 3.5, style: "Standard".into(), arrow: 3.5 });
+    d.get_mut(l).unwrap().props.color = Color::Aci(4);
+    let l = d.add(Geom::Leader { pts: vec![p2(30.0, 45.0), p2(-15.0, 60.0)], text: "Tramezzo".into(), height: 3.5, style: "Standard".into(), arrow: 3.5 });
+    d.get_mut(l).unwrap().props.color = Color::Aci(4);
+    // nuvola di revisione attorno all'angolo in alto a destra
+    let verts = gbcad_core::annot::revcloud(&[p2(95.0, 55.0), p2(130.0, 55.0), p2(130.0, 88.0), p2(95.0, 88.0)], true, 6.0, false);
+    let c = d.add(Geom::Polyline { verts, closed: true, width: 0.0 });
+    d.get_mut(c).unwrap().props.color = Color::Aci(1);
+    // tabella dei vani
+    let cells: Vec<String> = ["Vani", "", "", "Nome", "Superficie", "Pavimento", "Bagno", "27,0 m²", "Gres", "Camera", "21,0 m²", "Legno", "Soggiorno", "48,0 m²", "Gres"].iter().map(|s| s.to_string()).collect();
+    let t = d.add(Geom::Table { p: p2(140.0, 80.0), cols: vec![28.0, 26.0, 26.0], rows: vec![10.0, 8.0, 8.0, 8.0, 8.0], cells, height: 3.0, style: "Standard".into() });
+    d.get_mut(t).unwrap().props.color = Color::Aci(7);
+    std::fs::write(out, write_dxf_2000(&d)).unwrap();
+}

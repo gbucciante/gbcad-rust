@@ -171,6 +171,10 @@ pub struct Document {
     pub layer_states: Vec<LayerState>,
     /// Livelli congelati solo in una finestra di layout (id della finestra → nomi).
     pub vp_frozen: BTreeMap<EntityId, Vec<String>>,
+    /// Scala di annotazione del modello (CANNOSCALE): 100 = 1:100.
+    pub anno_scale: f64,
+    /// Scala della finestra di layout in corso di disegno (la impostano la vista e la stampa).
+    pub anno_vp: std::cell::Cell<Option<f64>>,
     next_id: EntityId,
 }
 
@@ -202,6 +206,8 @@ impl Document {
             groups: Vec::new(),
             layer_states: Vec::new(),
             vp_frozen: BTreeMap::new(),
+            anno_scale: 1.0,
+            anno_vp: std::cell::Cell::new(None),
             next_id: 1,
         }
     }
@@ -251,7 +257,7 @@ impl Document {
 
     /// Proprietà correnti per una nuova entità (livello, colore, tipo e spessore correnti).
     pub fn current_props(&self) -> Props {
-        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0 }
+        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0, annotative: false }
     }
 
     /* ----- spazi ----- */
@@ -423,9 +429,53 @@ impl Document {
     }
 
     /// Geometrie "piatte" (senza INSERT) di un'entità, ricorsivamente, con le proprietà effettive.
+    /// Fattore delle annotazioni: la scala della finestra che si sta disegnando, se c'è, altrimenti
+    /// la scala di annotazione del modello (CANNOSCALE, 100 = 1:100).
+    pub fn anno_factor(&self) -> f64 {
+        self.anno_vp.get().unwrap_or(self.anno_scale).max(1e-9)
+    }
+
+    /// La geometria di un oggetto annotativo alla scala corrente.
+    pub fn anno_geom(&self, g: &Geom) -> Geom {
+        let f = self.anno_factor();
+        let mut g = g.clone();
+        match &mut g {
+            Geom::Text { height, .. } | Geom::MText { height, .. } | Geom::AttDef { height, .. } => *height *= f,
+            Geom::Leader { height, arrow, .. } => {
+                *height = if *height > 0.0 { *height * f } else { 2.5 * f };
+                *arrow = if *arrow > 0.0 { *arrow * f } else { 0.0 };
+            }
+            Geom::Table { cols, rows, height, .. } => {
+                cols.iter_mut().for_each(|c| *c *= f);
+                rows.iter_mut().for_each(|r| *r *= f);
+                *height *= f;
+            }
+            _ => {}
+        }
+        g
+    }
+
     pub fn flatten(&self, e: &Entity, out: &mut Vec<Entity>, depth: usize) {
         if depth > 16 {
             return;
+        }
+        if e.props.annotative {
+            if let Geom::Dim { style, .. } = &e.geom {
+                let mut ds = self.dim_style(style).clone();
+                ds.scale *= self.anno_factor();
+                for g in dim::dim_geometry_with(&e.geom, &ds) {
+                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                }
+                return;
+            }
+            let g = self.anno_geom(&e.geom);
+            if g != e.geom {
+                let mut e2 = e.clone();
+                e2.geom = g;
+                e2.props.annotative = false;
+                self.flatten(&e2, out, depth);
+                return;
+            }
         }
         match &e.geom {
             Geom::Insert { .. } => {
@@ -445,6 +495,11 @@ impl Document {
             }
             Geom::Dim { .. } => {
                 for g in self.dim_parts(&e.geom) {
+                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                }
+            }
+            Geom::Leader { .. } | Geom::Table { .. } => {
+                for g in crate::annot::parts(&e.geom) {
                     out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
                 }
             }

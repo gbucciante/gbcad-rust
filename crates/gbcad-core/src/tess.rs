@@ -195,6 +195,14 @@ pub fn tessellate(g: &Geom, tol: f64) -> Vec<Vec<P2>> {
         Geom::AttDef { tag, .. } => tessellate(&g.attdef_text(tag).unwrap(), tol),
         Geom::Surface { pts, tris, .. } => crate::civil::edges(tris).into_iter().map(|(a, b)| vec![p2(pts[a as usize][0], pts[a as usize][1]), p2(pts[b as usize][0], pts[b as usize][1])]).collect(),
         Geom::Image { .. } => vec![image_frame(g).unwrap().to_vec()],
+        Geom::Leader { .. } | Geom::Table { .. } => crate::annot::parts(g).iter().flat_map(|gg| tessellate(gg, tol)).collect(),
+        Geom::Wipeout { pts, .. } => {
+            let mut v = pts.clone();
+            if let Some(f) = pts.first() {
+                v.push(*f);
+            }
+            vec![v]
+        }
     }
 }
 
@@ -300,7 +308,14 @@ impl Geom {
                 Geom::Viewport { c: m.apply(*c), w: w * k, h: h * k, view_c: *view_c, view_h: *view_h, on: *on }
             }
             Geom::Region { loops } => Geom::Region { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: m.apply(v.p), bulge: if mir { -v.bulge } else { v.bulge } }).collect()).collect() },
-            Geom::Hatch { loops, pattern, scale, angle, solid, lines } => Geom::Hatch {
+            Geom::Leader { pts, text, height, style, arrow } => Geom::Leader { pts: pts.iter().map(|q| m.apply(*q)).collect(), text: text.clone(), height: height * k, style: style.clone(), arrow: arrow * k },
+            Geom::Table { p, cols, rows, cells, height, style } => {
+                // la tabella resta orizzontale: si sposta l'angolo e si scalano le misure
+                Geom::Table { p: m.apply(*p), cols: cols.iter().map(|c| c * k).collect(), rows: rows.iter().map(|r| r * k).collect(), cells: cells.clone(), height: height * k, style: style.clone() }
+            }
+            Geom::Wipeout { pts, frame } => Geom::Wipeout { pts: pts.iter().map(|q| m.apply(*q)).collect(), frame: *frame },
+            Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => Geom::Hatch {
+                grad: grad.as_ref().map(|g| Gradient { angle: norm_ang(g.angle + m.apply_vec(p2(1.0, 0.0)).angle()), ..g.clone() }),
                 loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: m.apply(v.p), bulge: if mir { -v.bulge } else { v.bulge } }).collect()).collect(),
                 pattern: pattern.clone(),
                 scale: scale * k,

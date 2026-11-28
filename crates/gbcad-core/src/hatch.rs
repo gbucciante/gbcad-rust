@@ -205,7 +205,7 @@ pub fn hatch_segments(polys: &[Vec<P2>], lines: &[PatLine], dot: f64, max_lines:
 pub fn make_hatch(loops: Vec<Vec<Vertex>>, pattern: &str, scale: f64, angle: f64) -> Geom {
     let solid = pattern.eq_ignore_ascii_case("SOLID");
     let lines = if solid { vec![] } else { pattern_lines(pattern, scale, angle).unwrap_or_else(|| pattern_lines("ANSI31", scale, angle).unwrap()) };
-    Geom::Hatch { loops, pattern: pattern.to_ascii_uppercase(), scale, angle, solid, lines }
+    Geom::Hatch { loops, pattern: pattern.to_ascii_uppercase(), scale, angle, solid, lines, grad: None }
 }
 
 /// Contorno chiuso di un'entità, se ne ha uno (cerchio, polilinea chiusa, ellisse, spline chiusa).

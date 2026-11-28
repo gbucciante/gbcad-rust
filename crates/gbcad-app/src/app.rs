@@ -368,7 +368,7 @@ impl App {
 
     fn save(&mut self, force_ask: bool) -> bool {
         let target = if force_ask || self.file.is_none() {
-            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (convertitore esterno)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
+            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (LibreDWG)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
         } else {
             self.file.clone()
         };
@@ -1036,8 +1036,34 @@ impl App {
                                     sm(ui, &mut g2, "dimstyle", "Stile quota", "Stili di quota (D)");
                                 });
                             });
+                            rb::panel(ui, "Direttrici", |ui| {
+                                b(ui, "mleader", "Direttrice\nmultipla", "Direttrice multipla con testo (MLEADER)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "textedit", "Modifica testo", "Modifica il testo di una direttrice o di una cella (DDEDIT)");
+                                });
+                            });
+                            rb::panel(ui, "Tabelle", |ui| {
+                                b(ui, "table", "Tabella", "Inserisci una tabella (TABELLA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "tableedit", "Scrivi celle", "Scrive nelle celle, una dopo l'altra (MODIFICATABELLA)");
+                                    sm(ui, &mut g2, "tableexport", "Esporta CSV", "Esporta la tabella in CSV (ESPORTATABELLA)");
+                                });
+                            });
+                            rb::panel(ui, "Revisione", |ui| {
+                                b(ui, "revcloud", "Nuvola", "Nuvola di revisione (REVCLOUD)");
+                                b(ui, "wipeout", "Copertura", "Copertura che nasconde gli oggetti sotto (WIPEOUT)");
+                            });
                             rb::panel(ui, "Tratteggio", |ui| {
                                 b(ui, "hatch", "Tratteggio", "Tratteggio (H)");
+                                b(ui, "gradient", "Sfumatura", "Riempimento sfumato (GD)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "hatchedit", "Modifica", "Modifica motivo, scala, angolo (HE)");
+                                    sm(ui, &mut g2, "gradset", "Imposta sfum.", "Tipo, colori e angolo della sfumatura (IMPOSTASFUMATURA)");
+                                });
+                            });
+                            rb::panel(ui, "Scala annotazione", |ui| {
+                                b(ui, "annoscale", "Scala", "Scala di annotazione del modello (CANNOSCALE)");
+                                b(ui, "annotative", "Annotativo", "Rende annotativi testi, quote, direttrici, tabelle (ANNOTATIVO)");
                             });
                             if g2.is_some() {
                                 go.set(g2);
@@ -1450,12 +1476,14 @@ impl App {
                             let vm = m.then_pre(Affine::translate(*c)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
                             let vp = painter.with_clip_rect(vr.intersect(rect));
                             let frozen = doc.vp_frozen.get(&e.id);
+                            doc.anno_vp.set(Some(view_h / h.max(1e-12)));
                             for me in &doc.model {
                                 if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
                                     continue;
                                 }
                                 render::draw_entity(&vp, doc, me, &vm, &style, None);
                             }
+                            doc.anno_vp.set(None);
                         }
                         let active = self.mspace.map(|(_, id)| id == e.id).unwrap_or(false);
                         painter.rect_stroke(vr, 0.0, if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) });
