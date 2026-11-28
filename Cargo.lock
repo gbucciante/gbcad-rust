@@ -1303,6 +1303,7 @@ version = "0.1.0"
 dependencies = [
  "gbcad-core",
  "gbcad-dxf",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]

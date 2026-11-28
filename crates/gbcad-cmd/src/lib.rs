@@ -17,6 +17,7 @@ mod tools;
 mod textools;
 pub mod blocks;
 pub mod terrain;
+pub mod files;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -117,6 +118,10 @@ pub enum FileRequest {
     ExportText,
     /// scegliere un file di testo da leggere per il comando in `State::text_target`
     TextFile,
+    /// DIMIM: scegliere un file .dim e passarlo a `files::dim_import`
+    DimImport,
+    /// INSERISCIPDF: scegliere un PDF, la pagina, e passare l'immagine a `Engine::attach_pdf`
+    PdfAttach,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +243,8 @@ pub struct State {
     pub typed_z: Option<f64>,
     /// (nome di file proposto, contenuto) per FileRequest::ExportText
     pub export_text: Option<(String, String)>,
+    /// come export_text, per i file non di testo (FileRequest::ExportText salva questo se c'è)
+    pub export_bin: Option<(String, Vec<u8>)>,
     /// finestra di layout attiva (MSPAZIO), impostata dall'interfaccia
     pub active_vp: Option<EntityId>,
     /// comando da avviare subito dopo quello corrente (sotto-opzioni che proseguono in un altro comando)
@@ -337,6 +344,7 @@ impl Engine {
                 ucs_prev: Vec::new(),
                 typed_z: None,
                 export_text: None,
+                export_bin: None,
                 active_vp: None,
                 chain: None,
                 text_target: None,
@@ -405,7 +413,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

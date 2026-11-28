@@ -543,6 +543,7 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
         return;
     }
     let mut keep = true;
+    let mut cmd: Option<&str> = None;
     egui::Window::new("Gestore stili di quota").open(&mut keep).resizable(false).default_width(560.0).show(ctx, |ui| {
         let doc = &mut eng.st.doc;
         if sel.is_empty() || doc.dim_style_mut(sel).is_none() {
@@ -581,6 +582,15 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
                     doc.dim_styles.push(gbcad_core::dim::DimStyle { name: name.clone(), ..base });
                     *sel = name;
                 }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Importa .dim…").on_hover_text("Stili di quota da un file .dim di AutoCAD (DIMIM)").clicked() {
+                        cmd = Some("dimim");
+                    }
+                    if ui.button("Esporta .dim…").on_hover_text("Salva gli stili in un file .dim (DIMEX)").clicked() {
+                        cmd = Some("dimex");
+                    }
+                });
             });
             ui.separator();
             let text_styles: Vec<String> = doc.text_styles.iter().map(|t| t.name.clone()).collect();
@@ -663,6 +673,9 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
     });
     if !keep {
         *open = false;
+    }
+    if let Some(c) = cmd {
+        eng.run(c);
     }
 }
 

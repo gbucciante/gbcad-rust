@@ -4,6 +4,7 @@
 mod app;
 mod blockpanels;
 mod dwg;
+mod pdfunder;
 mod panels;
 mod plotdlg;
 mod render;
@@ -17,4 +18,13 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native("GB-CAD", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, file)))))
+}
+
+/// Scelta di un file da aprire. GBCAD_PICK (un percorso) salta la finestra: serve alle prove
+/// automatiche dell'interfaccia, dove la finestra di sistema non c'è.
+pub fn pick_file(d: rfd::FileDialog) -> Option<std::path::PathBuf> {
+    match std::env::var_os("GBCAD_PICK") {
+        Some(p) if !p.is_empty() => Some(p.into()),
+        _ => d.pick_file(),
+    }
 }

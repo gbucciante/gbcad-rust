@@ -48,6 +48,8 @@ pub struct App {
     ts_sel: String,
     text_buf: Option<String>,
     plot_dlg: Option<crate::plotdlg::PlotDlg>,
+    plot_tables: Option<(Vec<gbcad_plot::PenTable>, Option<usize>)>,
+    pdf_dlg: Option<crate::pdfunder::PdfDlg>,
     /// spazio modello attivo dentro una finestra di layout (layout, id della finestra)
     mspace: Option<(usize, EntityId)>,
     show_lisp: bool,
@@ -134,6 +136,8 @@ impl App {
             ts_sel: String::new(),
             text_buf: None,
             plot_dlg: None,
+            plot_tables: None,
+            pdf_dlg: None,
             mspace: None,
             show_lisp: false,
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
@@ -347,7 +351,7 @@ impl App {
             let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
             let rgba = img.to_rgba8();
             let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
-            ctx.load_texture(path, ci, egui::TextureOptions::LINEAR)
+            ctx.load_texture(path, ci, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR })
         });
         if tex.is_none() {
             self.eng.st.msg(format!("Immagine non trovata: {path}"));
@@ -432,7 +436,15 @@ impl App {
                     self.save(true);
                 }
                 FileRequest::Quit => self.request(ctx, Pending::Quit),
-                FileRequest::Plot(f) => self.plot_dlg = Some(crate::plotdlg::PlotDlg::new(f, self.space())),
+                FileRequest::Plot(f) => {
+                    let mut d = crate::plotdlg::PlotDlg::new(f, self.space());
+                    // la tabella scelta l'ultima volta, e quelle caricate, restano per la stampa successiva
+                    if let Some((tables, sel)) = &self.plot_tables {
+                        d.tables = tables.clone();
+                        d.table = *sel;
+                    }
+                    self.plot_dlg = Some(d);
+                }
                 FileRequest::AppLoad => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).add_filter("Tutti i file", &["*"]).set_title("Carica applicazioni").pick_file() {
                         self.load_lisp(&path);
@@ -456,13 +468,32 @@ impl App {
                 }
                 FileRequest::XrefReload => self.reload_xrefs(),
                 FileRequest::ExportText => {
-                    if let Some((name, text)) = self.eng.st.export_text.take() {
+                    let bin = self.eng.st.export_bin.take();
+                    if let Some((name, text)) = bin.or_else(|| self.eng.st.export_text.take().map(|(n, t)| (n, t.into_bytes()))) {
                         let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "txt".into());
                         if let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext.as_str()]).set_title("Salva").save_file() {
-                            match std::fs::write(&path, text.as_bytes()) {
+                            match std::fs::write(&path, &text) {
                                 Ok(_) => self.eng.st.msg(format!("Salvato {}", path.display())),
                                 Err(e) => self.eng.st.msg(format!("Impossibile salvare: {e}")),
                             }
+                        }
+                    }
+                }
+                FileRequest::DimImport => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Stili di quota", &["dim", "DIM"]).set_title("Importa stili di quota")) {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                gbcad_cmd::files::dim_import(&mut self.eng.st, &b, &path.to_string_lossy());
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    }
+                }
+                FileRequest::PdfAttach => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]).set_title("Seleziona il file PDF")) {
+                        match crate::pdfunder::PdfDlg::open(path) {
+                            Ok(d) => self.pdf_dlg = Some(d),
+                            Err(e) => self.eng.st.alert = Some(format!("PDF non inserito: {e}")),
                         }
                     }
                 }
@@ -2053,6 +2084,7 @@ impl eframe::App for App {
         if let Some(dlg) = &mut self.plot_dlg {
             if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
                 let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
+                self.plot_tables = Some((dlg.tables.clone(), dlg.table));
                 self.plot_dlg = None;
                 if ok {
                     let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
@@ -2065,6 +2097,25 @@ impl eframe::App for App {
                         }
                     }
                 }
+            }
+        }
+        if let Some(dlg) = &mut self.pdf_dlg {
+            match dlg.show(ctx) {
+                Some(true) => {
+                    let (path, page, q) = (dlg.path.clone(), dlg.page, dlg.quality);
+                    let res = crate::pdfunder::info(&path, Some(page)).and_then(|(_, w, _)| crate::pdfunder::render(&path, page, q).map(|png| (png, w)));
+                    match res.and_then(|(png, w)| image::image_dimensions(&png).map(|d| (png, w, d)).map_err(|e| e.to_string())) {
+                        Ok((png, w, (pw, ph))) => {
+                            self.pdf_dlg = None;
+                            let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                            self.eng.st.msg(format!("PDF «{name}», pagina {page}: {:.1} x {:.1} mm. Indicare il punto di inserimento (angolo in basso a sinistra).", w, w * ph as f64 / pw.max(1) as f64));
+                            self.eng.attach_pdf(&png.to_string_lossy(), pw, ph, w);
+                        }
+                        Err(e) => dlg.err = Some(format!("Pagina non disegnata: {e}")),
+                    }
+                }
+                Some(false) => self.pdf_dlg = None,
+                None => {}
             }
         }
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);

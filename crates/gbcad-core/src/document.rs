@@ -657,6 +657,19 @@ impl Document {
         let lc = self.entity_layer(e).map(|l| l.color).unwrap_or(Color::Aci(7));
         e.props.color.resolve(lc, None)
     }
+    /// Indice ACI effettivo di un oggetto (None per i colori RGB), per le tabelle di stampa CTB.
+    pub fn aci_of(&self, e: &Entity) -> Option<u8> {
+        match e.props.color {
+            Color::Aci(a) => Some(a),
+            Color::Rgb(..) => None,
+            Color::ByBlock => Some(7),
+            Color::ByLayer => match self.entity_layer(e).map(|l| l.color) {
+                Some(Color::Aci(a)) => Some(a),
+                Some(Color::Rgb(..)) => None,
+                _ => Some(7),
+            },
+        }
+    }
     /// Il motivo del tipo di linea effettivo (vuoto = continua).
     pub fn pattern_of(&self, e: &Entity) -> Vec<f64> {
         let name = match &e.props.linetype {

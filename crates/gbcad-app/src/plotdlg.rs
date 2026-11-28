@@ -11,6 +11,10 @@ pub struct PlotDlg {
     /// indice nella lista delle scale (0 = adatta)
     pub scale_i: usize,
     pub custom_scale: f64,
+    /// tabelle di stampa disponibili (le predefinite e quelle caricate) e quella scelta (None = nessuna)
+    pub tables: Vec<gbcad_plot::PenTable>,
+    pub table: Option<usize>,
+    pub table_msg: Option<String>,
 }
 
 pub const PAPERS: [(&str, f64, f64); 6] = [("ISO A4 (297 x 210 mm)", 297.0, 210.0), ("ISO A3 (420 x 297 mm)", 420.0, 297.0), ("ISO A2 (594 x 420 mm)", 594.0, 420.0), ("ISO A1 (841 x 594 mm)", 841.0, 594.0), ("ISO A0 (1189 x 841 mm)", 1189.0, 841.0), ("ISO A4 verticale (210 x 297 mm)", 210.0, 297.0)];
@@ -22,7 +26,7 @@ impl PlotDlg {
             Space::Model => Area::ModelExtents,
             Space::Layout(i) => Area::Layout(i),
         };
-        PlotDlg { fmt: fmt.unwrap_or("pdf"), settings: PlotSettings { area, ..Default::default() }, paper: 1, scale_i: 0, custom_scale: 100.0 }
+        PlotDlg { fmt: fmt.unwrap_or("pdf"), settings: PlotSettings { area, ..Default::default() }, paper: 1, scale_i: 0, custom_scale: 100.0, tables: gbcad_plot::PenTable::builtin(), table: None, table_msg: None }
     }
 
     /// true = OK (si chiede il file), false = annulla; None = ancora aperta.
@@ -84,10 +88,39 @@ impl PlotDlg {
                     }
                     ui.end_row();
                 }
-                ui.label("Tabella stili di stampa");
-                egui::ComboBox::from_id_salt("pctb").selected_text(if self.settings.monochrome { "monochrome.ctb" } else { "Nessuna (colori dell'oggetto)" }).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.settings.monochrome, false, "Nessuna (colori dell'oggetto)");
-                    ui.selectable_value(&mut self.settings.monochrome, true, "monochrome.ctb");
+                ui.label("Tabella stili di stampa\n(assegnazioni penna)");
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        let cur = self.table.and_then(|i| self.tables.get(i)).map(|t| t.name.clone()).unwrap_or_else(|| "Nessuna (colori dell'oggetto)".into());
+                        egui::ComboBox::from_id_salt("pctb").width(220.0).selected_text(cur).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.table, None, "Nessuna (colori dell'oggetto)");
+                            for (i, t) in self.tables.iter().enumerate() {
+                                ui.selectable_value(&mut self.table, Some(i), &t.name);
+                            }
+                        });
+                        if ui.button("Carica…").on_hover_text("Carica una tabella .ctb o .stb, o una configurazione di penna .pcp").clicked() {
+                            if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Tabelle di stampa", &["ctb", "stb", "pcp", "pc2", "CTB", "STB", "PCP", "PC2"]).set_title("Carica tabella stili di stampa")) {
+                                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| gbcad_plot::PenTable::read(&b, &name)) {
+                                    Ok(t) => {
+                                        self.tables.retain(|x| x.name != t.name);
+                                        self.tables.push(t);
+                                        self.table = Some(self.tables.len() - 1);
+                                        self.table_msg = None;
+                                    }
+                                    Err(e) => self.table_msg = Some(format!("«{name}» non letto: {e}")),
+                                }
+                            }
+                        }
+                    });
+                    let lines = match (&self.table_msg, self.table.and_then(|i| self.tables.get(i))) {
+                        (Some(m), _) => vec![m.clone()],
+                        (None, Some(t)) => t.summary(),
+                        _ => vec![],
+                    };
+                    for l in lines {
+                        ui.label(RichText::new(l).size(12.0).color(egui::Color32::from_gray(190)));
+                    }
                 });
                 ui.end_row();
                 ui.label("Opzioni");
@@ -105,6 +138,8 @@ impl PlotDlg {
                         v if v < 0.0 => Some(self.custom_scale),
                         _ => None,
                     };
+                    self.settings.monochrome = false;
+                    self.settings.pens = self.table.and_then(|i| self.tables.get(i)).cloned();
                     res = Some(true);
                 }
                 if ui.button("Annulla").clicked() {

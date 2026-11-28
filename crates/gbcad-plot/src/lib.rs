@@ -6,9 +6,11 @@
 use gbcad_core::modify;
 use gbcad_core::*;
 
+pub mod ctb;
 mod pdf;
 mod svg;
 
+pub use ctb::{Pen, PenTable};
 pub use pdf::write_pdf;
 pub use svg::write_svg;
 
@@ -44,11 +46,13 @@ pub struct PlotSettings {
     pub monochrome: bool,
     pub lineweights: bool,
     pub margin: f64,
+    /// tabella degli stili di stampa (CTB/PCP): colore e spessore di stampa per colore ACI
+    pub pens: Option<PenTable>,
 }
 
 impl Default for PlotSettings {
     fn default() -> Self {
-        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0 }
+        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0, pens: None }
     }
 }
 
@@ -64,10 +68,18 @@ fn plot_rgb(doc: &Document, e: &Entity, s: &PlotSettings) -> [u8; 3] {
     }
     let c = doc.rgb_of(e);
     // il bianco/nero (colore 7) si stampa nero, come il colore "foreground" di AutoCAD
-    if c == [255, 255, 255] {
-        [0, 0, 0]
-    } else {
-        c
+    let c = if c == [255, 255, 255] { [0, 0, 0] } else { c };
+    match &s.pens {
+        Some(t) => t.apply_rgb(doc.aci_of(e), c),
+        None => c,
+    }
+}
+
+fn plot_width(doc: &Document, e: &Entity, s: &PlotSettings) -> f64 {
+    let w = if s.lineweights { doc.lineweight_mm(e) } else { 0.18 };
+    match &s.pens {
+        Some(t) => t.apply_width(doc.aci_of(e), w),
+        None => w,
     }
 }
 
@@ -80,7 +92,7 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
             continue;
         }
         let rgb = plot_rgb(doc, &f, s);
-        let width = if s.lineweights { doc.lineweight_mm(&f) } else { 0.18 };
+        let width = plot_width(doc, &f, s);
         match &f.geom {
             Geom::Viewport { .. } => {}
             Geom::MText { .. } => {
@@ -225,6 +237,23 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabella_di_stampa_colore_e_spessore() {
+        let mut d = Document::new();
+        d.add_with(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) }, Props { color: Color::Aci(1), ..Default::default() });
+        d.add_with(Geom::Line { a: p2(0.0, 10.0), b: p2(100.0, 10.0) }, Props { color: Color::Rgb(0, 200, 0), ..Default::default() });
+        let strokes = |s: &PlotSettings| -> Vec<([u8; 3], f64)> {
+            plot(&d, s).prims.iter().filter_map(|p| if let Prim::Stroke { rgb, width, .. } = p { Some((*rgb, *width)) } else { None }).collect()
+        };
+        let mut t = PenTable::monochrome();
+        t.pens[1].as_mut().unwrap().width = Some(0.7);
+        let s = PlotSettings { pens: Some(t), ..Default::default() };
+        let v = strokes(&s);
+        assert_eq!(v[0], ([0, 0, 0], 0.7));
+        // i colori RGB non hanno un indice ACI: restano come sono
+        assert_eq!(v[1].0, [0, 200, 0]);
+    }
 
     #[test]
     fn plot_model_and_layout_to_pdf_and_svg() {

@@ -1139,6 +1139,26 @@ fn terreno_bordo_quote_stazioni_traiettoria_csv() {
     assert!(csv.lines().count() >= 121, "{csv}");
 }
 
+#[test]
+fn stili_di_quota_dimex_dimim() {
+    let mut e = eng();
+    e.st.doc.dim_styles.push(gbcad_core::dim::DimStyle { name: "Mio".into(), txt: 3.5, text_style: "Tecnico".into(), ..Default::default() });
+    e.st.doc.current_dim_style = "Mio".into();
+    type_all(&mut e, &["DIMEX", "C"]);
+    assert_eq!(e.st.file_request, Some(FileRequest::ExportText));
+    let (name, bytes) = e.st.export_bin.take().unwrap();
+    assert_eq!(name, "Mio.dim");
+    let mut f = eng();
+    f.submit("DIMIM");
+    assert_eq!(f.st.file_request, Some(FileRequest::DimImport));
+    assert_eq!(files::dim_import(&mut f.st, &bytes, "Mio.dim"), 1);
+    assert_eq!(f.st.doc.current_dim_style, "Mio");
+    assert_eq!(f.st.doc.dim_style("Mio").txt, 3.5);
+    assert!(f.st.doc.text_style("Tecnico").is_some(), "lo stile di testo mancante si crea");
+    f.submit("U");
+    assert!(f.st.doc.dim_styles.iter().all(|d| d.name != "Mio"));
+}
+
 /// Disegno dimostrativo dei blocchi dinamici: `GBCAD_DEMO=file.dxf cargo test -p gbcad-cmd demo_blocchi -- --ignored`
 #[test]
 #[ignore]

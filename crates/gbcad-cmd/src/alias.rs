@@ -238,6 +238,9 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("csvha", "Esporta tratteggi in CSV", &["CSVHA", "TRATTEGGICSV"]),
     ("csvblk", "Esporta blocchi in CSV", &["CSVBLK", "BLOCCHICSV"]),
     ("veh", "Traiettoria di un veicolo", &["VEH", "TRAIETTORIA", "VEICOLO", "INGOMBRO", "SWEPT"]),
+    ("dimex", "Esporta stili di quota (.dim)", &["DIMEX", "ESPORTASTILIQUOTA"]),
+    ("dimim", "Importa stili di quota (.dim)", &["DIMIM", "IMPORTASTILIQUOTA"]),
+    ("pdfattach", "Inserisci PDF come sottoposto", &["PDFATTACH", "PDFIMPORT", "INSERISCIPDF", "ALLEGAPDF"]),
     ("help", "Elenco dei comandi", &["?", "HELP", "COMANDI", "COMMANDS", "AIUTO"]),
     ("quit", "Esci", &["QUIT", "EXIT", "ESCI", "CHIUDI"]),
 ];

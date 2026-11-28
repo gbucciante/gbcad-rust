@@ -234,6 +234,14 @@ impl Engine {
         self.start_cmd(Box::new(ImagePlace { path: path.to_string(), px_w: px_w.max(1) as f64, aspect, p: None, w: 0.0 }), "IMMAGINE");
     }
 
+    /// Dopo il rendering di una pagina PDF in un'immagine: si inserisce in scala (larghezza
+    /// proposta = quella vera della pagina in mm), come il sottoposto PDF di AutoCAD.
+    pub fn attach_pdf(&mut self, png: &str, px_w: u32, px_h: u32, width_mm: f64) {
+        let aspect = if px_w > 0 { px_h as f64 / px_w as f64 } else { 1.0 };
+        let w = (width_mm * 100.0).round() / 100.0;
+        self.start_cmd(Box::new(ImagePlace { path: png.to_string(), px_w: if w > 0.0 { w } else { px_w.max(1) as f64 }, aspect, p: None, w: 0.0 }), "INSERISCIPDF");
+    }
+
     /// Dopo la scelta del disegno di XRIF: si carica come blocco e si chiede dove inserirlo.
     pub fn attach_xref(&mut self, path: &str, x: &Document) {
         let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "XRIF".into());

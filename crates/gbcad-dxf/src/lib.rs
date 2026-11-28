@@ -1,10 +1,12 @@
 //! Lettura (R10…2018+, ASCII) e scrittura (R12 e 2000) dei file DXF.
 
+mod dimfile;
 mod reader;
 mod text;
 mod writer;
 mod writer2000;
 
+pub use dimfile::{read_dim, write_dim};
 pub use reader::{read_dxf, read_dxf_bytes, ReadReport};
 pub use text::{decode_dxf_text, encode_dxf_text};
 pub use writer::write_dxf_r12;

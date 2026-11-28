@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 gbcad-core.workspace = true
+miniz_oxide = "0.8"
 
 [dev-dependencies]
 gbcad-dxf.workspace = true
