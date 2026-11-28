@@ -104,10 +104,12 @@ pub enum Geom {
     Ellipse { c: P2, major: P2, ratio: f64, t0: f64, t1: f64 },
     /// Spline B (NURBS non razionale): grado, punti di controllo, nodi. Se i nodi mancano, uniformi agganciati.
     Spline { degree: u32, ctrl: Vec<P2>, knots: Vec<f64>, fit: Vec<P2>, closed: bool },
-    Point { p: P2 },
+    /// Punto, con la sua quota (Z) per i rilievi e le superfici.
+    Point { p: P2, z: f64 },
     Text { p: P2, align_pt: Option<P2>, height: f64, rot: f64, value: String, style: String, h: HAlign, v: VAlign, width_factor: f64 },
     MText { p: P2, height: f64, width: f64, rot: f64, value: String, style: String, attach: u8 },
-    Insert { name: String, p: P2, sx: f64, sy: f64, rot: f64 },
+    /// Blocco inserito; `attrs` sono i valori degli attributi (etichetta, valore).
+    Insert { name: String, p: P2, sx: f64, sy: f64, rot: f64, attrs: Vec<(String, String)> },
     /// Pieno a 3 o 4 vertici (SOLID), nell'ordine DXF 1-2-4-3.
     Solid { pts: [P2; 4] },
     /// Quota lineare/allineata: punti misurati, posizione della linea di quota, testo (vuoto = misura).
@@ -118,6 +120,12 @@ pub enum Geom {
     Viewport { c: P2, w: f64, h: f64, view_c: P2, view_h: f64, on: bool },
     /// Regione (REGIONE): contorni chiusi; quelli interni sono fori (regola pari-dispari).
     Region { loops: Vec<Vec<Vertex>> },
+    /// Superficie TIN: punti (x, y, z) e triangoli (indici dei punti).
+    Surface { name: String, pts: Vec<[f64; 3]>, tris: Vec<[u32; 3]> },
+    /// Definizione di attributo (ATTDEF): nei blocchi diventa il valore dell'inserimento.
+    AttDef { p: P2, height: f64, rot: f64, tag: String, prompt: String, value: String, style: String },
+    /// Immagine raster collegata (IMMAGINE): file, angolo in basso a sinistra, larghezza, altezza, rotazione.
+    Image { path: String, p: P2, w: f64, h: f64, rot: f64 },
 }
 
 /// Riga di definizione di un motivo di tratteggio (come nei file .pat): angolo, origine,
@@ -180,6 +188,9 @@ impl Geom {
             Geom::Dim { .. } => "Quota",
             Geom::Hatch { .. } => "Tratteggio",
             Geom::Region { .. } => "Regione",
+            Geom::Surface { .. } => "Superficie TIN",
+            Geom::AttDef { .. } => "Definizione attributo",
+            Geom::Image { .. } => "Immagine raster",
             Geom::Viewport { .. } => "Finestra",
         }
     }
@@ -199,7 +210,18 @@ impl Geom {
             Geom::Dim { .. } => "DIMENSION",
             Geom::Hatch { .. } => "HATCH",
             Geom::Region { .. } => "REGION",
+            Geom::Surface { .. } => "TIN",
+            Geom::AttDef { .. } => "ATTDEF",
+            Geom::Image { .. } => "IMAGE",
             Geom::Viewport { .. } => "VIEWPORT",
+        }
+    }
+
+    /// Il testo che mostra una definizione di attributo (l'etichetta, o il valore dentro un blocco).
+    pub fn attdef_text(&self, value: &str) -> Option<Geom> {
+        match self {
+            Geom::AttDef { p, height, rot, style, .. } => Some(Geom::Text { p: *p, align_pt: None, height: *height, rot: *rot, value: value.to_string(), style: style.clone(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 }),
+            _ => None,
         }
     }
 

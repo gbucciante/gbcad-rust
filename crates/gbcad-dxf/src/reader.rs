@@ -377,7 +377,7 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                     doc.layouts[li].entities.push(en);
                 }
             } else if !upper.starts_with("*MODEL_SPACE") && !name.is_empty() {
-                doc.blocks.insert(name.clone(), Block { name, base, entities: ents });
+                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref: None });
             }
             i = k + 1;
             continue;
@@ -421,7 +421,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
             "LINE" => push(Geom::Line { a: r.p(10), b: r.p(11) }, props),
             "CIRCLE" => push(Geom::Circle { c: r.p(10), r: r.fd(40, 0.0) }, props),
             "ARC" => push(Geom::Arc { c: r.p(10), r: r.fd(40, 0.0), a0: rad(r.fd(50, 0.0)), a1: rad(r.fd(51, 360.0)) }, props),
-            "POINT" => push(Geom::Point { p: r.p(10) }, props),
+            "POINT" => push(Geom::Point { p: r.p(10), z: r.fd(30, 0.0) }, props),
             "LWPOLYLINE" => {
                 let flags = r.i(70).unwrap_or(0);
                 let mut verts: Vec<Vertex> = Vec::new();
@@ -443,7 +443,13 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         _ => {}
                     }
                 }
-                push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(43, 0.0) }, props);
+                let xd: Vec<&str> = r.codes.iter().enumerate().filter(|(_, &c)| c == 1000).map(|(i, _)| r.vals[i].trim()).collect();
+                if r.s(1001) == Some("GBCAD") && xd.first() == Some(&"IMAGE") && verts.len() == 4 {
+                    let (o, a, c) = (verts[0].p, verts[1].p, verts[3].p);
+                    push(Geom::Image { path: xd.get(1).unwrap_or(&"").to_string(), p: o, w: (a - o).len(), h: (c - o).len(), rot: (a - o).angle() }, props);
+                } else {
+                    push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(43, 0.0) }, props);
+                }
             }
             "POLYLINE" => {
                 let flags = r.i(70).unwrap_or(0);
@@ -533,8 +539,84 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
             }
             "INSERT" => {
                 let name = r.s(2).unwrap_or("").to_string();
-                push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)) }, props);
-                // gli ATTRIB che seguono vengono letti come testi
+                // gli ATTRIB che seguono diventano i valori degli attributi del blocco
+                let mut attrs = Vec::new();
+                let mut j = k + 1;
+                if r.i(66).unwrap_or(0) == 1 {
+                    while j < recs.len() && recs[j].0 == "ATTRIB" {
+                        let (_, va, vb) = recs[j];
+                        let ar = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
+                        attrs.push((ar.s(2).unwrap_or("").to_string(), decode_dxf_text(ar.s(1).unwrap_or(""))));
+                        j += 1;
+                    }
+                    if j < recs.len() && recs[j].0 == "SEQEND" {
+                        j += 1;
+                    }
+                }
+                push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs }, props);
+                k = j;
+                continue;
+            }
+            "ATTDEF" => push(
+                Geom::AttDef {
+                    p: r.p(10),
+                    height: r.fd(40, 2.5),
+                    rot: rad(r.fd(50, 0.0)),
+                    tag: r.s(2).unwrap_or("").to_string(),
+                    prompt: r.s(3).unwrap_or("").to_string(),
+                    value: decode_dxf_text(r.s(1).unwrap_or("")),
+                    style: r.s(7).unwrap_or("Standard").to_string(),
+                },
+                props,
+            ),
+            "3DFACE" => {
+                // le facce consecutive sullo stesso layer formano una superficie TIN
+                let layer = props.layer.clone();
+                let mut pts: Vec<[f64; 3]> = Vec::new();
+                let mut tris: Vec<[u32; 3]> = Vec::new();
+                let idx = |pts: &mut Vec<[f64; 3]>, q: [f64; 3]| -> u32 {
+                    if let Some(i) = pts.iter().position(|o| (o[0] - q[0]).abs() < 1e-9 && (o[1] - q[1]).abs() < 1e-9 && (o[2] - q[2]).abs() < 1e-9) {
+                        return i as u32;
+                    }
+                    pts.push(q);
+                    (pts.len() - 1) as u32
+                };
+                let mut j = k;
+                while j < recs.len() && recs[j].0 == "3DFACE" {
+                    let (_, va, vb) = recs[j];
+                    let fr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
+                    if fr.s(8).unwrap_or("0") != layer.as_str() {
+                        break;
+                    }
+                    let c: Vec<[f64; 3]> = (0..4).map(|i| [fr.fd(10 + i, 0.0), fr.fd(20 + i, 0.0), fr.fd(30 + i, 0.0)]).collect();
+                    let a = idx(&mut pts, c[0]);
+                    let b = idx(&mut pts, c[1]);
+                    let d = idx(&mut pts, c[2]);
+                    if a != b && b != d && a != d {
+                        tris.push([a, b, d]);
+                    }
+                    let e4 = idx(&mut pts, c[3]);
+                    if e4 != d && e4 != a && e4 != b {
+                        tris.push([a, d, e4]);
+                    }
+                    j += 1;
+                }
+                if j == k {
+                    j += 1;
+                }
+                push(Geom::Surface { name: "TIN".into(), pts, tris }, props);
+                k = j;
+                continue;
+            }
+            "IMAGE" => {
+                // senza IMAGEDEF risolta: cornice dalla direzione u/v (codici 11/12) e dimensioni in pixel (13)
+                let o = r.p(10);
+                let u = r.p(11);
+                let v = r.p(12);
+                let (px, py) = (r.fd(13, 1.0), r.fd(23, 1.0));
+                let w = (u.x.hypot(u.y)) * px;
+                let h = (v.x.hypot(v.y)) * py;
+                push(Geom::Image { path: r.s(1).unwrap_or("").to_string(), p: o, w, h, rot: u.y.atan2(u.x) }, props);
             }
             "SEQEND" => {}
             "HATCH" => {
@@ -577,7 +659,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => {
                         // le altre quote (ordinate) si mostrano col loro blocco anonimo
                         if let Some(bn) = r.s(2) {
-                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0 }, props);
+                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] }, props);
                         }
                     }
                 }

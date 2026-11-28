@@ -680,7 +680,8 @@ impl Command for PointCmd {
         match inp {
             Input::Point(p) => {
                 st.checkpoint("Punto");
-                st.add(Geom::Point { p });
+                let z = st.typed_z.unwrap_or(st.vars.elev);
+                st.add(Geom::Point { p, z });
                 st.last_point = Some(p);
                 Flow::Continue
             }
@@ -1137,8 +1138,8 @@ impl Command for BlockCmd {
                     e.id = i as u64 + 1;
                 }
                 st.doc.remove(&ids);
-                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents });
-                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0 });
+                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents, xref: None });
+                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] });
                 st.vars.insert_name = self.name.clone();
                 st.msg(format!("Blocco {} creato con {} oggetti.", self.name, ids.len()));
                 return Flow::Done;
@@ -1158,6 +1159,10 @@ struct InsertCmd {
     name: String,
     p: P2,
     scale: f64,
+    rot: f64,
+    /// attributi da chiedere: (etichetta, richiesta, predefinito) e valori dati
+    pending: Vec<(String, String, String)>,
+    attrs: Vec<(String, String)>,
 }
 
 impl Command for InsertCmd {
@@ -1203,6 +1208,8 @@ impl Command for InsertCmd {
             (3, Input::Value(v)) => return self.commit(st, rad(v)),
             (3, Input::Point(q)) => return self.commit(st, self.p.angle_to(q)),
             (3, Input::Enter) => return self.commit(st, 0.0),
+            (4, Input::Text(t)) => return self.next_attr(st, Some(t)),
+            (4, Input::Enter) => return self.next_attr(st, None),
             (_, Input::Enter) => return Flow::Done,
             _ => {}
         }
@@ -1210,9 +1217,9 @@ impl Command for InsertCmd {
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
         if self.step == 1 {
-            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0 }]
+            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] }]
         } else if self.step == 3 {
-            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c) }]
+            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c), attrs: vec![] }]
         } else {
             vec![]
         }
@@ -1231,8 +1238,39 @@ impl InsertCmd {
         st.prompt.base = Some(self.p);
     }
     fn commit(&mut self, st: &mut State, rot: f64) -> Flow {
+        self.rot = rot;
+        // come AutoCAD (ATTREQ=1): si chiedono i valori degli attributi sulla riga di comando
+        self.pending = st.doc.blocks.get(&self.name).map(|b| b.entities.iter().filter_map(|e| match &e.geom {
+            Geom::AttDef { tag, prompt, value, .. } => Some((tag.clone(), if prompt.is_empty() { tag.clone() } else { prompt.clone() }, value.clone())),
+            _ => None,
+        }).collect()).unwrap_or_default();
+        self.pending.reverse();
+        if self.pending.is_empty() {
+            return self.finish(st);
+        }
+        st.msg("Immettere i valori degli attributi");
+        self.step = 4;
+        self.ask_attr(st);
+        Flow::Continue
+    }
+    fn ask_attr(&self, st: &mut State) {
+        if let Some((_, pr, def)) = self.pending.last() {
+            st.ask(Want::Text, &format!("{pr} <{def}>:"));
+        }
+    }
+    fn next_attr(&mut self, st: &mut State, v: Option<String>) -> Flow {
+        if let Some((tag, _, def)) = self.pending.pop() {
+            self.attrs.push((tag, v.unwrap_or(def)));
+        }
+        if self.pending.is_empty() {
+            return self.finish(st);
+        }
+        self.ask_attr(st);
+        Flow::Continue
+    }
+    fn finish(&mut self, st: &mut State) -> Flow {
         st.checkpoint("Inserisci");
-        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot });
+        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.rot, attrs: std::mem::take(&mut self.attrs) });
         Flow::Done
     }
 }

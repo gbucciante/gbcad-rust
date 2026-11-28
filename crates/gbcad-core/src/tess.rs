@@ -180,7 +180,7 @@ pub fn tessellate(g: &Geom, tol: f64) -> Vec<Vec<P2>> {
             vec![(0..=n).map(|i| ellipse_point(*c, *major, *ratio, t0 + sw * i as f64 / n as f64)).collect()]
         }
         Geom::Spline { degree, ctrl, knots, fit, closed } => vec![spline_points(*degree, ctrl, knots, fit, *closed, 16)],
-        Geom::Point { p } => vec![vec![*p]],
+        Geom::Point { p, .. } => vec![vec![*p]],
         Geom::Text { .. } | Geom::MText { .. } => {
             let f = text_frame(g).unwrap();
             vec![vec![f[0], f[1], f[2], f[3], f[0]]]
@@ -192,6 +192,21 @@ pub fn tessellate(g: &Geom, tol: f64) -> Vec<Vec<P2>> {
             vec![vec![*c + p2(-hw, -hh), *c + p2(hw, -hh), *c + p2(hw, hh), *c + p2(-hw, hh), *c + p2(-hw, -hh)]]
         }
         Geom::Insert { .. } => vec![],
+        Geom::AttDef { tag, .. } => tessellate(&g.attdef_text(tag).unwrap(), tol),
+        Geom::Surface { pts, tris, .. } => crate::civil::edges(tris).into_iter().map(|(a, b)| vec![p2(pts[a as usize][0], pts[a as usize][1]), p2(pts[b as usize][0], pts[b as usize][1])]).collect(),
+        Geom::Image { .. } => vec![image_frame(g).unwrap().to_vec()],
+    }
+}
+
+/// Angoli di un'immagine (in basso a sinistra, poi in senso antiorario, chiuso).
+pub fn image_frame(g: &Geom) -> Option<[P2; 5]> {
+    match g {
+        Geom::Image { p, w, h, rot, .. } => {
+            let ux = P2::polar(1.0, *rot);
+            let uy = ux.perp();
+            Some([*p, *p + ux * *w, *p + ux * *w + uy * *h, *p + uy * *h, *p])
+        }
+        _ => None,
     }
 }
 
@@ -235,7 +250,7 @@ impl Geom {
                 fit: fit.iter().map(|p| m.apply(*p)).collect(),
                 closed: *closed,
             },
-            Geom::Point { p } => Geom::Point { p: m.apply(*p) },
+            Geom::Point { p, z } => Geom::Point { p: m.apply(*p), z: *z },
             Geom::Text { p, align_pt, height, rot, value, style, h, v, width_factor } => Geom::Text {
                 p: m.apply(*p),
                 align_pt: align_pt.map(|q| m.apply(q)),
@@ -256,9 +271,26 @@ impl Geom {
                 style: style.clone(),
                 attach: *attach,
             },
-            Geom::Insert { name, p, sx, sy, rot } => {
+            Geom::Insert { name, p, sx, sy, rot, .. } => {
                 let dir = m.apply_vec(P2::polar(1.0, *rot));
-                Geom::Insert { name: name.clone(), p: m.apply(*p), sx: sx * k, sy: if mir { -sy * k } else { sy * k }, rot: dir.angle() }
+                let attrs = if let Geom::Insert { attrs, .. } = self { attrs.clone() } else { vec![] };
+                Geom::Insert { name: name.clone(), p: m.apply(*p), sx: sx * k, sy: if mir { -sy * k } else { sy * k }, rot: dir.angle(), attrs }
+            }
+            Geom::AttDef { p, height, rot, tag, prompt, value, style } => Geom::AttDef { p: m.apply(*p), height: height * k, rot: text_rot(m, *rot), tag: tag.clone(), prompt: prompt.clone(), value: value.clone(), style: style.clone() },
+            Geom::Surface { name, pts, tris } => Geom::Surface {
+                name: name.clone(),
+                pts: pts.iter().map(|q| {
+                    let r = m.apply(p2(q[0], q[1]));
+                    [r.x, r.y, q[2]]
+                }).collect(),
+                tris: tris.clone(),
+            },
+            Geom::Image { path, p, w, h, rot } => {
+                // con una specchiatura l'immagine resta leggibile: l'angolo in basso a sinistra
+                // diventa quello che era in basso a destra
+                let ex = m.apply_vec(P2::polar(*w, *rot));
+                let (o, dir) = if mir { (m.apply(*p + P2::polar(*w, *rot)), -ex) } else { (m.apply(*p), ex) };
+                Geom::Image { path: path.clone(), p: o, w: ex.len(), h: h * k, rot: dir.angle() }
             }
             Geom::Solid { pts } => Geom::Solid { pts: pts.map(|q| m.apply(q)) },
             Geom::Dim { kind, p1, p2: q2, dim_pt, text, height, style } => {

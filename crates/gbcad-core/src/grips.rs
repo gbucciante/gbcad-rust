@@ -36,11 +36,13 @@ pub fn grips(g: &Geom) -> Vec<P2> {
                 fit.clone()
             }
         }
-        Geom::Point { p } => vec![*p],
+        Geom::Point { p, .. } => vec![*p],
         Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } => vec![*p],
         Geom::Solid { pts } => pts.to_vec(),
         Geom::Dim { p1, p2, dim_pt, .. } => vec![*p1, *p2, *dim_pt],
         Geom::Viewport { c, .. } => vec![*c],
+        Geom::AttDef { p, .. } | Geom::Image { p, .. } => vec![*p],
+        Geom::Surface { .. } => vec![],
     }
 }
 

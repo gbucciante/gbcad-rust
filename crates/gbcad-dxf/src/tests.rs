@@ -59,7 +59,7 @@ pub fn full_sample() -> Document {
     d.ensure_layer("TRATTEGGI").lineweight = LineWeight::from_code(35);
     d.add(Geom::Ellipse { c: p2(200.0, 0.0), major: p2(30.0, 10.0), ratio: 0.4, t0: 0.0, t1: std::f64::consts::TAU });
     d.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![p2(0.0, 100.0), p2(20.0, 120.0), p2(40.0, 100.0), p2(60.0, 120.0)], closed: false });
-    d.add(Geom::Point { p: p2(5.0, 5.0) });
+    d.add(Geom::Point { p: p2(5.0, 5.0), z: 12.5 });
     d.add(Geom::MText { p: p2(0.0, 150.0), height: 3.5, width: 60.0, rot: 0.3, value: "Prima riga\nSeconda riga àèì".into(), style: "Standard".into(), attach: 1 });
     d.add(Geom::Solid { pts: [p2(300.0, 0.0), p2(310.0, 0.0), p2(300.0, 10.0), p2(310.0, 10.0)] });
     d.current_layer = "QUOTE".into();
@@ -82,8 +82,8 @@ pub fn full_sample() -> Document {
     d.add(gbcad_core::hatch::make_hatch(vec![sq(200.0, 200.0, 40.0)], "BRICK", 2.0, 0.5));
     // blocco con quota dentro, e un inserimento
     let be = vec![Entity { id: 1, props: Props::default(), geom: Geom::Line { a: p2(0.0, 0.0), b: p2(5.0, 5.0) } }];
-    d.blocks.insert("SEDIA".into(), Block { name: "SEDIA".into(), base: P2::ZERO, entities: be });
-    d.add(Geom::Insert { name: "SEDIA".into(), p: p2(400.0, 0.0), sx: 2.0, sy: 2.0, rot: 0.5 });
+    d.blocks.insert("SEDIA".into(), Block { name: "SEDIA".into(), base: P2::ZERO, entities: be, xref: None });
+    d.add(Geom::Insert { name: "SEDIA".into(), p: p2(400.0, 0.0), sx: 2.0, sy: 2.0, rot: 0.5, attrs: vec![] });
     // layout con una finestra e un testo
     d.space = Space::Layout(0);
     d.add(Geom::Viewport { c: p2(150.0, 120.0), w: 200.0, h: 150.0, view_c: p2(100.0, 100.0), view_h: 300.0, on: true });
@@ -149,4 +149,47 @@ fn roundtrip_2000() {
 #[ignore]
 fn write_sample_2000() {
     std::fs::write("/tmp/claude-0/gb2000.dxf", write_dxf_2000(&full_sample())).unwrap();
+}
+
+fn civil_sample() -> Document {
+    let mut d = Document::new();
+    let mut blk = Block { name: "PICCHETTO".into(), base: P2::ZERO, entities: vec![], xref: None };
+    blk.entities.push(Entity::new(Geom::Circle { c: P2::ZERO, r: 1.0 }));
+    blk.entities.push(Entity::new(Geom::AttDef { p: p2(1.5, 0.0), height: 1.0, rot: 0.0, tag: "NUMERO".into(), prompt: "Numero picchetto".into(), value: "0".into(), style: "Standard".into() }));
+    d.blocks.insert(blk.name.clone(), blk);
+    d.add(Geom::Insert { name: "PICCHETTO".into(), p: p2(10.0, 20.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("NUMERO".into(), "P12".into())] });
+    d.add(Geom::Surface { name: "TIN".into(), pts: vec![[0.0, 0.0, 1.0], [10.0, 0.0, 2.0], [10.0, 10.0, 3.0], [0.0, 10.0, 4.0]], tris: vec![[0, 1, 2], [0, 2, 3]] });
+    d.add(Geom::Image { path: "foto.png".into(), p: p2(5.0, 5.0), w: 40.0, h: 30.0, rot: 0.0 });
+    d.add(Geom::Point { p: p2(3.0, 4.0), z: 7.25 });
+    d
+}
+
+fn check_civil(d2: &Document) {
+    let ins = d2.model.iter().find_map(|e| match &e.geom {
+        Geom::Insert { attrs, .. } => Some(attrs.clone()),
+        _ => None,
+    });
+    assert_eq!(ins, Some(vec![("NUMERO".to_string(), "P12".to_string())]));
+    assert!(d2.blocks["PICCHETTO"].entities.iter().any(|e| matches!(&e.geom, Geom::AttDef { tag, prompt, .. } if tag == "NUMERO" && prompt == "Numero picchetto")));
+    let surf = d2.model.iter().find_map(|e| match &e.geom {
+        Geom::Surface { pts, tris, .. } => Some((pts.len(), tris.len(), pts.iter().map(|p| p[2]).sum::<f64>())),
+        _ => None,
+    });
+    assert_eq!(surf, Some((4, 2, 10.0)));
+    assert!(!d2.model.iter().any(|e| matches!(e.geom, Geom::Text { .. })), "gli ATTRIB non devono diventare testi");
+    assert!(d2.model.iter().any(|e| matches!(e.geom, Geom::Point { z, .. } if (z - 7.25).abs() < 1e-9)));
+}
+
+#[test]
+fn roundtrip_attributi_tin_immagine() {
+    let d = civil_sample();
+    let (d2, _) = read_dxf(&write_dxf_2000(&d)).unwrap();
+    check_civil(&d2);
+    let img = d2.model.iter().find_map(|e| match &e.geom {
+        Geom::Image { path, w, h, .. } => Some((path.clone(), *w, *h)),
+        _ => None,
+    });
+    assert_eq!(img, Some(("foto.png".to_string(), 40.0, 30.0)));
+    let (d3, _) = read_dxf(&write_dxf_r12(&d)).unwrap();
+    check_civil(&d3);
 }

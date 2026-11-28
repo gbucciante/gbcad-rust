@@ -317,10 +317,14 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 1);
+    table(&mut body, "APPID", &t_appid, 2);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD");
     body.p(70, 0);
     body.p(0, "ENDTAB");
 
@@ -840,10 +844,11 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             b.f(50, deg(norm_ang(*a0)));
             b.f(51, deg(norm_ang(*a1)));
         }
-        Geom::Point { p } => {
+        Geom::Point { p, z } => {
             common(b, "POINT", pr, owner, paper);
             b.p(100, "AcDbPoint");
-            b.pt(10, *p);
+            b.pt2(10, *p);
+            b.f(30, *z);
         }
         Geom::Polyline { verts, closed, width } => {
             common(b, "LWPOLYLINE", pr, owner, paper);
@@ -941,15 +946,75 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             b.p(7, sym(style));
             b.pt(11, P2::polar(1.0, *rot));
         }
-        Geom::Insert { name, p, sx, sy, rot } => {
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
+            let atts = ctx.doc.insert_attribs(&e.geom);
             common(b, "INSERT", pr, owner, paper);
             b.p(100, "AcDbBlockReference");
+            if !atts.is_empty() {
+                b.p(66, 1);
+            }
             b.p(2, sym_block(name));
             b.pt(10, *p);
             b.f(41, *sx);
             b.f(42, *sy);
             b.f(43, 1.0);
             b.f(50, deg(norm_ang(*rot)));
+            if !atts.is_empty() {
+                for (tag, t) in &atts {
+                    let Geom::Text { p, height, rot, value, style, .. } = t else { continue };
+                    common(b, "ATTRIB", pr, owner, paper);
+                    b.p(100, "AcDbText");
+                    b.pt(10, *p);
+                    b.f(40, *height);
+                    b.text(1, value);
+                    b.f(50, deg(norm_ang(*rot)));
+                    b.p(7, sym(style));
+                    b.p(100, "AcDbAttribute");
+                    b.p(2, sym(tag));
+                    b.p(70, 0);
+                }
+                common(b, "SEQEND", pr, owner, paper);
+            }
+        }
+        Geom::AttDef { p, height, rot, tag, prompt, value, style } => {
+            common(b, "ATTDEF", pr, owner, paper);
+            b.p(100, "AcDbText");
+            b.pt(10, *p);
+            b.f(40, *height);
+            b.text(1, value);
+            b.f(50, deg(norm_ang(*rot)));
+            b.p(7, sym(style));
+            b.p(100, "AcDbAttributeDefinition");
+            b.text(3, prompt);
+            b.p(2, sym(tag));
+            b.p(70, 0);
+        }
+        Geom::Surface { pts, tris, .. } => {
+            for t in tris {
+                common(b, "3DFACE", pr, owner, paper);
+                b.p(100, "AcDbFace");
+                let q = |i: u32| pts[i as usize];
+                for (k, i) in [t[0], t[1], t[2], t[2]].into_iter().enumerate() {
+                    let c = q(i);
+                    b.f(10 + k as i32, c[0]);
+                    b.f(20 + k as i32, c[1]);
+                    b.f(30 + k as i32, c[2]);
+                }
+            }
+        }
+        Geom::Image { path, .. } => {
+            // cornice dell'immagine; il file collegato va nei dati estesi GBCAD
+            let Some(fr) = gbcad_core::tess::image_frame(&e.geom) else { return };
+            common(b, "LWPOLYLINE", pr, owner, paper);
+            b.p(100, "AcDbPolyline");
+            b.p(90, 4);
+            b.p(70, 1 | 128);
+            for q in &fr[..4] {
+                b.pt2(10, *q);
+            }
+            b.p(1001, "GBCAD");
+            b.p(1000, "IMAGE");
+            b.p(1000, path);
         }
         Geom::Solid { pts } => {
             common(b, "SOLID", pr, owner, paper);

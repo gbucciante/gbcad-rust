@@ -7,6 +7,7 @@
 
 pub mod alias;
 mod annot;
+mod civil;
 mod draw;
 mod lisp;
 mod lispdxf;
@@ -96,6 +97,8 @@ pub enum FileRequest {
     Plot(Option<&'static str>),
     /// APPLOAD: scegliere un file .lsp da caricare
     AppLoad,
+    /// IMPORTAPUNTI: scegliere un file di punti (testo/CSV)
+    ImportPoints,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -138,11 +141,13 @@ pub struct Vars {
     pub hatch_pattern: String,
     pub hatch_scale: f64,
     pub hatch_angle: f64,
+    /// ELEV: quota dei nuovi punti quando non si digita la Z
+    pub elev: f64,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0 }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0 }
     }
 }
 
@@ -198,6 +203,8 @@ pub struct State {
     /// UCS corrente e quelli precedenti (UCS P).
     pub ucs: Ucs,
     pub ucs_prev: Vec<Ucs>,
+    /// Z digitata con il punto corrente ("x,y,z"), se c'era.
+    pub typed_z: Option<f64>,
 }
 
 impl State {
@@ -289,6 +296,7 @@ impl Engine {
                 alert: None,
                 ucs: Ucs::default(),
                 ucs_prev: Vec::new(),
+                typed_z: None,
             },
             active: None,
             last_cmd: None,
@@ -345,7 +353,7 @@ impl Engine {
         };
         self.cancel_quiet();
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -395,6 +403,7 @@ impl Engine {
         if let Some(p) = pt {
             self.st.last_point = Some(p);
         }
+        self.st.typed_z = None;
         match flow {
             Flow::Done => self.finish(),
             Flow::Continue => self.active = Some(cmd),
@@ -466,7 +475,10 @@ impl Engine {
                 let u = self.st.ucs;
                 let dir_pt = u.to_ucs(self.constrained(self.st.cursor));
                 match parse::parse_point(t, self.st.last_point.map(|p| u.to_ucs(p)), self.st.prompt.base.map(|p| u.to_ucs(p)), dir_pt) {
-                    Some(p) => self.feed(Input::Point(u.to_world(p))),
+                    Some(p) => {
+                        self.st.typed_z = parse::typed_z(t);
+                        self.feed(Input::Point(u.to_world(p)))
+                    }
                     None => self.st.msg("Punto non valido. Esempi: 10,20  @5,0  @10<45  oppure una distanza."),
                 }
             }

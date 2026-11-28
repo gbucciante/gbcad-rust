@@ -372,6 +372,17 @@ impl App {
                         self.load_lisp(&path);
                     }
                 }
+                FileRequest::ImportPoints => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let text = String::from_utf8_lossy(&b).into_owned();
+                                self.eng.import_points(&text);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    }
+                }
             }
         }
         if let Some(v) = self.eng.st.view_request.take() {

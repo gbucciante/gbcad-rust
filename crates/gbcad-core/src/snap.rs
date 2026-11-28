@@ -138,6 +138,19 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
     };
     match g {
         Geom::Hatch { .. } => {}
+        Geom::AttDef { p, .. } => push(SnapKind::Insertion, *p),
+        Geom::Surface { pts, .. } => {
+            for q in pts {
+                push(SnapKind::Node, p2(q[0], q[1]));
+            }
+        }
+        Geom::Image { .. } => {
+            if let Some(f) = crate::tess::image_frame(g) {
+                for q in &f[..4] {
+                    push(SnapKind::End, *q);
+                }
+            }
+        }
         Geom::Region { loops } => {
             for l in loops {
                 for (a, b, bulge) in Geom::poly_segments(l, true) {
@@ -213,7 +226,7 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
             }
             let _ = ctrl;
         }
-        Geom::Point { p } => push(SnapKind::Node, *p),
+        Geom::Point { p, .. } => push(SnapKind::Node, *p),
         Geom::Text { p, .. } | Geom::MText { p, .. } => push(SnapKind::Insertion, *p),
         Geom::Insert { p, .. } => push(SnapKind::Insertion, *p),
         Geom::Solid { pts } => {
@@ -345,7 +358,7 @@ pub fn entity_distance(doc: &Document, e: &Entity, q: P2) -> f64 {
                     (0..4).map(|i| seg_dist(q, fr[i], fr[(i + 1) % 4])).fold(f64::INFINITY, f64::min)
                 }
             }
-            Geom::Point { p } => p.dist(q),
+            Geom::Point { p, .. } => p.dist(q),
             Geom::Solid { pts } => {
                 let poly = [pts[0], pts[1], pts[3], pts[2]];
                 if point_in_poly(q, &poly) {

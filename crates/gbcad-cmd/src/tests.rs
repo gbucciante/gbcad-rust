@@ -439,3 +439,111 @@ fn ucs_coordinates_and_ortho() {
     type_all(&mut e, &["UCS", "P"]);
     assert!(!e.st.ucs.is_world());
 }
+
+#[test]
+fn punti_con_z_e_elev() {
+    let mut e = eng();
+    type_all(&mut e, &["PO", "10,20,5.5", "30,40", ""]);
+    type_all(&mut e, &["ELEV", "100", "PUNTO", "1,1", ""]);
+    let zs: Vec<f64> = e.st.doc.model.iter().filter_map(|x| match x.geom { Geom::Point { z, .. } => Some(z), _ => None }).collect();
+    assert_eq!(zs, vec![5.5, 0.0, 100.0]);
+}
+
+fn rilievo(e: &mut Engine) -> EntityId {
+    // falda inclinata z = x/10 su una griglia 0..100
+    let mut txt = String::from("# N X Y Z\n");
+    let mut n = 1;
+    for i in 0..=10 {
+        for j in 0..=10 {
+            let (x, y) = (i as f64 * 10.0, j as f64 * 10.0);
+            txt.push_str(&format!("{n};{x};{y};{};P\n", x / 10.0));
+            n += 1;
+        }
+    }
+    assert_eq!(e.import_points(&txt), 121);
+    type_all(e, &["SUPERFICIE", "", ""]);
+    e.st.doc.model.iter().find(|x| matches!(x.geom, Geom::Surface { .. })).unwrap().id
+}
+
+#[test]
+fn superficie_curve_volumi_profilo() {
+    let mut e = eng();
+    let s = rilievo(&mut e);
+    let Geom::Surface { tris, .. } = &e.st.doc.get(s).unwrap().geom else { panic!() };
+    assert_eq!(tris.len(), 200);
+    // curve ogni 1 m, principale ogni 5
+    e.submit("CURVELIVELLO");
+    e.click(p2(50.0, 50.0), Some(s));
+    type_all(&mut e, &["1", "5"]);
+    let on = |e: &Engine, l: &str| e.st.doc.model.iter().filter(|x| x.props.layer == l).count();
+    assert_eq!(on(&e, "CURVE-PRINCIPALI"), 1, "solo z=5 (0 e 10 sono sul bordo)");
+    assert_eq!(on(&e, "CURVE-SECONDARIE"), 8);
+    // volumi rispetto al piano z=5: sterro = riporto
+    e.submit("VOLUMI");
+    e.click(p2(50.0, 50.0), Some(s));
+    e.submit("5");
+    let a = e.st.alert.take().unwrap();
+    assert!(a.contains("sterro 12500.000") && a.contains("riporto 12500.000"), "{a}");
+    // quota in un punto
+    e.submit("QUOTASUP");
+    e.click(p2(50.0, 50.0), Some(s));
+    e.submit("33,47");
+    assert!(e.st.log.last().unwrap().contains("Z = 3.300"), "{:?}", e.st.log.last());
+    e.submit("");
+    // profilo lungo x
+    let n0 = e.st.doc.model.len();
+    type_all(&mut e, &["L", "0,50", "100,50", ""]);
+    let l = e.st.doc.model.last().unwrap().id;
+    e.submit("PROFILO");
+    e.click(p2(50.0, 50.0), Some(s));
+    e.click(p2(50.0, 50.0), Some(l));
+    type_all(&mut e, &["0,-100", "10"]);
+    assert!(e.is_idle());
+    let terr: Vec<&Entity> = e.st.doc.model.iter().filter(|x| x.props.layer == "PROFILO-TERRENO").collect();
+    assert_eq!(terr.len(), 1);
+    let Geom::Polyline { verts, .. } = &terr[0].geom else { panic!() };
+    // da (0, quota 0) a (100, quota 10) con esagerazione 10 -> salita di 100
+    let (a, b) = (verts.first().unwrap().p, verts.last().unwrap().p);
+    assert!((b.x - a.x - 100.0).abs() < 1e-6 && (b.y - a.y - 100.0).abs() < 1e-6, "{a:?} {b:?}");
+    assert!(e.st.doc.model.len() > n0 + 10);
+}
+
+#[test]
+fn attributi_attdef_inserisci_attedit() {
+    let mut e = eng();
+    type_all(&mut e, &["ATTDEF", "numero", "Numero del picchetto", "0", "1.5", "2,0"]);
+    assert!(e.is_idle());
+    let ad = e.st.doc.model.last().unwrap().clone();
+    assert!(matches!(&ad.geom, Geom::AttDef { tag, height, .. } if tag == "NUMERO" && *height == 1.5));
+    // blocco con cerchio + attributo
+    let blk = Block { name: "PIC".into(), base: P2::ZERO, entities: vec![Entity::new(Geom::Circle { c: P2::ZERO, r: 1.0 }), ad], xref: None };
+    e.st.doc.blocks.insert("PIC".into(), blk);
+    e.st.vars.insert_name = "PIC".into();
+    e.submit("INSERISCI");
+    // nome, punto, scala, rotazione, poi il valore dell'attributo
+    for _ in 0..8 {
+        if e.is_idle() || e.st.prompt.text.contains("picchetto") {
+            break;
+        }
+        let t = e.st.prompt.text.clone();
+        if t.contains("nome") || t.contains("Nome") {
+            e.submit("PIC");
+        } else if e.want() == Want::Point {
+            e.submit("10,10");
+        } else {
+            e.submit("");
+        }
+    }
+    assert!(e.st.prompt.text.contains("Numero del picchetto"), "{}", e.st.prompt.text);
+    e.submit("P7");
+    assert!(e.is_idle());
+    let ins = e.st.doc.model.last().unwrap().id;
+    assert!(matches!(&e.st.doc.get(ins).unwrap().geom, Geom::Insert { attrs, .. } if attrs == &vec![("NUMERO".to_string(), "P7".to_string())]));
+    // il testo mostrato è il valore
+    let parts = e.st.doc.explode_insert(&e.st.doc.get(ins).unwrap().geom);
+    assert!(parts.iter().any(|p| matches!(&p.geom, Geom::Text { value, .. } if value == "P7")));
+    e.submit("ATTEDIT");
+    e.click(p2(10.0, 10.0), Some(ins));
+    e.submit("P8");
+    assert!(matches!(&e.st.doc.get(ins).unwrap().geom, Geom::Insert { attrs, .. } if attrs[0].1 == "P8"));
+}

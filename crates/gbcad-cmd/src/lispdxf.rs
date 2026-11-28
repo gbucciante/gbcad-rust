@@ -111,9 +111,9 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
                 v.push(gp(11, *p));
             }
         }
-        Geom::Point { p } => {
+        Geom::Point { p, z } => {
             v.push(g(100, s("AcDbPoint")));
-            v.push(gp(10, *p));
+            v.push(g(10, DV::pt(p.x, p.y, *z)));
         }
         Geom::Text { p, align_pt, height, rot, value, style, h, v: va, width_factor } => {
             v.push(g(100, s("AcDbText")));
@@ -146,7 +146,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(7, s(style)));
             v.push(g(50, r(*rot)));
         }
-        Geom::Insert { name, p, sx, sy, rot } => {
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
             v.push(g(100, s("AcDbBlockReference")));
             v.push(g(2, s(name)));
             v.push(gp(10, *p));
@@ -198,6 +198,31 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(90, i(loops.len() as i64)));
             v.push(g(41, r(hatch::hatch_area(loops))));
         }
+        Geom::AttDef { p, height, rot, tag, prompt, value, style } => {
+            v.push(g(100, s("AcDbText")));
+            v.push(gp(10, *p));
+            v.push(g(40, r(*height)));
+            v.push(g(1, s(value)));
+            v.push(g(50, r(*rot)));
+            v.push(g(7, s(style)));
+            v.push(g(100, s("AcDbAttributeDefinition")));
+            v.push(g(3, s(prompt)));
+            v.push(g(2, s(tag)));
+        }
+        Geom::Surface { name, pts, tris } => {
+            v.push(g(100, s("AeccDbSurfaceTin")));
+            v.push(g(2, s(name)));
+            v.push(g(90, i(pts.len() as i64)));
+            v.push(g(91, i(tris.len() as i64)));
+        }
+        Geom::Image { path, p, w, h, rot } => {
+            v.push(g(100, s("AcDbRasterImage")));
+            v.push(gp(10, *p));
+            v.push(g(1, s(path)));
+            v.push(g(40, r(*w)));
+            v.push(g(41, r(*h)));
+            v.push(g(50, r(*rot)));
+        }
         Geom::Viewport { c, w, h, .. } => {
             v.push(g(100, s("AcDbViewport")));
             v.push(gp(10, *c));
@@ -228,10 +253,11 @@ fn blank(kind: &str, doc: &Document) -> Option<Geom> {
         "ARC" => Geom::Arc { c: o, r: 1.0, a0: 0.0, a1: std::f64::consts::PI },
         "LWPOLYLINE" | "POLYLINE" => Geom::Polyline { verts: vec![], closed: false, width: 0.0 },
         "ELLIPSE" => Geom::Ellipse { c: o, major: p2(1.0, 0.0), ratio: 0.5, t0: 0.0, t1: std::f64::consts::TAU },
-        "POINT" => Geom::Point { p: o },
+        "POINT" => Geom::Point { p: o, z: 0.0 },
         "TEXT" => Geom::Text { p: o, align_pt: None, height: doc.header.textsize, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 },
         "MTEXT" => Geom::MText { p: o, height: doc.header.textsize, width: 0.0, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), attach: 1 },
-        "INSERT" => Geom::Insert { name: String::new(), p: o, sx: 1.0, sy: 1.0, rot: 0.0 },
+        "ATTDEF" => Geom::AttDef { p: o, height: doc.header.textsize, rot: 0.0, tag: "TAG".into(), prompt: String::new(), value: String::new(), style: doc.current_text_style.clone() },
+        "INSERT" => Geom::Insert { name: String::new(), p: o, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![] },
         "SOLID" | "TRACE" => Geom::Solid { pts: [o; 4] },
         "SPLINE" => Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![], closed: false },
         _ => return None,
@@ -370,9 +396,10 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 70 => *closed = num.unwrap_or(0.0) as i64 & 1 == 1,
                 _ => {}
             },
-            Geom::Point { p: pp } => {
+            Geom::Point { p: pp, z } => {
                 if let (10, Some(q)) = (code, p) {
-                    *pp = q
+                    *pp = q;
+                    *z = v.point().map(|t| t.2).unwrap_or(0.0);
                 }
             }
             Geom::Text { p: pp, align_pt, height, rot, value, style, h, v: va, width_factor } => match code {
@@ -418,7 +445,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 50 => *rot = num.unwrap_or(*rot),
                 _ => {}
             },
-            Geom::Insert { name, p: pp, sx, sy, rot } => match code {
+            Geom::Insert { name, p: pp, sx, sy, rot, .. } => match code {
                 2 => *name = st.unwrap_or("").to_string(),
                 10 => {
                     if let Some(q) = p {
@@ -460,7 +487,33 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 52 => *angle = num.unwrap_or(*angle),
                 _ => {}
             },
-            Geom::Viewport { .. } | Geom::Region { .. } => {}
+            Geom::AttDef { p: pp, height, rot, tag, prompt, value, style } => match code {
+                10 => {
+                    if let Some(q) = p {
+                        *pp = q
+                    }
+                }
+                40 => *height = num.unwrap_or(*height),
+                50 => *rot = num.unwrap_or(*rot),
+                1 => *value = st.unwrap_or("").to_string(),
+                2 => *tag = st.unwrap_or("").to_uppercase(),
+                3 => *prompt = st.unwrap_or("").to_string(),
+                7 => *style = st.unwrap_or("Standard").to_string(),
+                _ => {}
+            },
+            Geom::Image { path, p: pp, w, h, rot } => match code {
+                10 => {
+                    if let Some(q) = p {
+                        *pp = q
+                    }
+                }
+                1 => *path = st.unwrap_or("").to_string(),
+                40 => *w = num.unwrap_or(*w),
+                41 => *h = num.unwrap_or(*h),
+                50 => *rot = num.unwrap_or(*rot),
+                _ => {}
+            },
+            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } => {}
         }
     }
     if is_poly && seen10 {

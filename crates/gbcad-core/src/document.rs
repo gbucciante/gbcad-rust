@@ -64,6 +64,8 @@ pub struct Block {
     pub name: String,
     pub base: P2,
     pub entities: Vec<Entity>,
+    /// Riferimento esterno: il percorso del disegno collegato (il contenuto viene ricaricato).
+    pub xref: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -294,10 +296,40 @@ impl Document {
     /* ----- blocchi ----- */
     /// Le entità di un INSERT nel sistema del disegno (un livello di annidamento; i blocchi annidati restano INSERT).
     pub fn explode_insert(&self, g: &Geom) -> Vec<Entity> {
-        let Geom::Insert { name, p, sx, sy, rot } = g else { return vec![] };
+        let Geom::Insert { name, p, sx, sy, rot, attrs } = g else { return vec![] };
         let Some(b) = self.blocks.get(name) else { return vec![] };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
-        b.entities.iter().map(|e| Entity { id: 0, props: e.props.clone(), geom: e.geom.transformed(&m) }).collect()
+        b.entities
+            .iter()
+            .map(|e| {
+                // gli attributi mostrano il valore dell'inserimento (o quello predefinito)
+                let g = match &e.geom {
+                    Geom::AttDef { tag, value, .. } => {
+                        let v = attrs.iter().find(|a| a.0.eq_ignore_ascii_case(tag)).map(|a| a.1.as_str()).unwrap_or(value);
+                        e.geom.attdef_text(v).unwrap()
+                    }
+                    g => g.clone(),
+                };
+                Entity { id: 0, props: e.props.clone(), geom: g.transformed(&m) }
+            })
+            .collect()
+    }
+
+    /// Gli attributi di un inserimento come (etichetta, testo già posizionato nel disegno).
+    pub fn insert_attribs(&self, g: &Geom) -> Vec<(String, Geom)> {
+        let Geom::Insert { name, p, sx, sy, rot, attrs } = g else { return vec![] };
+        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
+        b.entities
+            .iter()
+            .filter_map(|e| match &e.geom {
+                Geom::AttDef { tag, value, .. } => {
+                    let v = attrs.iter().find(|a| a.0.eq_ignore_ascii_case(tag)).map(|a| a.1.as_str()).unwrap_or(value);
+                    Some((tag.clone(), e.geom.attdef_text(v)?.transformed(&m)))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Geometrie "piatte" (senza INSERT) di un'entità, ricorsivamente, con le proprietà effettive.
@@ -326,6 +358,7 @@ impl Document {
                     out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
                 }
             }
+            Geom::AttDef { tag, .. } => out.push(Entity { id: e.id, props: e.props.clone(), geom: e.geom.attdef_text(tag).unwrap() }),
             _ => out.push(e.clone()),
         }
     }

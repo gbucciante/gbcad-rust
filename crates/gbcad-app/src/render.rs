@@ -95,7 +95,7 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
                 let poly: Vec<Pos2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|q| pos(m, *q)).collect();
                 p.add(Shape::convex_polygon(poly, col, Stroke::new(1.0_f32, col)));
             }
-            Geom::Point { p: q } => {
+            Geom::Point { p: q, .. } => {
                 let s = pos(m, *q);
                 p.circle_filled(s, 1.5, col);
             }

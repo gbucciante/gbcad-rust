@@ -709,7 +709,15 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
                 g.clone()
             }
         }
-        Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } | Geom::Point { p } => {
+        Geom::Surface { name, pts, tris } => Geom::Surface {
+            name: name.clone(),
+            pts: pts.iter().map(|q| {
+                let r = mv(p2(q[0], q[1]));
+                [r.x, r.y, q[2]]
+            }).collect(),
+            tris: tris.clone(),
+        },
+        Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } | Geom::Point { p, .. } | Geom::AttDef { p, .. } | Geom::Image { p, .. } => {
             if bb.contains(*p) {
                 g.transformed(&Affine::translate(d))
             } else {

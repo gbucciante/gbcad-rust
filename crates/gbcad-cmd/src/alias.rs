@@ -38,6 +38,17 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("vlide", "Console ed editor LISP", &["VLIDE", "VLISP", "CONSOLELISP"]),
     ("exportpdf", "Esporta PDF", &["EXPORTPDF", "ESPORTAPDF", "PDF"]),
     ("exportsvg", "Esporta SVG", &["EXPORTSVG", "ESPORTASVG", "SVG"]),
+    // attributi
+    ("attdef", "Definizione attributo", &["ATT", "ATTDEF", "DEFATT", "DEFINISCIATTRIBUTO"]),
+    ("attedit", "Modifica attributi", &["ATE", "ATTEDIT", "EATTEDIT", "EDITATT", "MODIFICAATTRIBUTI"]),
+    // terreno
+    ("elev", "Quota corrente", &["ELEV", "QUOTACORRENTE"]),
+    ("importpoints", "Importa punti da file", &["IMPORTAPUNTI", "IMPORTPOINTS", "IP"]),
+    ("tin", "Superficie TIN dai punti", &["SUPERFICIE", "TIN", "CREASUPERFICIE"]),
+    ("contours", "Curve di livello", &["CURVELIVELLO", "CONTOURS", "CL"]),
+    ("volumes", "Volumi sterro/riporto", &["VOLUMI", "VOLUMES", "STERRORIPORTO"]),
+    ("elevat", "Quota su superficie", &["QUOTASUP", "ELEVAT", "QS"]),
+    ("profile", "Profilo longitudinale", &["PROFILO", "PROFILE", "PROF"]),
     ("mspace", "Spazio modello nella finestra", &["MS", "MSPACE", "MSPAZIO"]),
     ("pspace", "Spazio carta", &["PS", "PSPACE", "PSPAZIO"]),
     ("hatch", "Tratteggio", &["H", "BH", "HATCH", "TRATTEGGIO", "TRAT"]),
