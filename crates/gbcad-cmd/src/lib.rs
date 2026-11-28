@@ -14,6 +14,7 @@ mod xref;
 mod draw;
 mod form;
 mod tools;
+mod textools;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -385,7 +386,7 @@ impl Engine {
         };
         self.cancel_quiet();
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

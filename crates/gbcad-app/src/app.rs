@@ -1133,8 +1133,23 @@ impl App {
                                 });
                             });
                             rb::panel(ui, "Testo", |ui| {
-                                b(ui, "alignleft", "Allinea\nsinistra", "Allinea i testi a sinistra (ALLINEASX)");
-                                b(ui, "exporttext", "Esporta\ntesti", "Esporta i testi in CSV (ESPORTATESTI)");
+                                b(ui, "arctext", "Testo\nsu arco", "Dispone un testo lungo un arco (TESTOARCO)");
+                                b(ui, "tcase", "Maiuscole", "Maiuscole e minuscole (TCASE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "tjust", "Giustifica", "Cambia l'allineamento senza spostare (TJUST)");
+                                    sm(ui, &mut g2, "torient", "Raddrizza", "Raddrizza i testi capovolti (TORIENT)");
+                                    sm(ui, &mut g2, "textfit", "Adatta", "Adatta un testo fra due punti (TEXTFIT)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "txtexp", "Spezza", "Paragrafi in righe, righe in lettere (SPEZZATESTO)");
+                                    sm(ui, &mut g2, "mtjoin", "Unisci", "Righe di testo in un paragrafo (UNISCITESTO)");
+                                    sm(ui, &mut g2, "textonline", "Lungo linea", "Testo lungo una linea (TESTOSURIGA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "textchars", "Prefisso/suff.", "Aggiunge o toglie caratteri (AGGIUNGICAR)");
+                                    sm(ui, &mut g2, "alignleft", "Allinea a sx", "Allinea i testi a sinistra (ALLINEASX)");
+                                    sm(ui, &mut g2, "exporttext", "Esporta CSV", "Esporta i testi in CSV (ESPORTATESTI)");
+                                });
                             });
                             rb::panel(ui, "Utilità", |ui| {
                                 b(ui, "lengths", "Somma\nlunghezze", "Somma delle lunghezze (LUNGHEZZE)");

@@ -743,6 +743,56 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             pl(&[(0.1, 0.55), (0.35, 0.3), (0.6, 0.55), (0.9, 0.3)], G);
             arrow((0.1, 0.85), (0.9, 0.85), Y);
         }
+        "arctext" => {
+            arc(0.5, 0.95, 0.55, 0.5, 2.64, Color32::from_gray(120));
+            for (k, (x, y)) in [(0.22, 0.55), (0.36, 0.43), (0.5, 0.4), (0.64, 0.43), (0.78, 0.55)].iter().enumerate() {
+                let a = 0.5 - k as f32 * 0.25;
+                let d = (0.07 * a.cos(), 0.07 * a.sin());
+                ln((x - d.0, y + d.1), (x + d.0, y - d.1), G);
+                ln((*x, *y + 0.0), (*x, y - 0.12), G);
+            }
+        }
+        "tcase" => {
+            let big = egui::FontId::proportional(s * 0.42);
+            p.text(q(0.3, 0.5), egui::Align2::CENTER_CENTER, "A", big.clone(), G);
+            p.text(q(0.72, 0.58), egui::Align2::CENTER_CENTER, "a", egui::FontId::proportional(s * 0.32), Y);
+        }
+        "tjust" => {
+            for (y, l) in [(0.3_f32, 0.6_f32), (0.5, 0.4), (0.7, 0.6)] {
+                ln((0.5 - l / 2.0, y), (0.5 + l / 2.0, y), G);
+            }
+            grip(0.5, 0.5, Y);
+        }
+        "torient" => {
+            let f = egui::FontId::proportional(s * 0.34);
+            p.text(q(0.5, 0.3), egui::Align2::CENTER_CENTER, "Ab", f, Color32::from_gray(120));
+            arrow((0.85, 0.3), (0.85, 0.7), Y);
+            p.text(q(0.45, 0.72), egui::Align2::CENTER_CENTER, "Ab", egui::FontId::proportional(s * 0.34), G);
+        }
+        "textfit" => {
+            p.text(q(0.5, 0.45), egui::Align2::CENTER_CENTER, "ABC", egui::FontId::proportional(s * 0.3), G);
+            arrow((0.5, 0.78), (0.08, 0.78), Y);
+            arrow((0.5, 0.78), (0.92, 0.78), Y);
+        }
+        "txtexp" | "mtjoin" => {
+            for (k, y) in [0.25_f32, 0.5, 0.75].iter().enumerate() {
+                let x1 = if id == "txtexp" && k == 1 { 0.45 } else { 0.85 };
+                ln((0.15, *y), (x1, *y), G);
+                if id == "txtexp" && k == 1 {
+                    ln((0.55, *y), (0.85, *y), Y);
+                }
+            }
+            if id == "mtjoin" {
+                p.rect_stroke(Rect::from_min_max(q(0.08, 0.12), q(0.92, 0.88)), 1.0, Stroke::new(w, Y));
+            }
+        }
+        "textonline" => {
+            ln((0.1, 0.8), (0.9, 0.35), G);
+            p.text(q(0.48, 0.42), egui::Align2::CENTER_CENTER, "T", egui::FontId::proportional(s * 0.35), Y);
+        }
+        "textchars" => {
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "+ab", egui::FontId::proportional(s * 0.32), G);
+        }
         "revcloud" => {
             for k in 0..6 {
                 let a0 = k as f32 * std::f32::consts::TAU / 6.0;

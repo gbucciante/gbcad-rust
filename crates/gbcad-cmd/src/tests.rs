@@ -806,3 +806,72 @@ fn sfumatura_modifica_tratteggio_e_scala_annotativa() {
     e.submit("1:100");
     assert!((hgt(&e) - 200.0).abs() < 1e-9);
 }
+
+#[test]
+fn strumenti_testo() {
+    let mut e = eng();
+    type_all(&mut e, &["TESTO", "0,0", "2", "0", "via roma, piazza duomo", "seconda riga", ""]);
+    let (a, b) = (e.st.doc.model[0].id, e.st.doc.model[1].id);
+    let val = |e: &Engine, id| match &e.st.doc.get(id).unwrap().geom {
+        Geom::Text { value, .. } | Geom::MText { value, .. } => value.clone(),
+        _ => String::new(),
+    };
+    // iniziali maiuscole
+    e.st.sel = vec![a];
+    type_all(&mut e, &["TCASE", "T"]);
+    assert_eq!(val(&e, a), "Via Roma, Piazza Duomo");
+    // giustifica al centro: il riquadro non si sposta
+    let f0 = gbcad_core::tess::text_frame(&e.st.doc.get(a).unwrap().geom).unwrap();
+    e.st.sel = vec![a];
+    type_all(&mut e, &["GIUSTIFICA", "C", "M"]);
+    let g = e.st.doc.get(a).unwrap().geom.clone();
+    assert!(matches!(g, Geom::Text { h: HAlign::Center, v: VAlign::Middle, .. }));
+    let f1 = gbcad_core::tess::text_frame(&g).unwrap();
+    assert!(f0[0].approx_eq(f1[0], 1e-9) && f0[2].approx_eq(f1[2], 1e-9));
+    // un testo capovolto si raddrizza nello stesso riquadro
+    type_all(&mut e, &["TESTO", "50,50", "2", "180", "capovolto", ""]);
+    let c = e.st.doc.model.last().unwrap().id;
+    let fc = gbcad_core::tess::text_frame(&e.st.doc.get(c).unwrap().geom).unwrap();
+    e.st.sel = vec![c];
+    e.submit("RADDRIZZATESTO");
+    let g = e.st.doc.get(c).unwrap().geom.clone();
+    assert!(matches!(g, Geom::Text { rot, .. } if rot.abs() < 1e-9));
+    let fr = gbcad_core::tess::text_frame(&g).unwrap();
+    assert!(fc[0].mid(fc[2]).approx_eq(fr[0].mid(fr[2]), 1e-9));
+    // unisci le due righe in un paragrafo
+    e.st.sel = vec![a, b];
+    e.submit("UNISCITESTO");
+    let m = e.st.doc.model.iter().find(|x| matches!(x.geom, Geom::MText { .. })).unwrap();
+    assert!(matches!(&m.geom, Geom::MText { value, .. } if value == "Via Roma, Piazza Duomo\\Pseconda riga"));
+    let mid = m.id;
+    // e lo spezza di nuovo in righe
+    e.st.sel = vec![mid];
+    e.submit("SPEZZATESTO");
+    assert_eq!(e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Text { .. })).count(), 3);
+    // adatta "capovolto" fra due punti lunghi 30
+    e.submit("ADATTATESTO");
+    e.click(p2(55.0, 51.0), Some(c));
+    type_all(&mut e, &["0,100", "30,100"]);
+    let w = gbcad_core::tess::text_frame(&e.st.doc.get(c).unwrap().geom).unwrap();
+    assert!(((w[1] - w[0]).len() - 30.0).abs() < 1e-9);
+    // prefisso e suffisso
+    e.st.sel = vec![c];
+    type_all(&mut e, &["AGGIUNGICAR", "P-", "-x", "0", "3"]);
+    assert_eq!(val(&e, c), "P-capovo-x");
+    // testo su arco: una lettera per carattere
+    type_all(&mut e, &["ARCO", "C", "0,-100", "50,-100", "-50,-100"]);
+    let arc = e.st.doc.model.last().unwrap().id;
+    type_all(&mut e, &["TESTO", "0,-200", "5", "0", "ABC", ""]);
+    let t = e.st.doc.model.last().unwrap().id;
+    e.submit("TESTOARCO");
+    e.click(p2(0.0, -200.0), Some(t));
+    e.click(p2(0.0, -50.0), Some(arc));
+    e.enter();
+    e.enter();
+    let lett: Vec<_> = e.st.doc.model.iter().filter(|x| matches!(&x.geom, Geom::Text { value, .. } if value.len() == 1)).collect();
+    assert_eq!(lett.len(), 3);
+    // la B sta in cima all'arco, la A a sinistra
+    let pos = |ch: &str| lett.iter().find_map(|x| match &x.geom { Geom::Text { value, p, .. } if value == ch => Some(*p), _ => None }).unwrap();
+    assert!(pos("B").x.abs() < 1e-6 && pos("B").y > -50.0);
+    assert!(pos("A").x < 0.0 && pos("C").x > 0.0);
+}

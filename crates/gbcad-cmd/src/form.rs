@@ -14,7 +14,6 @@ pub enum Step {
     Pick(&'static str, fn(&Geom) -> bool),
     Point(String),
     /// punto con elastico dal punto della risposta di indice dato
-    #[allow(dead_code)]
     PointFrom(String, usize),
     Num(String, f64),
     Text(String, String),
