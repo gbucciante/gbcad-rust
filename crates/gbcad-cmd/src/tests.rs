@@ -1159,6 +1159,69 @@ fn stili_di_quota_dimex_dimim() {
     assert!(f.st.doc.dim_styles.iter().all(|d| d.name != "Mio"));
 }
 
+#[test]
+fn comandi_brevi_cerchi_ucs_unita_layout_xor_alias() {
+    let mut e = eng();
+    // cerchio per 2 e 3 punti
+    type_all(&mut e, &["C2", "0,0", "10,0"]);
+    assert_eq!(e.st.doc.model.last().unwrap().geom, Geom::Circle { c: p2(5.0, 0.0), r: 5.0 });
+    type_all(&mut e, &["C3", "0,0", "10,0", "5,5"]);
+    assert!(matches!(e.st.doc.model.last().unwrap().geom, Geom::Circle { c, r } if c.approx_eq(p2(5.0, 0.0), 1e-9) && (r - 5.0).abs() < 1e-9));
+    // zoom rapidi
+    e.submit("ZI");
+    assert_eq!(e.st.view_request.take(), Some(ViewRequest::Factor(2.0)));
+    e.submit("ZP");
+    assert_eq!(e.st.view_request.take(), Some(ViewRequest::Previous));
+    // UCS globale
+    e.st.ucs.origin = p2(3.0, 4.0);
+    e.submit("UCSG");
+    assert_eq!(e.st.ucs, Ucs::default());
+    // unità e precisione
+    type_all(&mut e, &["UNITA", "M", "2"]);
+    assert_eq!((e.st.doc.header.insunits, e.st.doc.header.luprec), (6, 2));
+    // layout: nuovo, rinomina, elimina
+    let n = e.st.doc.layouts.len();
+    type_all(&mut e, &["LAYOUT", "N", "Tavola 2"]);
+    assert_eq!(e.st.doc.layouts.len(), n + 1);
+    assert_eq!(e.st.space_request.take(), Some(Space::Layout(n)));
+    type_all(&mut e, &["LAYOUT", "R", "Tavola 2", "Prospetti"]);
+    assert_eq!(e.st.doc.layouts[n].name, "Prospetti");
+    type_all(&mut e, &["LAYOUT", "E", "Prospetti"]);
+    assert_eq!(e.st.doc.layouts.len(), n);
+    e.submit("MODELLO");
+    assert_eq!(e.st.space_request.take(), Some(Space::Model));
+    // esclusione di due quadrati sovrapposti: 100 + 100 - 2*25 = 150
+    type_all(&mut e, &["REC", "0,0", "10,10", "REC", "5,5", "15,15"]);
+    let k = e.st.doc.model.len();
+    let ids = vec![e.st.doc.model[k - 2].id, e.st.doc.model[k - 1].id];
+    e.add_to_selection(&ids);
+    e.submit("REGIONE");
+    let regs: Vec<EntityId> = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Region { .. })).map(|x| x.id).collect();
+    e.add_to_selection(&regs);
+    e.submit("XOR");
+    let r: Vec<&Entity> = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Region { .. })).collect();
+    assert_eq!(r.len(), 1);
+    let Geom::Region { loops } = &r[0].geom else { panic!() };
+    assert!((hatch::hatch_area(loops) - 150.0).abs() < 1e-6, "{}", hatch::hatch_area(loops));
+    // alias personale
+    e.st.user_aliases = vec![("QQ".into(), "CIRCLE2".into())];
+    type_all(&mut e, &["QQ", "0,0", "0,4"]);
+    assert_eq!(e.st.doc.model.last().unwrap().geom, Geom::Circle { c: p2(0.0, 2.0), r: 2.0 });
+}
+
+#[test]
+fn scala_finestre_e_disegno() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    type_all(&mut e, &["SCALADIS", "10", "0,0"]);
+    assert!(matches!(e.st.doc.model[0].geom, Geom::Line { b, .. } if b.approx_eq(p2(1000.0, 0.0), 1e-9)));
+    e.st.doc.space = Space::Layout(0);
+    let id = e.st.doc.add(Geom::Viewport { c: p2(100.0, 100.0), w: 100.0, h: 80.0, view_c: P2::ZERO, view_h: 80.0, on: true });
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["SCALAVP", "1:50"]);
+    assert!(matches!(e.st.doc.get(id).unwrap().geom, Geom::Viewport { view_h, .. } if (view_h - 4000.0).abs() < 1e-9));
+}
+
 /// Disegno dimostrativo dei blocchi dinamici: `GBCAD_DEMO=file.dxf cargo test -p gbcad-cmd demo_blocchi -- --ignored`
 #[test]
 #[ignore]

@@ -9,6 +9,7 @@ mod panels;
 mod plotdlg;
 mod render;
 mod ribbon;
+mod settings;
 mod view3d;
 
 fn main() -> eframe::Result<()> {

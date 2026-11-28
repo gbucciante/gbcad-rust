@@ -155,11 +155,13 @@ pub struct Header {
     pub insunits: i32,
     pub pdmode: i32,
     pub pdsize: f64,
+    /// $LUPREC: decimali di coordinate e distanze
+    pub luprec: i32,
 }
 
 impl Default for Header {
     fn default() -> Self {
-        Header { ltscale: 1.0, textsize: 2.5, dimtxt: 2.5, insunits: 4, pdmode: 0, pdsize: 0.0 }
+        Header { ltscale: 1.0, textsize: 2.5, dimtxt: 2.5, insunits: 4, pdmode: 0, pdsize: 0.0, luprec: 4 }
     }
 }
 

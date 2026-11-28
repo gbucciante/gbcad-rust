@@ -50,6 +50,14 @@ pub struct App {
     plot_dlg: Option<crate::plotdlg::PlotDlg>,
     plot_tables: Option<(Vec<gbcad_plot::PenTable>, Option<usize>)>,
     pdf_dlg: Option<crate::pdfunder::PdfDlg>,
+    /// schermo pulito (Ctrl+0): senza barra multifunzione e pannelli
+    clean: bool,
+    /// comandi della barra di accesso rapido
+    qat: Vec<String>,
+    show_qat: bool,
+    qat_new: String,
+    /// finestra degli alias personali: copia in modifica, alias e comando nuovi, messaggio
+    alias_edit: Option<(Vec<(String, String)>, String, String, String)>,
     /// spazio modello attivo dentro una finestra di layout (layout, id della finestra)
     mspace: Option<(usize, EntityId)>,
     show_lisp: bool,
@@ -138,6 +146,11 @@ impl App {
             plot_dlg: None,
             plot_tables: None,
             pdf_dlg: None,
+            clean: false,
+            qat: crate::settings::load_qat(),
+            show_qat: false,
+            qat_new: String::new(),
+            alias_edit: None,
             mspace: None,
             show_lisp: false,
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
@@ -147,6 +160,7 @@ impl App {
             blk_mgr: Default::default(),
             blk_lib: Default::default(),
         };
+        app.eng.st.user_aliases = crate::settings::load_aliases();
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
             app.load(PathBuf::from(f));
@@ -546,8 +560,14 @@ impl App {
                 ViewRequest::Center(c, s) => self.set_view(View { c, s }),
             }
         }
+        if let Some(sp) = self.eng.st.space_request.take() {
+            self.switch_space(sp);
+        }
         if let Some(p) = self.eng.st.panel_request.take() {
             match p {
+                "cleanscreen" => self.clean = !self.clean,
+                "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
+                "qatcust" => self.show_qat = true,
                 "layers" => self.show_layers = true,
                 "props" => self.show_props = true,
                 "mspace" => {
@@ -705,6 +725,13 @@ impl App {
         if f2 {
             self.show_help = !self.show_help;
         }
+        if ctx.input(|i| i.key_pressed(Key::F12)) {
+            self.eng.st.modes.dyn_input = !self.eng.st.modes.dyn_input;
+            self.eng.st.msg(if self.eng.st.modes.dyn_input { "<Input dinamico attivato>" } else { "<Input dinamico disattivato>" });
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num0)) {
+            self.clean = !self.clean;
+        }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num1)) {
             self.show_props = !self.show_props;
         }
@@ -745,10 +772,34 @@ impl App {
                 if resp.on_hover_text("GB-CAD").clicked() {
                     go = Some("open");
                 }
-                for (id, tip) in [("new", "Nuovo (Ctrl+N)"), ("open", "Apri (Ctrl+O)"), ("save", "Salva (Ctrl+S)"), ("saveas", "Salva con nome"), ("plot", "Stampa"), ("undo", "Annulla (Ctrl+Z)"), ("redo", "Ripristina (Ctrl+Y)")] {
-                    if crate::ribbon::tool(ui, id, tip) {
-                        go = Some(id);
+                for id in self.qat.clone() {
+                    let tip = match id.as_str() {
+                        "new" => "Nuovo (Ctrl+N)".to_string(),
+                        "open" => "Apri (Ctrl+O)".to_string(),
+                        "save" => "Salva (Ctrl+S)".to_string(),
+                        "undo" => "Annulla (Ctrl+Z)".to_string(),
+                        "redo" => "Ripristina (Ctrl+Y)".to_string(),
+                        c => crate::settings::QAT_CHOICES.iter().find(|q| q.0 == c).map(|q| q.1.to_string()).unwrap_or_else(|| {
+                            let d = gbcad_cmd::alias::description(gbcad_cmd::alias::lookup(c).unwrap_or(c));
+                            if d.is_empty() { c.to_uppercase() } else { format!("{d} ({})", c.to_uppercase()) }
+                        }),
+                    };
+                    if crate::ribbon::tool(ui, &id, &tip) {
+                        // i nomi della barra sono 'static solo se sono comandi noti: gli altri passano dalla riga di comando
+                        match gbcad_cmd::alias::lookup(&id).or(["new", "open", "save", "saveas", "plot", "undo", "redo", "props", "zoomext"].into_iter().find(|x| *x == id)) {
+                            Some(c) => go = Some(c),
+                            None => self.run(&id),
+                        }
                     }
+                }
+                // freccia a tendina in fondo alla barra, come in AutoCAD
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 22.0), Sense::click());
+                let c = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(190) };
+                let m = r.center();
+                ui.painter().line_segment([egui::pos2(r.left() + 3.0, r.top() + 6.0), egui::pos2(r.right() - 3.0, r.top() + 6.0)], Stroke::new(1.0_f32, c));
+                ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(m.x - 4.0, m.y - 1.0), egui::pos2(m.x + 4.0, m.y - 1.0), egui::pos2(m.x, m.y + 4.0)], c, Stroke::NONE));
+                if resp.on_hover_text("Personalizza la barra di accesso rapido").clicked() {
+                    self.show_qat = !self.show_qat;
                 }
                 ui.separator();
                 ui.menu_button("File", |ui| {
@@ -1462,7 +1513,8 @@ impl App {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let p = self.eng.st.ucs.to_ucs(self.cursor_world);
-                ui.monospace(format!("{:>12.4}, {:>12.4}, 0.0000", p.x, p.y));
+                let pr = self.eng.st.doc.header.luprec.clamp(0, 8) as usize;
+                ui.monospace(format!("{:>12.pr$}, {:>12.pr$}, {:.pr$}", p.x, p.y, 0.0));
                 ui.separator();
                 let m = &mut self.eng.st.modes;
                 let tog = |ui: &mut egui::Ui, v: &mut bool, label: &str, tip: &str| {
@@ -1483,10 +1535,15 @@ impl App {
                 }
                 tog(ui, &mut m.osnap, "OSNAP", "Snap ad oggetto (F3) — clic destro per le impostazioni");
                 tog(ui, &mut m.lwt, "SPESSORI", "Mostra gli spessori di linea");
+                tog(ui, &mut m.dyn_input, "DIN", "Input dinamico (F12)");
                 if ui.small_button("⚙").on_hover_text("Impostazioni snap ad oggetto").clicked() {
                     self.show_osnap = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.selectable_label(self.clean, "⛶").on_hover_text("Schermo pulito (Ctrl+0)").clicked() {
+                        self.clean = !self.clean;
+                    }
+                    ui.separator();
                     ui.label(if self.eng.st.doc.space == Space::Model { "MODELLO" } else { "CARTA" });
                     ui.separator();
                     ui.label(format!("{} oggetti", self.eng.st.doc.ents().len()));
@@ -1515,6 +1572,141 @@ impl App {
                 }
             });
         });
+    }
+
+    /// Personalizza la barra di accesso rapido (il menu a tendina "▾" di AutoCAD).
+    fn qat_window(&mut self, ctx: &egui::Context) {
+        if !self.show_qat {
+            return;
+        }
+        let mut open = true;
+        let mut changed = false;
+        egui::Window::new("Personalizza barra di accesso rapido").open(&mut open).collapsible(false).resizable(false).default_pos(egui::pos2(260.0, 40.0)).show(ctx, |ui| {
+            for (id, label) in crate::settings::QAT_CHOICES {
+                let mut on = self.qat.iter().any(|q| q == id);
+                if ui.checkbox(&mut on, label).changed() {
+                    if on {
+                        self.qat.push(id.to_string());
+                    } else {
+                        self.qat.retain(|q| q != id);
+                    }
+                    changed = true;
+                }
+            }
+            let extra: Vec<String> = self.qat.iter().filter(|q| !crate::settings::QAT_CHOICES.iter().any(|c| c.0 == q.as_str())).cloned().collect();
+            if !extra.is_empty() {
+                ui.separator();
+                for q in extra {
+                    ui.horizontal(|ui| {
+                        ui.label(q.to_uppercase());
+                        if ui.small_button("Togli").clicked() {
+                            self.qat.retain(|x| *x != q);
+                            changed = true;
+                        }
+                    });
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Altri comandi:");
+                ui.add(egui::TextEdit::singleline(&mut self.qat_new).desired_width(110.0).hint_text("es. OFFSET"));
+                if ui.button("Aggiungi").clicked() {
+                    let c = self.qat_new.trim().to_lowercase();
+                    match gbcad_cmd::alias::lookup(&c) {
+                        Some(name) if !self.qat.iter().any(|q| q == name) => {
+                            self.qat.push(name.to_string());
+                            self.qat_new.clear();
+                            changed = true;
+                        }
+                        Some(_) => self.qat_new.clear(),
+                        None => self.eng.st.msg(format!("Comando sconosciuto \"{}\".", self.qat_new.trim())),
+                    }
+                }
+            });
+            if ui.button("Ripristina la barra di partenza").clicked() {
+                self.qat = crate::settings::QAT_DEFAULT.iter().map(|s| s.to_string()).collect();
+                changed = true;
+            }
+        });
+        if changed {
+            if let Err(e) = crate::settings::save_qat(&self.qat) {
+                self.eng.st.msg(format!("Barra non salvata: {e}"));
+            }
+        }
+        if !open {
+            self.show_qat = false;
+        }
+    }
+
+    /// ALIASEDIT: alias personali, salvati in gbcad.pgp.
+    fn alias_window(&mut self, ctx: &egui::Context) {
+        let Some((list, na, nc, msg)) = &mut self.alias_edit else { return };
+        let mut open = true;
+        let (mut save, mut cancel) = (false, false);
+        egui::Window::new("Alias personali dei comandi").open(&mut open).collapsible(false).resizable(false).default_width(420.0).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(egui::RichText::new("Valgono prima di quelli del programma, come il file acad.pgp di AutoCAD.").color(Color32::from_gray(190)));
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                egui::Grid::new("alg").num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Alias").strong());
+                    ui.label(egui::RichText::new("Comando").strong());
+                    ui.label("");
+                    ui.end_row();
+                    let mut del = None;
+                    for (i, (a, c)) in list.iter().enumerate() {
+                        ui.label(egui::RichText::new(a).monospace().color(Color32::from_gray(230)));
+                        let ok = gbcad_cmd::alias::lookup(c).is_some();
+                        ui.label(if ok { egui::RichText::new(c.to_uppercase()).color(Color32::from_gray(230)) } else { egui::RichText::new(format!("{} (sconosciuto)", c.to_uppercase())).color(Color32::from_rgb(240, 150, 110)) });
+                        if ui.small_button("Elimina").clicked() {
+                            del = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                    if let Some(i) = del {
+                        list.remove(i);
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(na).desired_width(70.0).hint_text("alias"));
+                ui.label("=");
+                ui.add(egui::TextEdit::singleline(nc).desired_width(140.0).hint_text("comando"));
+                if ui.button("Aggiungi").clicked() {
+                    let a = na.trim().to_uppercase();
+                    let c = nc.trim().trim_start_matches('*').to_string();
+                    if a.is_empty() || a.contains(char::is_whitespace) || c.is_empty() {
+                        *msg = "Scrivere un alias senza spazi e il comando.".into();
+                    } else if gbcad_cmd::alias::lookup(&c).is_none() {
+                        *msg = format!("Il comando «{c}» non esiste.");
+                    } else {
+                        list.retain(|(x, _)| *x != a);
+                        list.push((a, c));
+                        na.clear();
+                        nc.clear();
+                        msg.clear();
+                    }
+                }
+            });
+            if !msg.is_empty() {
+                ui.colored_label(Color32::from_rgb(240, 150, 110), msg.as_str());
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                save = ui.button("  Salva  ").clicked();
+                cancel = ui.button("Annulla").clicked();
+            });
+        });
+        if save {
+            let l = list.clone();
+            match crate::settings::save_aliases(&l) {
+                Ok(p) => self.eng.st.msg(format!("{} alias personali salvati in {}.", l.len(), p.display())),
+                Err(e) => self.eng.st.msg(format!("Alias in uso ma non salvati: {e}")),
+            }
+            self.eng.st.user_aliases = l;
+        }
+        if save || cancel || !open {
+            self.alias_edit = None;
+        }
     }
 
     fn switch_space(&mut self, s: Space) {
@@ -1905,12 +2097,21 @@ impl App {
                     render::draw_snap_marker(&painter, at, sh.kind);
                     painter.text(at + egui::vec2(12.0, 14.0), egui::Align2::LEFT_TOP, sh.kind.label(), FontId::proportional(12.0), Color32::from_rgb(255, 230, 120));
                 }
-                // input dinamico: prompt, distanza e angolo vicino al cursore
-                if !self.eng.is_idle() {
-                    let mut t = self.eng.st.prompt.text.trim_end_matches(':').to_string();
-                    if let Some(b) = self.eng.st.prompt.base {
+                // input dinamico (F12): prompt, distanza e angolo, e quello che si sta scrivendo, vicino al cursore
+                if self.eng.st.modes.dyn_input && self.grip.is_none() {
+                    let pr = self.eng.st.doc.header.luprec.clamp(0, 8) as usize;
+                    let mut t = if self.eng.is_idle() {
+                        let u = self.eng.st.ucs.to_ucs(eff);
+                        format!("{:.pr$}, {:.pr$}", u.x, u.y)
+                    } else {
+                        self.eng.st.prompt.text.trim_end_matches(':').to_string()
+                    };
+                    if let (false, Some(b)) = (self.eng.is_idle(), self.eng.st.prompt.base) {
                         let d = eff - b;
-                        t = format!("{t}\n{:.4} < {:.1}°", d.len(), geom::deg(geom::norm_ang(d.angle())));
+                        t = format!("{t}\n{:.pr$} < {:.1}°", d.len(), geom::deg(geom::norm_ang(d.angle())));
+                    }
+                    if !self.cmd_input.is_empty() {
+                        t = if self.eng.is_idle() { format!("{}|", self.cmd_input) } else { format!("{t}\n> {}|", self.cmd_input) };
                     }
                     let gal = painter.layout_no_wrap(t, FontId::proportional(12.0), Color32::from_gray(20));
                     let tp = h + egui::vec2(18.0, 18.0);
@@ -2062,11 +2263,13 @@ impl eframe::App for App {
         }
         self.keys(ctx);
         self.menu(ctx);
-        self.toolbar(ctx);
+        if !self.clean {
+            self.toolbar(ctx);
+        }
         self.status_bar(ctx);
         self.tabs(ctx);
         self.command_line(ctx);
-        if self.show_layers || self.show_props {
+        if (self.show_layers || self.show_props) && !self.clean {
             egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.show_props {
@@ -2118,6 +2321,8 @@ impl eframe::App for App {
                 None => {}
             }
         }
+        self.qat_window(ctx);
+        self.alias_window(ctx);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
         crate::blockpanels::manager_window(ctx, &mut self.blk_mgr, &mut self.eng);
         crate::blockpanels::library_window(ctx, &mut self.blk_lib, &mut self.eng);

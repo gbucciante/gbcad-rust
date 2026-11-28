@@ -1,0 +1,108 @@
+//! Impostazioni dell'utente che restano fra una sessione e l'altra, nella cartella di configurazione
+//! (Windows: %APPDATA%\GB-CAD, altrove: $XDG_CONFIG_HOME/gbcad o ~/.config/gbcad):
+//! - `gbcad.pgp`: alias personali nel formato di acad.pgp ("ALIAS, *COMANDO");
+//! - `barra-rapida.txt`: i comandi della barra di accesso rapido, uno per riga.
+
+use std::path::PathBuf;
+
+/// La barra di accesso rapido di partenza, come quella di AutoCAD.
+pub const QAT_DEFAULT: [&str; 7] = ["new", "open", "save", "saveas", "plot", "undo", "redo"];
+
+/// Comandi proposti nel menu della barra di accesso rapido (come le voci spuntabili di AutoCAD).
+pub const QAT_CHOICES: [(&str, &str); 14] = [
+    ("new", "Nuovo"),
+    ("open", "Apri"),
+    ("save", "Salva"),
+    ("saveas", "Salva con nome"),
+    ("plot", "Stampa"),
+    ("undo", "Annulla"),
+    ("redo", "Ripristina"),
+    ("matchprop", "Corrispondenza proprietà"),
+    ("layer", "Gestione proprietà layer"),
+    ("props", "Proprietà"),
+    ("zoomext", "Zoom estensioni"),
+    ("regen", "Rigenera"),
+    ("qselect", "Selezione rapida"),
+    ("dist", "Distanza"),
+];
+
+pub fn config_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("GBCAD_CONFIG").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(windows) {
+        return std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("GB-CAD"));
+    }
+    if let Some(d) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d).join("gbcad"));
+    }
+    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("gbcad"))
+}
+
+/// Legge un file .pgp: righe "ALIAS, *COMANDO", con ; per i commenti.
+pub fn parse_pgp(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = vec![];
+    for l in text.lines() {
+        let l = l.split(';').next().unwrap_or("").trim();
+        let Some((a, c)) = l.split_once(',') else { continue };
+        let a = a.trim().to_uppercase();
+        let c = c.trim().trim_start_matches('*').trim().to_string();
+        if a.is_empty() || c.is_empty() || a.contains(char::is_whitespace) {
+            continue;
+        }
+        out.retain(|(x, _)| *x != a);
+        out.push((a, c));
+    }
+    out
+}
+
+pub fn format_pgp(list: &[(String, String)]) -> String {
+    let mut s = String::from(";  Alias personali di GB-CAD (stesso formato di acad.pgp).\n;  <alias>,*<comando>\n\n");
+    for (a, c) in list {
+        s.push_str(&format!("{a},\t*{}\n", c.to_uppercase()));
+    }
+    s
+}
+
+fn read(name: &str) -> Option<String> {
+    std::fs::read_to_string(config_dir()?.join(name)).ok()
+}
+
+fn write(name: &str, text: &str) -> Result<PathBuf, String> {
+    let d = config_dir().ok_or("cartella di configurazione non trovata")?;
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    let p = d.join(name);
+    std::fs::write(&p, text).map_err(|e| e.to_string())?;
+    Ok(p)
+}
+
+pub fn load_aliases() -> Vec<(String, String)> {
+    read("gbcad.pgp").map(|t| parse_pgp(&t)).unwrap_or_default()
+}
+
+pub fn save_aliases(list: &[(String, String)]) -> Result<PathBuf, String> {
+    write("gbcad.pgp", &format_pgp(list))
+}
+
+pub fn load_qat() -> Vec<String> {
+    match read("barra-rapida.txt") {
+        Some(t) => t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';')).map(String::from).collect(),
+        None => QAT_DEFAULT.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+pub fn save_qat(list: &[String]) -> Result<PathBuf, String> {
+    write("barra-rapida.txt", &(list.join("\n") + "\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pgp() {
+        let l = parse_pgp("; commento\nPP, *PLINE\nq,*QSAVE ; salva\nnon valido\nPP, *POLYGON\n");
+        assert_eq!(l, vec![("Q".to_string(), "QSAVE".to_string()), ("PP".to_string(), "POLYGON".to_string())]);
+        assert_eq!(parse_pgp(&format_pgp(&l)), l);
+    }
+}

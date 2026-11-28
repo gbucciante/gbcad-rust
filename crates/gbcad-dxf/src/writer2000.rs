@@ -627,7 +627,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     var(&mut hd, "$LUNITS");
     hd.p(70, 2);
     var(&mut hd, "$LUPREC");
-    hd.p(70, 4);
+    hd.p(70, doc.header.luprec);
     var(&mut hd, "$MEASUREMENT");
     hd.p(70, 1);
     var(&mut hd, "$INSUNITS");

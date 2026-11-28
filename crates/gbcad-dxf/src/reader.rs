@@ -209,6 +209,7 @@ fn read_header(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                 "$USERR5" => doc.anno_scale = v.parse::<f64>().ok().filter(|x| *x > 0.0).unwrap_or(1.0),
                 "$DIMTXT" => doc.header.dimtxt = v.parse().unwrap_or(2.5),
                 "$INSUNITS" => doc.header.insunits = v.parse().unwrap_or(4),
+                "$LUPREC" => doc.header.luprec = v.trim().parse().unwrap_or(4),
                 "$PDMODE" => doc.header.pdmode = v.parse().unwrap_or(0),
                 "$PDSIZE" => doc.header.pdsize = v.parse().unwrap_or(0.0),
                 "$CLAYER" => doc.current_layer = v.to_string(),

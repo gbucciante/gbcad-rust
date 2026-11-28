@@ -18,6 +18,7 @@ mod textools;
 pub mod blocks;
 pub mod terrain;
 pub mod files;
+pub mod uicmds;
 mod lisp;
 mod lispdxf;
 mod misc;
@@ -137,11 +138,13 @@ pub struct Modes {
     pub snap: bool,
     pub snap_spacing: f64,
     pub lwt: bool,
+    /// input dinamico (F12): richiesta e valori vicino al cursore
+    pub dyn_input: bool,
 }
 
 impl Default for Modes {
     fn default() -> Self {
-        Modes { ortho: false, polar: true, polar_inc: 45.0, osnap: true, snap_modes: SnapModes::default(), grid: true, grid_spacing: 10.0, snap: false, snap_spacing: 10.0, lwt: false }
+        Modes { ortho: false, polar: true, polar_inc: 45.0, osnap: true, snap_modes: SnapModes::default(), grid: true, grid_spacing: 10.0, snap: false, snap_spacing: 10.0, lwt: false, dyn_input: true }
     }
 }
 
@@ -251,6 +254,10 @@ pub struct State {
     pub chain: Option<&'static str>,
     /// (comando, argomenti) in attesa del file di testo chiesto con FileRequest::TextFile
     pub text_target: Option<(&'static str, Vec<String>)>,
+    /// MODELLO/LAYOUT: spazio da aprire (lo fa l'interfaccia, che tiene le viste)
+    pub space_request: Option<Space>,
+    /// alias personali (come acad.pgp): ALIAS → comando o alias
+    pub user_aliases: Vec<(String, String)>,
 }
 
 impl State {
@@ -348,6 +355,8 @@ impl Engine {
                 active_vp: None,
                 chain: None,
                 text_target: None,
+                space_request: None,
+                user_aliases: Vec::new(),
             },
             active: None,
             last_cmd: None,
@@ -388,6 +397,13 @@ impl Engine {
 
     /// Avvia un comando per nome interno o alias.
     pub fn run(&mut self, typed: &str) {
+        // gli alias personali valgono prima di quelli del programma
+        let up = typed.trim().trim_start_matches('_').to_uppercase();
+        if let Some((_, to)) = self.st.user_aliases.iter().find(|(a, _)| *a == up).cloned() {
+            if !to.eq_ignore_ascii_case(&up) {
+                return self.run(&to);
+            }
+        }
         if alias::lookup(typed).is_none() && self.lisp_has_command(typed) {
             self.cancel_quiet();
             self.lisp_run_command(typed);
@@ -413,7 +429,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
