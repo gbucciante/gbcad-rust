@@ -1,0 +1,221 @@
+//! Stampa: il disegno (modello adattato al foglio, oppure un layout con le sue finestre) diventa un
+//! elenco di primitive in millimetri sul foglio, che si scrive in PDF vettoriale o in SVG.
+//! Come in AutoCAD: il colore 7 si stampa nero, gli spessori di linea si rispettano, la stampa
+//! "monochrome" rende tutto nero, le finestre ritagliano il modello.
+
+use gbcad_core::modify;
+use gbcad_core::*;
+
+mod pdf;
+mod svg;
+
+pub use pdf::write_pdf;
+pub use svg::write_svg;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Prim {
+    /// spezzata: punti in mm, colore, spessore in mm
+    Stroke { pts: Vec<P2>, rgb: [u8; 3], width: f64 },
+    /// riempimento pari/dispari di uno o più contorni
+    Fill { loops: Vec<Vec<P2>>, rgb: [u8; 3] },
+    /// testo: inizio della linea di base, altezza, rotazione, fattore di larghezza
+    Text { p: P2, height: f64, rot: f64, wf: f64, text: String, rgb: [u8; 3] },
+    /// inizio e fine di un ritaglio rettangolare (finestre dei layout)
+    ClipBegin { min: P2, max: P2 },
+    ClipEnd,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Area {
+    /// lo spazio modello adattato al foglio (Estensioni)
+    ModelExtents,
+    /// un layout, con le sue finestre
+    Layout(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlotSettings {
+    pub area: Area,
+    /// foglio in mm (per i layout si usa quello del layout)
+    pub paper_w: f64,
+    pub paper_h: f64,
+    /// scala del modello (unità di disegno per mm di carta); None = adatta al foglio
+    pub scale: Option<f64>,
+    pub monochrome: bool,
+    pub lineweights: bool,
+    pub margin: f64,
+}
+
+impl Default for PlotSettings {
+    fn default() -> Self {
+        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0 }
+    }
+}
+
+pub struct Sheet {
+    pub w: f64,
+    pub h: f64,
+    pub prims: Vec<Prim>,
+}
+
+fn plot_rgb(doc: &Document, e: &Entity, s: &PlotSettings) -> [u8; 3] {
+    if s.monochrome {
+        return [0, 0, 0];
+    }
+    let c = doc.rgb_of(e);
+    // il bianco/nero (colore 7) si stampa nero, come il colore "foreground" di AutoCAD
+    if c == [255, 255, 255] {
+        [0, 0, 0]
+    } else {
+        c
+    }
+}
+
+/// Aggiunge le primitive di un'entità, trasformata dalla matrice `m` (disegno → mm sul foglio).
+fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &PlotSettings, lt_k: f64) {
+    let mut flat = Vec::new();
+    doc.flatten(e, &mut flat, 0);
+    for f in flat {
+        if !doc.is_visible(&f) || doc.entity_layer(&f).map(|l| !l.plot).unwrap_or(false) {
+            continue;
+        }
+        let rgb = plot_rgb(doc, &f, s);
+        let width = if s.lineweights { doc.lineweight_mm(&f) } else { 0.18 };
+        match &f.geom {
+            Geom::Viewport { .. } => {}
+            Geom::MText { .. } => {
+                if let Some(parts) = modify::explode(doc, &f) {
+                    for p in parts {
+                        add_entity(out, doc, &p, m, s, lt_k);
+                    }
+                }
+            }
+            g @ Geom::Text { value, width_factor, .. } => {
+                let tg = g.transformed(m);
+                if let (Geom::Text { height, rot, .. }, Some(fr)) = (&tg, tess::text_frame(&tg)) {
+                    out.push(Prim::Text { p: fr[0], height: *height, rot: *rot, wf: *width_factor, text: value.clone(), rgb });
+                }
+            }
+            Geom::Solid { pts } => {
+                let q: Vec<P2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|p| m.apply(*p)).collect();
+                out.push(Prim::Fill { loops: vec![q], rgb });
+            }
+            g @ Geom::Hatch { .. } => {
+                let tg = g.transformed(m);
+                if let Geom::Hatch { loops, solid, lines, .. } = &tg {
+                    let polys = hatch::loop_polys(loops, 0.02);
+                    if *solid {
+                        out.push(Prim::Fill { loops: polys, rgb });
+                    } else if let Some(segs) = hatch::hatch_segments(&polys, lines, 0.1, 50_000) {
+                        for (a, b) in segs {
+                            out.push(Prim::Stroke { pts: vec![a, b], rgb, width: width.min(0.25) });
+                        }
+                    }
+                }
+            }
+            g => {
+                let pattern: Vec<f64> = doc.pattern_of(&f).iter().map(|v| v * lt_k).collect();
+                let k = m.scale_factor();
+                let wide = matches!(g, Geom::Polyline { width, .. } if *width > 0.0);
+                let pw = if let Geom::Polyline { width: pw, .. } = g { pw * k } else { 0.0 };
+                for pl in tess::tessellate(g, 0.02 / k.max(1e-12)) {
+                    let pts: Vec<P2> = pl.iter().map(|p| m.apply(*p)).collect();
+                    for piece in pattern::apply_pattern(&pts, &pattern, 0.3) {
+                        if piece.len() >= 2 {
+                            out.push(Prim::Stroke { pts: piece, rgb, width: if wide { pw.max(width) } else { width } });
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Prepara il foglio da stampare.
+pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
+    let mut prims = Vec::new();
+    match s.area {
+        Area::ModelExtents => {
+            let bb = doc.extents(Space::Model);
+            let (w, h) = (s.paper_w, s.paper_h);
+            if bb.is_empty() {
+                return Sheet { w, h, prims };
+            }
+            let aw = (w - 2.0 * s.margin).max(1.0);
+            let ah = (h - 2.0 * s.margin).max(1.0);
+            // mm di carta per unità di disegno
+            let k = match s.scale {
+                Some(sc) if sc > 0.0 => 1.0 / sc,
+                _ => (aw / bb.width().max(1e-9)).min(ah / bb.height().max(1e-9)),
+            };
+            let m = Affine::translate(p2(w / 2.0, h / 2.0)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-bb.center()));
+            for e in &doc.model {
+                add_entity(&mut prims, doc, e, &m, s, k * doc.header.ltscale.max(1e-9) / doc.header.ltscale.max(1e-9));
+            }
+            Sheet { w, h, prims }
+        }
+        Area::Layout(i) => {
+            let Some(l) = doc.layouts.get(i) else { return Sheet { w: s.paper_w, h: s.paper_h, prims } };
+            let id = Affine::IDENTITY;
+            for e in &l.entities {
+                if let Geom::Viewport { c, w, h, view_c, view_h, on } = &e.geom {
+                    if !*on || *view_h <= 0.0 {
+                        continue;
+                    }
+                    let k = h / view_h;
+                    let m = Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
+                    prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
+                    // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
+                    for me in &doc.model {
+                        add_entity(&mut prims, doc, me, &m, s, 1.0);
+                    }
+                    prims.push(Prim::ClipEnd);
+                    // il bordo della finestra, se il suo layer si stampa
+                    let lay = doc.entity_layer(e);
+                    if lay.map(|l| l.plot && l.visible()).unwrap_or(true) {
+                        let (a, b) = (*c - p2(w / 2.0, h / 2.0), *c + p2(w / 2.0, h / 2.0));
+                        prims.push(Prim::Stroke { pts: vec![a, p2(b.x, a.y), b, p2(a.x, b.y), a], rgb: plot_rgb(doc, e, s), width: if s.lineweights { doc.lineweight_mm(e) } else { 0.18 } });
+                    }
+                } else {
+                    add_entity(&mut prims, doc, e, &id, s, 1.0);
+                }
+            }
+            Sheet { w: l.paper_w, h: l.paper_h, prims }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plot_model_and_layout_to_pdf_and_svg() {
+        let mut d = Document::new();
+        d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(1000.0, 500.0) });
+        d.add(Geom::text(p2(10.0, 10.0), 50.0, "Pianta 1:100 Ø ±"));
+        d.add(hatch::make_hatch(vec![vec![Vertex { p: p2(0.0, 0.0), bulge: 0.0 }, Vertex { p: p2(200.0, 0.0), bulge: 0.0 }, Vertex { p: p2(200.0, 200.0), bulge: 0.0 }]], "SOLID", 1.0, 0.0));
+        let sh = plot(&d, &PlotSettings::default());
+        assert!(sh.prims.iter().any(|p| matches!(p, Prim::Text { .. })));
+        assert!(sh.prims.iter().any(|p| matches!(p, Prim::Fill { .. })));
+        // tutto dentro il foglio coi margini
+        for p in &sh.prims {
+            if let Prim::Stroke { pts, .. } = p {
+                for q in pts {
+                    assert!(q.x >= 9.9 && q.x <= 410.1 && q.y >= 9.9 && q.y <= 287.1, "{q:?}");
+                }
+            }
+        }
+        let pdf = write_pdf(&sh);
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        assert!(pdf.ends_with(b"%%EOF\n"));
+        let svg = write_svg(&sh);
+        assert!(svg.contains("<svg") && svg.contains("Pianta"));
+        // layout con finestra in scala
+        d.space = Space::Layout(0);
+        d.add(Geom::Viewport { c: p2(200.0, 150.0), w: 300.0, h: 200.0, view_c: p2(500.0, 250.0), view_h: 2000.0, on: true });
+        let sh = plot(&d, &PlotSettings { area: Area::Layout(0), ..Default::default() });
+        assert!(sh.prims.iter().any(|p| matches!(p, Prim::ClipBegin { .. })));
+        assert_eq!(sh.w, 420.0);
+    }
+}

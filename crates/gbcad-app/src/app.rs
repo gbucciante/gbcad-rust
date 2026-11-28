@@ -1,0 +1,1576 @@
+//! Finestra principale: menu, barre, area di disegno, riga di comando, schede Modello/Layout, barra di stato.
+
+use crate::panels;
+use crate::render::{self, View};
+use eframe::egui::{self, Color32, CursorIcon, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke};
+use gbcad_cmd::{alias, Engine, FileRequest, ViewRequest, Want};
+use gbcad_core::snap::SnapHit;
+use gbcad_core::*;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::Instant;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pending {
+    New,
+    Open,
+    Quit,
+}
+
+pub struct App {
+    pub eng: Engine,
+    views: HashMap<Space, View>,
+    view_prev: Vec<(Space, View)>,
+    last_wheel_push: Option<Instant>,
+    cmd_input: String,
+    cmd_hist: Vec<String>,
+    hist_idx: Option<usize>,
+    file: Option<PathBuf>,
+    box_start: Option<(P2, Pos2)>,
+    grip: Option<(EntityId, usize)>,
+    canvas: Rect,
+    fit_pending: bool,
+    confirm: Option<Pending>,
+    allow_close: bool,
+    pub show_layers: bool,
+    pub show_props: bool,
+    pub show_osnap: bool,
+    pub show_help: bool,
+    cursor_world: P2,
+    snap_hit: Option<SnapHit>,
+    last_title: String,
+    cmd_height: f32,
+    tab: crate::ribbon::Tab,
+    save_r12: bool,
+    show_dimstyle: bool,
+    show_textstyle: bool,
+    ds_sel: String,
+    ts_sel: String,
+    text_buf: Option<String>,
+    plot_dlg: Option<crate::plotdlg::PlotDlg>,
+    /// spazio modello attivo dentro una finestra di layout (layout, id della finestra)
+    mspace: Option<(usize, EntityId)>,
+    show_lisp: bool,
+    lisp_buf: String,
+}
+
+const CMD_ID: &str = "gbcad_cmdline";
+
+/// Vero se il testo è un'espressione LISP con parentesi (o virgolette) ancora aperte.
+fn lisp_unbalanced(s: &str) -> bool {
+    let t = s.trim_start();
+    if !(t.starts_with('(') || t.starts_with('!')) {
+        return false;
+    }
+    let (mut depth, mut in_str, mut esc) = (0i32, false, false);
+    for c in t.chars() {
+        if in_str {
+            match c {
+                _ if esc => esc = false,
+                '\\' => esc = true,
+                '"' => in_str = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    depth > 0 || in_str
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, file: Option<String>) -> Self {
+        // tema scuro con i grigi-blu dell'interfaccia di AutoCAD
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = Color32::from_rgb(44, 51, 63);
+        v.window_fill = Color32::from_rgb(52, 60, 73);
+        v.extreme_bg_color = Color32::from_rgb(33, 40, 48);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(62, 72, 88);
+        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 72, 88);
+        v.widgets.hovered.weak_bg_fill = crate::ribbon::HOVER;
+        v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
+        cc.egui_ctx.set_visuals(v);
+        let mut app = App {
+            eng: Engine::new(),
+            views: HashMap::new(),
+            view_prev: Vec::new(),
+            last_wheel_push: None,
+            cmd_input: String::new(),
+            cmd_hist: Vec::new(),
+            hist_idx: None,
+            file: None,
+            box_start: None,
+            grip: None,
+            canvas: Rect::NOTHING,
+            fit_pending: false,
+            confirm: None,
+            allow_close: false,
+            show_layers: false,
+            show_props: false,
+            show_osnap: false,
+            show_help: false,
+            cursor_world: P2::ZERO,
+            snap_hit: None,
+            last_title: String::new(),
+            cmd_height: 112.0,
+            tab: crate::ribbon::Tab::Home,
+            save_r12: false,
+            show_dimstyle: false,
+            show_textstyle: false,
+            ds_sel: String::new(),
+            ts_sel: String::new(),
+            text_buf: None,
+            plot_dlg: None,
+            mspace: None,
+            show_lisp: false,
+            lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
+        };
+        app.eng.st.doc.layouts[0].entities.clear();
+        if let Some(f) = file {
+            app.load(PathBuf::from(f));
+        } else {
+            gbcad_dxf_default_viewport(&mut app.eng.st.doc);
+        }
+        app
+    }
+
+    /// Lo spazio che si vede: con MSPAZIO attivo è il layout, anche se si lavora nel modello.
+    fn space(&self) -> Space {
+        match self.mspace {
+            Some((i, _)) => Space::Layout(i),
+            None => self.eng.st.doc.space,
+        }
+    }
+
+    /// Matrice modello → carta della finestra attiva e il suo rettangolo sul foglio.
+    fn vp_affine(&self) -> Option<(Affine, P2, P2)> {
+        let (i, id) = self.mspace?;
+        let e = self.eng.st.doc.layouts.get(i)?.entities.iter().find(|e| e.id == id)?;
+        let Geom::Viewport { c, w, h, view_c, view_h, .. } = &e.geom else { return None };
+        let k = h / view_h.max(1e-12);
+        Some((Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c)), *c - P2::new(w / 2.0, h / 2.0), *c + P2::new(w / 2.0, h / 2.0)))
+    }
+
+    fn enter_mspace(&mut self, layout: usize, vp: EntityId) {
+        self.eng.cancel();
+        self.eng.st.sel.clear();
+        self.mspace = Some((layout, vp));
+        self.eng.st.doc.space = Space::Model;
+        self.eng.st.msg("MSPAZIO: si lavora nel modello dentro la finestra (doppio clic fuori per tornare alla carta).");
+    }
+
+    fn exit_mspace(&mut self) {
+        if let Some((i, _)) = self.mspace.take() {
+            self.eng.cancel();
+            self.eng.st.sel.clear();
+            self.eng.st.doc.space = Space::Layout(i);
+        }
+    }
+
+    /// Zoom (fattore > 1 = avvicina) e pan della finestra attiva, in coordinate di carta.
+    fn vp_zoom_pan(&mut self, at_paper: Option<P2>, factor: f64, pan_paper: P2) {
+        let Some((i, id)) = self.mspace else { return };
+        if let Some(e) = self.eng.st.doc.layouts[i].entities.iter_mut().find(|e| e.id == id) {
+            if let Geom::Viewport { c, h, view_c, view_h, .. } = &mut e.geom {
+                let k = *h / view_h.max(1e-12);
+                if let Some(p) = at_paper {
+                    let q = *view_c + (p - *c) / k;
+                    *view_h /= factor;
+                    let k2 = *h / view_h.max(1e-12);
+                    *view_c = q - (p - *c) / k2;
+                }
+                let k = *h / view_h.max(1e-12);
+                *view_c = *view_c - pan_paper / k;
+            }
+        }
+    }
+
+    fn view(&self) -> View {
+        let s = self.space();
+        self.views.get(&s).copied().unwrap_or_else(|| match s {
+            Space::Model => View { c: P2::new(210.0, 148.5), s: 2.0 },
+            Space::Layout(i) => {
+                let l = &self.eng.st.doc.layouts[i.min(self.eng.st.doc.layouts.len() - 1)];
+                View { c: P2::new(l.paper_w / 2.0, l.paper_h / 2.0), s: 2.0 }
+            }
+        })
+    }
+
+    fn set_view(&mut self, v: View) {
+        let s = self.space();
+        self.views.insert(s, v);
+    }
+
+    fn push_view(&mut self) {
+        let v = self.view();
+        self.view_prev.push((self.space(), v));
+        if self.view_prev.len() > 50 {
+            self.view_prev.remove(0);
+        }
+    }
+
+    fn zoom_extents(&mut self) {
+        if let Some((i, id)) = self.mspace {
+            let bb = self.eng.st.doc.extents(Space::Model);
+            if let Some(e) = self.eng.st.doc.layouts[i].entities.iter_mut().find(|e| e.id == id) {
+                if let (Geom::Viewport { w, h, view_c, view_h, .. }, false) = (&mut e.geom, bb.is_empty()) {
+                    *view_c = bb.center();
+                    *view_h = (bb.height().max(bb.width() * *h / w.max(1e-9)) * 1.05).max(1e-6);
+                }
+            }
+            return;
+        }
+        self.push_view();
+        let mut v = self.view();
+        let bb = match self.space() {
+            Space::Model => self.eng.st.doc.extents(Space::Model),
+            Space::Layout(i) => {
+                let l = &self.eng.st.doc.layouts[i];
+                let mut b = BBox::from_pts(P2::ZERO, P2::new(l.paper_w, l.paper_h));
+                b.union(&self.eng.st.doc.extents(Space::Layout(i)));
+                b
+            }
+        };
+        if bb.is_empty() {
+            return;
+        }
+        let bb = if bb.width() < 1e-9 && bb.height() < 1e-9 { bb.inflate(10.0) } else { bb };
+        v.fit(&bb, self.canvas);
+        self.set_view(v);
+    }
+
+    fn title(&self) -> String {
+        let name = self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into());
+        format!("GB-CAD — {}{}", name, if self.eng.st.modified { " *" } else { "" })
+    }
+
+    /* ---------------- file ---------------- */
+
+    fn load_lisp(&mut self, path: &std::path::Path) {
+        match std::fs::read(path) {
+            Ok(b) => {
+                let text = String::from_utf8(b.clone()).unwrap_or_else(|_| b.iter().map(|&c| c as char).collect());
+                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                self.eng.lisp_load(&name, &text);
+            }
+            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+        }
+    }
+
+    fn load(&mut self, path: PathBuf) {
+        let is_dwg = path.extension().map(|e| e.eq_ignore_ascii_case("dwg")).unwrap_or(false);
+        let data = if is_dwg {
+            self.eng.st.msg(format!("Conversione DWG con {}…", crate::dwg::available().unwrap_or_else(|| "convertitore esterno".into())));
+            crate::dwg::dwg_to_dxf(&path).map_err(|e| std::io::Error::other(e))
+        } else {
+            std::fs::read(&path)
+        };
+        match data {
+            Ok(bytes) => match gbcad_dxf::read_dxf_bytes(&bytes) {
+                Ok((doc, rep)) => {
+                    let n = rep.entities;
+                    self.eng.set_document(doc);
+                    self.eng.st.msg(format!("Aperto {} ({}): {} oggetti.", path.display(), if rep.version.is_empty() { "DXF".into() } else { rep.version.clone() }, n));
+                    if !rep.skipped.is_empty() {
+                        let s: Vec<String> = rep.skipped.iter().map(|(k, v)| format!("{k} ×{v}")).collect();
+                        self.eng.st.msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
+                    }
+                    self.file = Some(path);
+                    self.views.clear();
+                    self.view_prev.clear();
+                    self.fit_pending = true;
+                }
+                Err(e) => self.eng.st.msg(format!("Impossibile aprire il file: {e}")),
+            },
+            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+        }
+    }
+
+    fn save_to(&mut self, path: PathBuf) {
+        let path = if path.extension().is_none() { path.with_extension("dxf") } else { path };
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let r12 = self.save_r12;
+        let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
+        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
+        let fmt = if ext == "dwg" { "DWG" } else if r12 { "DXF R12" } else { "DXF 2000" };
+        match res {
+            Ok(_) => {
+                self.eng.st.msg(format!("Salvato {} ({fmt}).", path.display()));
+                self.eng.st.modified = false;
+                self.file = Some(path);
+            }
+            Err(e) => self.eng.st.msg(format!("Errore di scrittura: {e}")),
+        }
+    }
+
+    fn save(&mut self, force_ask: bool) -> bool {
+        let target = if force_ask || self.file.is_none() {
+            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (convertitore esterno)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
+        } else {
+            self.file.clone()
+        };
+        match target {
+            Some(p) => {
+                self.save_to(p);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn do_pending(&mut self, ctx: &egui::Context, p: Pending) {
+        match p {
+            Pending::New => {
+                let mut d = Document::new();
+                d.layouts[0].entities.clear();
+                gbcad_dxf_default_viewport(&mut d);
+                self.eng.set_document(d);
+                self.file = None;
+                self.views.clear();
+                self.eng.st.msg("Nuovo disegno.");
+            }
+            Pending::Open => {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Disegni", &["dxf", "DXF", "dwg", "DWG"]).pick_file() {
+                    self.load(path);
+                }
+            }
+            Pending::Quit => {
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    fn request(&mut self, ctx: &egui::Context, p: Pending) {
+        if self.eng.st.modified {
+            self.confirm = Some(p);
+        } else {
+            self.do_pending(ctx, p);
+        }
+    }
+
+    fn handle_requests(&mut self, ctx: &egui::Context) {
+        if let Some(r) = self.eng.st.file_request.take() {
+            match r {
+                FileRequest::New => self.request(ctx, Pending::New),
+                FileRequest::Open => self.request(ctx, Pending::Open),
+                FileRequest::Save => {
+                    self.save(false);
+                }
+                FileRequest::SaveAs => {
+                    self.save(true);
+                }
+                FileRequest::Quit => self.request(ctx, Pending::Quit),
+                FileRequest::Plot(f) => self.plot_dlg = Some(crate::plotdlg::PlotDlg::new(f, self.space())),
+                FileRequest::AppLoad => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).add_filter("Tutti i file", &["*"]).set_title("Carica applicazioni").pick_file() {
+                        self.load_lisp(&path);
+                    }
+                }
+            }
+        }
+        if let Some(v) = self.eng.st.view_request.take() {
+            match v {
+                ViewRequest::Extents => self.zoom_extents(),
+                ViewRequest::Previous => {
+                    if let Some((s, v)) = self.view_prev.pop() {
+                        self.views.insert(s, v);
+                    }
+                }
+                ViewRequest::Window(bb) => {
+                    self.push_view();
+                    let mut v = self.view();
+                    v.fit(&bb, self.canvas);
+                    self.set_view(v);
+                }
+                ViewRequest::Factor(f) => {
+                    self.push_view();
+                    let mut v = self.view();
+                    v.s *= f;
+                    self.set_view(v);
+                }
+                ViewRequest::Center(c, s) => self.set_view(View { c, s }),
+            }
+        }
+        if let Some(p) = self.eng.st.panel_request.take() {
+            match p {
+                "layers" => self.show_layers = true,
+                "props" => self.show_props = true,
+                "mspace" => {
+                    if let Space::Layout(li) = self.space() {
+                        if self.mspace.is_none() {
+                            match self.eng.st.doc.layouts[li].entities.iter().find(|e| matches!(e.geom, Geom::Viewport { on: true, .. })).map(|e| e.id) {
+                                Some(id) => self.enter_mspace(li, id),
+                                None => self.eng.st.msg("Nessuna finestra attiva in questo layout."),
+                            }
+                        }
+                    } else {
+                        self.eng.st.msg("** Comando non consentito nella scheda Modello **");
+                    }
+                }
+                "pspace" => self.exit_mspace(),
+                "dimstyle" => self.show_dimstyle = true,
+                "textstyle" => self.show_textstyle = true,
+                "lisp" => self.show_lisp = true,
+                "osnap" => self.show_osnap = true,
+                "help" => self.show_help = true,
+                _ => {}
+            }
+        }
+    }
+
+    pub fn run(&mut self, cmd: &str) {
+        self.grip = None;
+        self.eng.run(cmd);
+    }
+
+    /* ---------------- tastiera ---------------- */
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        let cmd_id = egui::Id::new(CMD_ID);
+        let focus = ctx.memory(|m| m.focused());
+        let ours = focus.is_none() || focus == Some(cmd_id);
+        let want = self.eng.want();
+        // un'espressione LISP aperta: la barra spaziatrice scrive uno spazio, come in AutoCAD
+        let lisp_open = lisp_unbalanced(&self.cmd_input);
+        let (mut enter, mut esc, mut up, mut down, mut tab) = (false, false, false, false, false);
+        ctx.input_mut(|i| {
+            if ours {
+                enter = i.consume_key(Modifiers::NONE, Key::Enter);
+                if want != Want::Text && !lisp_open && i.consume_key(Modifiers::NONE, Key::Space) {
+                    enter = true;
+                    i.events.retain(|e| !matches!(e, egui::Event::Text(t) if t == " "));
+                }
+                up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
+                down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
+                tab = i.consume_key(Modifiers::NONE, Key::Tab);
+            }
+            esc = i.consume_key(Modifiers::NONE, Key::Escape);
+        });
+        if esc {
+            self.grip = None;
+            self.box_start = None;
+            self.cmd_input.clear();
+            self.eng.cancel();
+        }
+        if enter {
+            let t = std::mem::take(&mut self.cmd_input);
+            if !t.trim().is_empty() && self.eng.is_idle() {
+                self.cmd_hist.push(t.trim().to_string());
+            }
+            self.hist_idx = None;
+            self.grip = None;
+            self.eng.submit(&t);
+        }
+        if up && !self.cmd_hist.is_empty() {
+            let i = self.hist_idx.map(|i| i.saturating_sub(1)).unwrap_or(self.cmd_hist.len() - 1);
+            self.hist_idx = Some(i);
+            self.cmd_input = self.cmd_hist[i].clone();
+        }
+        if down {
+            if let Some(i) = self.hist_idx {
+                if i + 1 < self.cmd_hist.len() {
+                    self.hist_idx = Some(i + 1);
+                    self.cmd_input = self.cmd_hist[i + 1].clone();
+                } else {
+                    self.hist_idx = None;
+                    self.cmd_input.clear();
+                }
+            }
+        }
+        if tab && self.eng.is_idle() {
+            if let Some(first) = completions(&self.cmd_input).first() {
+                self.cmd_input = first.to_string();
+            }
+        }
+        let (f2, f3, f7, f8, f9, f10, undo, redo, save, open, new, del, all) = ctx.input(|i| {
+            let c = i.modifiers.command;
+            (
+                i.key_pressed(Key::F2),
+                i.key_pressed(Key::F3),
+                i.key_pressed(Key::F7),
+                i.key_pressed(Key::F8),
+                i.key_pressed(Key::F9),
+                i.key_pressed(Key::F10),
+                c && i.key_pressed(Key::Z),
+                c && i.key_pressed(Key::Y),
+                c && i.key_pressed(Key::S),
+                c && i.key_pressed(Key::O),
+                c && i.key_pressed(Key::N),
+                ours && i.key_pressed(Key::Delete),
+                c && i.key_pressed(Key::A),
+            )
+        });
+        let m = &mut self.eng.st.modes;
+        if f3 {
+            m.osnap = !m.osnap;
+        }
+        if f7 {
+            m.grid = !m.grid;
+        }
+        if f8 {
+            m.ortho = !m.ortho;
+            if m.ortho {
+                m.polar = false;
+            }
+        }
+        if f9 {
+            m.snap = !m.snap;
+        }
+        if f10 {
+            m.polar = !m.polar;
+            if m.polar {
+                m.ortho = false;
+            }
+        }
+        if f2 {
+            self.show_help = !self.show_help;
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num1)) {
+            self.show_props = !self.show_props;
+        }
+        if undo {
+            self.eng.undo();
+        }
+        if redo {
+            self.eng.redo();
+        }
+        if save {
+            self.save(false);
+        }
+        if open {
+            self.request(ctx, Pending::Open);
+        }
+        if new {
+            self.request(ctx, Pending::New);
+        }
+        if del {
+            self.eng.delete_selection();
+        }
+        if all && ours && self.cmd_input.is_empty() {
+            let ids: Vec<EntityId> = self.eng.st.doc.ents().iter().filter(|e| self.eng.st.doc.is_visible(e)).map(|e| e.id).collect();
+            self.eng.add_to_selection(&ids);
+        }
+    }
+
+    /* ---------------- menu e barre ---------------- */
+
+    fn menu(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+            egui::menu::bar(ui, |ui| {
+                let mut go: Option<&str> = None;
+                // pulsante dell'applicazione e barra di accesso rapido
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 22.0), Sense::click());
+                ui.painter().rect_filled(r, 3.0, if resp.hovered() { Color32::from_rgb(70, 130, 200) } else { Color32::from_rgb(40, 100, 170) });
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "GB", FontId::proportional(13.0), Color32::WHITE);
+                if resp.on_hover_text("GB-CAD").clicked() {
+                    go = Some("open");
+                }
+                for (id, tip) in [("new", "Nuovo (Ctrl+N)"), ("open", "Apri (Ctrl+O)"), ("save", "Salva (Ctrl+S)"), ("saveas", "Salva con nome"), ("plot", "Stampa"), ("undo", "Annulla (Ctrl+Z)"), ("redo", "Ripristina (Ctrl+Y)")] {
+                    if crate::ribbon::tool(ui, id, tip) {
+                        go = Some(id);
+                    }
+                }
+                ui.separator();
+                ui.menu_button("File", |ui| {
+                    for (l, c) in [("Nuovo   Ctrl+N", "new"), ("Apri…   Ctrl+O", "open"), ("Salva   Ctrl+S", "save"), ("Salva con nome…", "saveas")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    ui.label("Formato di salvataggio DXF:");
+                    ui.radio_value(&mut self.save_r12, false, "AutoCAD 2000 (consigliato)");
+                    ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
+                    ui.separator();
+                    if ui.button("Esci").clicked() {
+                        go = Some("quit");
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Edita", |ui| {
+                    for (l, c) in [("Annulla   Ctrl+Z", "undo"), ("Ripristina   Ctrl+Y", "redo"), ("Cancella   Canc", "erase")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Visualizza", |ui| {
+                    for (l, c) in [("Zoom estensione", "zoomext"), ("Zoom finestra", "zoom"), ("Rigenera", "regen")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    ui.checkbox(&mut self.show_layers, "Pannello Livelli");
+                    ui.checkbox(&mut self.show_props, "Pannello Proprietà");
+                });
+                ui.menu_button("Inserisci", |ui| {
+                    for (l, c) in [("Blocco…", "insert"), ("Finestra di layout", "mview")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Formato", |ui| {
+                    for (l, c) in [("Livelli…", "layer"), ("Colore", "color"), ("Tipo di linea", "linetype"), ("Scala tipo di linea", "ltscale"), ("Spessore di linea", "lweight")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Strumenti", |ui| {
+                    if ui.button("Impostazioni snap ad oggetto…").clicked() {
+                        self.show_osnap = true;
+                        ui.close_menu();
+                    }
+                    for (l, c) in [("Distanza", "dist"), ("Area", "area"), ("Elenca", "list"), ("Coordinate (ID)", "id")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Disegna", |ui| {
+                    for (l, c) in [
+                        ("Linea", "line"),
+                        ("Polilinea", "pline"),
+                        ("Poligono", "polygon"),
+                        ("Rettangolo", "rect"),
+                        ("Arco", "arc"),
+                        ("Cerchio", "circle"),
+                        ("Spline", "spline"),
+                        ("Ellisse", "ellipse"),
+                        ("Blocco…", "block"),
+                        ("Punto", "point"),
+                        ("Testo", "text"),
+                        ("Testo multilinea", "mtext"),
+                    ] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Quota", |ui| {
+                    for (l, c) in [("Lineare", "dimlinear"), ("Allineata", "dimaligned")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Modifica", |ui| {
+                    for (l, c) in [
+                        ("Copia proprietà", "matchprop"),
+                        ("Cancella", "erase"),
+                        ("Copia", "copy"),
+                        ("Specchio", "mirror"),
+                        ("Offset", "offset"),
+                        ("Serie", "array"),
+                        ("Sposta", "move"),
+                        ("Ruota", "rotate"),
+                        ("Scala", "scale"),
+                        ("Taglia", "trim"),
+                        ("Estendi", "extend"),
+                        ("Spezza", "break"),
+                        ("Cima", "chamfer"),
+                        ("Raccordo", "fillet"),
+                        ("Esplodi", "explode"),
+                    ] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("?", |ui| {
+                    if ui.button("Elenco dei comandi   F2").clicked() {
+                        self.show_help = true;
+                        ui.close_menu();
+                    }
+                });
+                if let Some(c) = go {
+                    self.run(c);
+                }
+            });
+        });
+    }
+
+    fn toolbar(&mut self, ctx: &egui::Context) {
+        use crate::ribbon::{self as rb, Tab};
+        // schede della barra multifunzione
+        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                for t in Tab::ALL {
+                    let sel = self.tab == t;
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(82.0, 26.0), Sense::click());
+                    if sel {
+                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 3.0, rb::HOVER);
+                    }
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel { Color32::WHITE } else { Color32::from_gray(185) });
+                    if resp.clicked() {
+                        self.tab = t;
+                    }
+                }
+            });
+        });
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
+            let go: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
+            let b = |ui: &mut egui::Ui, id: &'static str, label: &str, tip: &str| {
+                if rb::big(ui, id, label, tip) {
+                    go.set(Some(id));
+                }
+            };
+            egui::ScrollArea::horizontal().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let sm = |ui: &mut egui::Ui, go: &mut Option<&'static str>, id: &'static str, label: &str, tip: &str| {
+                        if rb::small(ui, id, label, tip, 92.0) {
+                            *go = Some(id);
+                        }
+                    };
+                    match self.tab {
+                        Tab::Home => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Disegna", |ui| {
+                                b(ui, "line", "Linea", "Linea (L)");
+                                b(ui, "pline", "Polilinea", "Polilinea (PL)");
+                                b(ui, "circle", "Cerchio", "Cerchio (C)");
+                                b(ui, "arc", "Arco", "Arco (A)");
+                                rb::column(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("rect", "Rettangolo (REC)"), ("polygon", "Poligono (POL)"), ("hatch", "Tratteggio (H)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("ellipse", "Ellisse (EL)"), ("spline", "Spline (SPL)"), ("point", "Punto (PO)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("region", "Regione (REG)"), ("union", "Unione di regioni (UNI)"), ("subtract", "Sottrai regioni (SU)"), ("intersect", "Intersezione di regioni (IN)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                });
+                            });
+                            rb::panel(ui, "Modifica", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "move", "Sposta", "Sposta (M)");
+                                    sm(ui, &mut g2, "rotate", "Ruota", "Ruota (RO)");
+                                    sm(ui, &mut g2, "trim", "Taglia", "Taglia (TR)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "copy", "Copia", "Copia (CO)");
+                                    sm(ui, &mut g2, "mirror", "Specchio", "Specchio (MI)");
+                                    sm(ui, &mut g2, "fillet", "Raccordo", "Raccordo (F)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "stretch", "Stira", "Stira (S)");
+                                    sm(ui, &mut g2, "scale", "Scala", "Scala (SC)");
+                                    sm(ui, &mut g2, "array", "Serie", "Serie (AR)");
+                                });
+                                rb::column(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("erase", "Cancella (E)"), ("explode", "Esplodi (X)"), ("offset", "Offset (O)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("extend", "Estendi (EX)"), ("chamfer", "Cima (CHA)"), ("break", "Spezza (BR)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("join", "Unisci (J)"), ("pedit", "Modifica polilinea (PE)"), ("draworder", "Ordine di visualizzazione (DR)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                });
+                            });
+                            rb::panel(ui, "Annotazione", |ui| {
+                                b(ui, "text", "Testo", "Testo multilinea (MT); TESTO a riga singola (T)");
+                                b(ui, "dimlinear", "Quota", "Quota lineare (DLI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dimaligned", "Allineata", "Quota allineata (DAL)");
+                                    sm(ui, &mut g2, "dimangular", "Angolare", "Quota angolare (DAN)");
+                                    sm(ui, &mut g2, "dimradius", "Raggio", "Quota raggio (DRA)");
+                                });
+                            });
+                            rb::panel(ui, "Layer", |ui| {
+                                b(ui, "layer", "Proprietà\nlayer", "Gestore proprietà layer (LA)");
+                                rb::column(ui, |ui| {
+                                    panels::layer_combo(ui, &mut self.eng);
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("layoff", "Disattiva layer (LAYOFF)"), ("layiso", "Isola layer (LAYISO)"), ("layfrz", "Congela layer (LAYFRZ)"), ("laythw", "Scongela tutti (LAYTHW)"), ("layon", "Attiva tutti (LAYON)"), ("laycur", "Sposta sul layer corrente (LAYCUR)"), ("laymcur", "Rendi corrente il layer dell'oggetto (LAYMCUR)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
+                                });
+                            });
+                            rb::panel(ui, "Blocco", |ui| {
+                                b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "block", "Crea", "Crea blocco (B)");
+                                });
+                            });
+                            rb::panel(ui, "Proprietà", |ui| {
+                                b(ui, "matchprop", "Corrisp.\nproprietà", "Copia proprietà (MA)");
+                                rb::column(ui, |ui| {
+                                    panels::color_combo(ui, &mut self.eng);
+                                    panels::linetype_combo(ui, &mut self.eng);
+                                    panels::lweight_combo(ui, &mut self.eng);
+                                });
+                            });
+                            rb::panel(ui, "Utilità", |ui| {
+                                b(ui, "dist", "Misura", "Distanza (DI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "area", "Area", "Area (AA)");
+                                    sm(ui, &mut g2, "list", "Elenca", "Elenca (LI)");
+                                    sm(ui, &mut g2, "id", "Punto ID", "Coordinate di un punto (ID)");
+                                });
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Insert => {
+                            rb::panel(ui, "Blocco", |ui| {
+                                b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
+                                b(ui, "block", "Crea", "Crea blocco (B)");
+                            });
+                            rb::panel(ui, "Riferimento", |ui| {
+                                b(ui, "xref", "Allega", "Allega riferimento esterno DXF (XA)");
+                                b(ui, "image", "Immagine", "Allega immagine raster (IMAGEATTACH)");
+                                b(ui, "pdfattach", "PDF", "Allega PDF come sottofondo (PDFATTACH)");
+                            });
+                            rb::panel(ui, "Importa", |ui| {
+                                b(ui, "open", "Apri", "Apri DXF/DWG (Ctrl+O)");
+                            });
+                        }
+                        Tab::Annotate => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Testo", |ui| {
+                                b(ui, "mtext", "Testo\nmultilinea", "Testo multilinea (MT)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "text", "Riga singola", "Testo a riga singola (T)");
+                                    sm(ui, &mut g2, "style", "Stile testo", "Stili di testo (ST)");
+                                });
+                            });
+                            rb::panel(ui, "Quote", |ui| {
+                                b(ui, "dimlinear", "Lineare", "Quota lineare (DLI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dimaligned", "Allineata", "Quota allineata (DAL)");
+                                    sm(ui, &mut g2, "dimangular", "Angolare", "Quota angolare (DAN)");
+                                    sm(ui, &mut g2, "dimradius", "Raggio", "Quota raggio (DRA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dimdiameter", "Diametro", "Quota diametro (DDI)");
+                                    sm(ui, &mut g2, "dimstyle", "Stile quota", "Stili di quota (D)");
+                                });
+                            });
+                            rb::panel(ui, "Tratteggio", |ui| {
+                                b(ui, "hatch", "Tratteggio", "Tratteggio (H)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::View => {
+                            rb::panel(ui, "Navigazione", |ui| {
+                                b(ui, "zoomext", "Estensioni", "Zoom estensioni (ZE)");
+                                b(ui, "zoomwin", "Finestra", "Zoom finestra (Z F)");
+                                b(ui, "pan", "Pan", "Pan: rotella premuta");
+                                b(ui, "regen", "Rigenera", "Rigenera (RE)");
+                            });
+                            rb::panel(ui, "Interfaccia", |ui| {
+                                b(ui, "props", "Proprietà", "Tavolozza Proprietà (Ctrl+1)");
+                                b(ui, "layer", "Layer", "Gestore proprietà layer (LA)");
+                                b(ui, "osnap", "Snap", "Impostazioni snap ad oggetto (OS)");
+                            });
+                            rb::panel(ui, "Finestre", |ui| {
+                                b(ui, "mview", "Finestra\nlayout", "Crea una finestra nel layout (MV)");
+                                b(ui, "ucs", "UCS", "Sistema di coordinate utente (UCS)");
+                            });
+                        }
+                        Tab::Manage => {
+                            rb::panel(ui, "Applicazioni", |ui| {
+                                b(ui, "appload", "Carica\napplicazione", "Carica ed esegui un file LISP (APPLOAD)");
+                                b(ui, "vlide", "Console\nLISP", "Editor e console AutoLISP (VLIDE)");
+                            });
+                            rb::panel(ui, "Personalizzazione", |ui| {
+                                b(ui, "help", "Comandi", "Elenco dei comandi e degli alias (F2)");
+                            });
+                        }
+                        Tab::Output => {
+                            rb::panel(ui, "Stampa", |ui| {
+                                b(ui, "plot", "Stampa", "Stampa in PDF (PLOT)");
+                            });
+                            rb::panel(ui, "Esporta", |ui| {
+                                b(ui, "pdf", "PDF", "Esporta in PDF vettoriale (EXPORTPDF)");
+                                b(ui, "svg", "SVG", "Esporta in SVG (EXPORTSVG)");
+                                b(ui, "saveas", "DXF", "Salva con nome (DXF 2000 o R12)");
+                            });
+                        }
+                    }
+                });
+            });
+            if let Some(c) = go.get() {
+                match c {
+                    "props" => self.show_props = !self.show_props,
+                    "zoomwin" => self.run("zoom"),
+                    "pdf" => self.run("exportpdf"),
+                    "svg" => self.run("exportsvg"),
+                    c => self.run(c),
+                }
+            }
+        });
+    }
+
+    fn status_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let p = self.eng.st.ucs.to_ucs(self.cursor_world);
+                ui.monospace(format!("{:>12.4}, {:>12.4}, 0.0000", p.x, p.y));
+                ui.separator();
+                let m = &mut self.eng.st.modes;
+                let tog = |ui: &mut egui::Ui, v: &mut bool, label: &str, tip: &str| {
+                    if ui.selectable_label(*v, egui::RichText::new(label).monospace()).on_hover_text(tip).clicked() {
+                        *v = !*v;
+                    }
+                };
+                tog(ui, &mut m.grid, "GRIGLIA", "Griglia (F7)");
+                tog(ui, &mut m.snap, "SNAP", "Snap a griglia (F9)");
+                let (o0, p0) = (m.ortho, m.polar);
+                tog(ui, &mut m.ortho, "ORTO", "Modo orto (F8)");
+                tog(ui, &mut m.polar, "POLARE", "Puntamento polare (F10)");
+                if m.ortho && !o0 {
+                    m.polar = false;
+                }
+                if m.polar && !p0 {
+                    m.ortho = false;
+                }
+                tog(ui, &mut m.osnap, "OSNAP", "Snap ad oggetto (F3) — clic destro per le impostazioni");
+                tog(ui, &mut m.lwt, "SPESSORI", "Mostra gli spessori di linea");
+                if ui.small_button("⚙").on_hover_text("Impostazioni snap ad oggetto").clicked() {
+                    self.show_osnap = true;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(if self.eng.st.doc.space == Space::Model { "MODELLO" } else { "CARTA" });
+                    ui.separator();
+                    ui.label(format!("{} oggetti", self.eng.st.doc.ents().len()));
+                });
+            });
+        });
+    }
+
+    fn tabs(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("tabs").show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                let cur = self.space();
+                if ui.selectable_label(cur == Space::Model, "Modello").clicked() && cur != Space::Model {
+                    self.switch_space(Space::Model);
+                }
+                let names: Vec<String> = self.eng.st.doc.layouts.iter().map(|l| l.name.clone()).collect();
+                for (i, n) in names.iter().enumerate() {
+                    if ui.selectable_label(cur == Space::Layout(i), n).clicked() && cur != Space::Layout(i) {
+                        self.switch_space(Space::Layout(i));
+                    }
+                }
+                if ui.small_button("+").on_hover_text("Nuovo layout").clicked() {
+                    let n = self.eng.st.doc.layouts.len() + 1;
+                    self.eng.st.doc.layouts.push(Layout { name: format!("Layout{n}"), paper_w: 420.0, paper_h: 297.0, entities: vec![] });
+                    self.switch_space(Space::Layout(n - 1));
+                }
+            });
+        });
+    }
+
+    fn switch_space(&mut self, s: Space) {
+        self.mspace = None;
+        self.eng.cancel();
+        self.eng.st.sel.clear();
+        self.eng.st.doc.space = s;
+        if !self.views.contains_key(&s) {
+            self.fit_pending = true;
+        }
+    }
+
+    fn command_line(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("cmdline").resizable(false).exact_height(self.cmd_height).show(ctx, |ui| {
+            let hist_h = (self.cmd_height - 58.0).max(20.0);
+            egui::ScrollArea::vertical().max_height(hist_h).min_scrolled_height(hist_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                let start = self.eng.st.log.len().saturating_sub(300);
+                for l in &self.eng.st.log[start..] {
+                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(Color32::from_gray(190)));
+                }
+            });
+            ui.horizontal(|ui| {
+                let pr = self.eng.st.prompt.clone();
+                ui.label(egui::RichText::new(">").monospace().color(Color32::from_rgb(120, 170, 255)));
+                ui.label(egui::RichText::new(&pr.text).monospace().size(13.0));
+                let mut kw_click: Option<String> = None;
+                if !pr.keywords.is_empty() {
+                    ui.label("[");
+                    for (k, label) in &pr.keywords {
+                        if ui.add(egui::Label::new(egui::RichText::new(label).monospace().color(Color32::from_rgb(110, 170, 255))).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            kw_click = Some(k.clone());
+                        }
+                    }
+                    ui.label("]");
+                }
+                let te = egui::TextEdit::singleline(&mut self.cmd_input).id(egui::Id::new(CMD_ID)).font(FontId::monospace(13.5)).desired_width(f32::INFINITY).hint_text(if self.eng.is_idle() { "Digitare un comando" } else { "" });
+                let r = ui.add(te);
+                if ctx.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
+                if let Some(k) = kw_click {
+                    self.eng.submit(&k);
+                }
+            });
+            // completamento automatico come in AutoCAD
+            if self.eng.is_idle() && !self.cmd_input.trim().is_empty() {
+                let c = completions(&self.cmd_input);
+                if !c.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for a in c.iter().take(10) {
+                            let d = alias::lookup(a).map(alias::description).unwrap_or("");
+                            if ui.small_button(*a).on_hover_text(d).clicked() {
+                                self.cmd_input.clear();
+                                self.cmd_hist.push(a.to_string());
+                                self.eng.submit(a);
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /* ---------------- area di disegno ---------------- */
+
+    fn canvas_ui(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+            let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            self.canvas = rect;
+            if self.fit_pending {
+                self.fit_pending = false;
+                self.zoom_extents();
+                self.view_prev.clear();
+            }
+            let mut view = self.view();
+            let painter = ui.painter_at(rect);
+            let space = self.space();
+            let paper = space != Space::Model;
+            // sfondo
+            if paper {
+                painter.rect_filled(rect, 0.0, Color32::from_rgb(88, 92, 99));
+                if let Space::Layout(i) = space {
+                    let l = &self.eng.st.doc.layouts[i];
+                    let m = view.to_screen(rect);
+                    let r = Rect::from_two_pos(render::pos(&m, P2::ZERO), render::pos(&m, P2::new(l.paper_w, l.paper_h)));
+                    painter.rect_filled(r.translate(egui::vec2(5.0, 5.0)), 0.0, Color32::from_black_alpha(90));
+                    painter.rect_filled(r, 0.0, Color32::WHITE);
+                    // margini di stampa
+                    let mr = Rect::from_two_pos(render::pos(&m, P2::new(5.0, 5.0)), render::pos(&m, P2::new(l.paper_w - 5.0, l.paper_h - 5.0)));
+                    render::dashed_rect(&painter, mr, Stroke::new(1.0_f32, Color32::from_gray(170)));
+                }
+            } else {
+                painter.rect_filled(rect, 0.0, Color32::from_rgb(33, 40, 48));
+                if self.eng.st.modes.grid {
+                    render::draw_grid(&painter, rect, &view, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
+                }
+            }
+
+            // input del mouse
+            let (hover, scroll, mid_down, mid_dbl, delta, shift) = ctx.input(|i| (i.pointer.hover_pos(), i.raw_scroll_delta.y, i.pointer.middle_down(), i.pointer.button_double_clicked(PointerButton::Middle), i.pointer.delta(), i.modifiers.shift));
+            let inside = hover.map(|h| rect.contains(h)).unwrap_or(false);
+            let vp_now = self.vp_affine();
+            let in_vp = match (&vp_now, hover) {
+                (Some((_, a, b)), Some(h)) => BBox::from_pts(*a, *b).contains(view.to_world(rect, h)),
+                _ => false,
+            };
+            if in_vp && scroll.abs() > 0.0 {
+                let pp = view.to_world(rect, hover.unwrap());
+                self.vp_zoom_pan(Some(pp), 1.2f64.powf(scroll as f64 / 50.0), P2::ZERO);
+            } else if in_vp && mid_down && (resp.hovered() || resp.dragged_by(PointerButton::Middle)) {
+                self.vp_zoom_pan(None, 1.0, P2::new(delta.x as f64 / view.s, -delta.y as f64 / view.s));
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            } else if inside && scroll.abs() > 0.0 {
+                let recent = self.last_wheel_push.map(|t| t.elapsed().as_secs_f32() < 0.8).unwrap_or(false);
+                if !recent {
+                    self.push_view();
+                }
+                self.last_wheel_push = Some(Instant::now());
+                view.zoom_at(rect, hover.unwrap(), 1.2f64.powf(scroll as f64 / 50.0));
+            }
+            if !in_vp && (mid_down && resp.hovered() || (mid_down && resp.dragged_by(PointerButton::Middle))) {
+                view.c = view.c - P2::new(delta.x as f64 / view.s, -delta.y as f64 / view.s);
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            }
+            self.set_view(view);
+            if inside && mid_dbl {
+                self.zoom_extents();
+                view = self.view();
+            }
+
+            let m = view.to_screen(rect);
+            let vp_now = self.vp_affine();
+            let doc = &self.eng.st.doc;
+            let style = render::Style { paper_white: paper, lwt: self.eng.st.modes.lwt };
+            // con MSPAZIO si disegnano le entità del layout, ma si lavora nel modello
+            let disp_ents: &Vec<Entity> = match self.mspace {
+                Some((i, _)) => &doc.layouts[i].entities,
+                None => doc.ents(),
+            };
+
+            // finestre di layout: il modello in scala dentro il foglio
+            if paper {
+                for e in disp_ents {
+                    if let Geom::Viewport { c, w, h, view_c, view_h, on } = &e.geom {
+                        let vr = Rect::from_two_pos(render::pos(&m, *c - P2::new(w / 2.0, h / 2.0)), render::pos(&m, *c + P2::new(w / 2.0, h / 2.0)));
+                        if *on && vr.intersects(rect) {
+                            let k = h / view_h.max(1e-12);
+                            let vm = m.then_pre(Affine::translate(*c)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
+                            let vp = painter.with_clip_rect(vr.intersect(rect));
+                            for me in &doc.model {
+                                render::draw_entity(&vp, doc, me, &vm, &style, None);
+                            }
+                        }
+                        let active = self.mspace.map(|(_, id)| id == e.id).unwrap_or(false);
+                        painter.rect_stroke(vr, 0.0, if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) });
+                    }
+                }
+            }
+
+            for e in disp_ents {
+                if matches!(e.geom, Geom::Viewport { .. }) {
+                    continue;
+                }
+                render::draw_entity(&painter, doc, e, &m, &style, None);
+            }
+            // da qui in poi le coordinate sono quelle dello spazio in cui si lavora
+            let (m, painter) = match &vp_now {
+                Some((vm, a, b)) => {
+                    let vr = Rect::from_two_pos(render::pos(&m, *a), render::pos(&m, *b));
+                    (m.then_pre(*vm), painter.with_clip_rect(vr.intersect(rect)))
+                }
+                None => (m, painter),
+            };
+            let minv = m.invert().unwrap_or(Affine::IDENTITY);
+            let to_world = |h: Pos2| minv.apply(P2::new(h.x as f64, h.y as f64));
+            let px = m.scale_factor().max(1e-12);
+
+            // cursore e snap
+            let raw = hover.map(to_world).unwrap_or(self.cursor_world);
+            let want = self.eng.want();
+            let aperture = 9.0 / px;
+            let picktol = 5.0 / px;
+            let (eff, hit) = if self.grip.is_some() {
+                // con un grip attivo lo snap ad oggetto vale come in un comando
+                if let Some(h) = gbcad_core::snap::find_snap(doc, doc.ents(), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
+                    (h.p, Some(h))
+                } else {
+                    (self.eng.constrained(raw), None)
+                }
+            } else {
+                self.eng.effective_point(raw, aperture)
+            };
+            self.snap_hit = hit;
+            if inside {
+                self.cursor_world = eff;
+                self.eng.st.cursor = eff;
+            }
+            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, doc.ents(), raw, picktol) } else { None };
+
+            // selezione evidenziata e grip
+            let accent = Color32::from_rgb(90, 160, 255);
+            for id in &self.eng.st.sel {
+                if let Some(e) = doc.get(*id) {
+                    render::draw_entity(&painter, doc, e, &m, &style, Some((accent, 2.0)));
+                }
+            }
+            if let Some(h) = hover_id {
+                if let Some(e) = doc.get(h) {
+                    render::draw_entity(&painter, doc, e, &m, &style, Some((Color32::from_rgba_unmultiplied(150, 200, 255, 160), 3.0)));
+                }
+            }
+            let mut grip_under: Option<(EntityId, usize)> = None;
+            if want == Want::Idle && self.eng.st.sel.len() <= 200 {
+                for id in &self.eng.st.sel {
+                    if let Some(e) = doc.get(*id) {
+                        if doc.is_locked(e) {
+                            continue;
+                        }
+                        for (gi, gp) in gbcad_core::grips::grips(&e.geom).iter().enumerate() {
+                            let sp = render::pos(&m, *gp);
+                            let hot = self.grip == Some((*id, gi));
+                            let near = hover.map(|h| (h - sp).length() < 6.0).unwrap_or(false);
+                            if near {
+                                grip_under = Some((*id, gi));
+                            }
+                            let col = if hot { Color32::from_rgb(255, 60, 60) } else if near { Color32::from_rgb(255, 140, 120) } else { Color32::from_rgb(40, 110, 255) };
+                            painter.rect_filled(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, col);
+                            painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+                        }
+                    }
+                }
+            }
+
+            // anteprima del comando o del grip
+            let rubber = if paper { Color32::from_gray(60) } else { Color32::from_gray(215) };
+            let mut previews = self.eng.preview(eff);
+            if let Some((gid, gi)) = self.grip {
+                if let Some(e) = doc.get(gid) {
+                    previews.push(gbcad_core::grips::move_grip(&e.geom, gi, eff));
+                    let gp = gbcad_core::grips::grips(&e.geom)[gi];
+                    previews.push(Geom::Line { a: gp, b: eff });
+                }
+            }
+            for g in &previews {
+                let tmp = Entity::with_props(g.clone(), doc.current_props());
+                render::draw_entity(&painter, doc, &tmp, &m, &style, Some((rubber, 1.0)));
+            }
+
+            // finestra di selezione
+            if !matches!(want, Want::Idle | Want::Selection) {
+                self.box_start = None;
+            }
+            if let (Some((_, sp)), Some(h)) = (self.box_start, hover) {
+                let r = Rect::from_two_pos(sp, h);
+                if h.x >= sp.x {
+                    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(60, 110, 255, 45));
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, Color32::from_rgb(110, 150, 255)));
+                } else {
+                    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(60, 200, 90, 45));
+                    render::dashed_rect(&painter, r, Stroke::new(1.0_f32, Color32::from_rgb(110, 230, 130)));
+                }
+            }
+
+            render::draw_ucs_icon(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
+
+            // mirino
+            if let (true, Some(h)) = (inside, hover) {
+                ctx.set_cursor_icon(CursorIcon::None);
+                let cc = if paper { Color32::from_gray(30) } else { Color32::from_gray(235) };
+                let sp = if hit.is_some() || want == Want::Point || want == Want::Value { render::pos(&m, eff) } else { h };
+                let arm = (rect.height().min(rect.width()) * 0.05).max(20.0);
+                painter.line_segment([sp - egui::vec2(arm, 0.0), sp + egui::vec2(arm, 0.0)], Stroke::new(1.0_f32, cc));
+                painter.line_segment([sp - egui::vec2(0.0, arm), sp + egui::vec2(0.0, arm)], Stroke::new(1.0_f32, cc));
+                if matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() {
+                    painter.rect_stroke(Rect::from_center_size(h, egui::vec2(10.0, 10.0)), 0.0, Stroke::new(1.0_f32, cc));
+                }
+                if let Some(sh) = hit {
+                    let at = render::pos(&m, sh.p);
+                    render::draw_snap_marker(&painter, at, sh.kind);
+                    painter.text(at + egui::vec2(12.0, 14.0), egui::Align2::LEFT_TOP, sh.kind.label(), FontId::proportional(12.0), Color32::from_rgb(255, 230, 120));
+                }
+                // input dinamico: prompt, distanza e angolo vicino al cursore
+                if !self.eng.is_idle() {
+                    let mut t = self.eng.st.prompt.text.trim_end_matches(':').to_string();
+                    if let Some(b) = self.eng.st.prompt.base {
+                        let d = eff - b;
+                        t = format!("{t}\n{:.4} < {:.1}°", d.len(), geom::deg(geom::norm_ang(d.angle())));
+                    }
+                    let gal = painter.layout_no_wrap(t, FontId::proportional(12.0), Color32::from_gray(20));
+                    let tp = h + egui::vec2(18.0, 18.0);
+                    let br = Rect::from_min_size(tp, gal.size() + egui::vec2(8.0, 4.0));
+                    painter.rect_filled(br, 2.0, Color32::from_rgba_unmultiplied(235, 235, 215, 230));
+                    painter.galley(tp + egui::vec2(4.0, 2.0), gal, Color32::BLACK);
+                }
+            }
+
+            // clic
+            let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), p, picktol);
+            if resp.clicked_by(PointerButton::Primary) {
+                if let Some((gid, gi)) = self.grip.take() {
+                    if let Some(e) = self.eng.st.doc.get(gid).cloned() {
+                        self.eng.st.checkpoint("Modifica con i grip");
+                        self.eng.st.doc.get_mut(gid).unwrap().geom = gbcad_core::grips::move_grip(&e.geom, gi, eff);
+                    }
+                } else {
+                    match want {
+                        Want::Point | Want::Value => self.eng.click(eff, None),
+                        Want::Entity => {
+                            let id = picked_at(raw);
+                            self.eng.click(raw, id);
+                        }
+                        Want::Idle | Want::Selection => {
+                            if want == Want::Idle && grip_under.is_some() && self.box_start.is_none() {
+                                self.grip = grip_under;
+                                self.eng.st.msg("** STIRA ** Specificare punto di stiramento (Esc per annullare):");
+                            } else if let Some((sw, _)) = self.box_start.take() {
+                                self.finish_box(sw, raw, hover.map(|h| h.x < view_screen_x(&m, sw)).unwrap_or(false));
+                            } else if let Some(id) = hover_id.or_else(|| picked_at(raw)) {
+                                if shift {
+                                    self.eng.remove_from_selection(&[id]);
+                                } else {
+                                    self.eng.add_to_selection(&[id]);
+                                }
+                            } else if let Some(h) = hover {
+                                self.box_start = Some((raw, h));
+                            }
+                        }
+                        Want::Text => {}
+                    }
+                }
+            }
+            // doppio clic su un oggetto: testo e quote si modificano, gli altri aprono le Proprietà
+            // doppio clic dentro una finestra del layout: MSPAZIO; fuori dalla finestra attiva: PSPAZIO
+            let paper_pt = hover.map(|h| view.to_world(rect, h));
+            let mut ms_switch: Option<Option<(usize, EntityId)>> = None;
+            if resp.double_clicked_by(PointerButton::Primary) && want == Want::Idle {
+                if let (Some(pp), Space::Layout(li)) = (paper_pt, self.space()) {
+                    if let Some((_, a, b)) = &vp_now {
+                        if !BBox::from_pts(*a, *b).contains(pp) {
+                            ms_switch = Some(None);
+                        }
+                    } else {
+                        let hit = self.eng.st.doc.layouts[li].entities.iter().find(|e| match &e.geom {
+                            Geom::Viewport { c, w, h, on: true, .. } => BBox::from_pts(*c - P2::new(w / 2.0, h / 2.0), *c + P2::new(w / 2.0, h / 2.0)).contains(pp),
+                            _ => false,
+                        });
+                        // si entra solo se il doppio clic non è su un oggetto di carta
+                        let on_paper_obj = gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), pp, picktol).map(|id| !matches!(self.eng.st.doc.get(id).map(|e| &e.geom), Some(Geom::Viewport { .. }))).unwrap_or(false);
+                        if let (Some(v), false) = (hit, on_paper_obj) {
+                            ms_switch = Some(Some((li, v.id)));
+                        }
+                    }
+                }
+            }
+            if let Some(sw) = ms_switch {
+                self.box_start = None;
+                match sw {
+                    Some((li, id)) => self.enter_mspace(li, id),
+                    None => self.exit_mspace(),
+                }
+            } else if resp.double_clicked_by(PointerButton::Primary) && want == Want::Idle {
+                if let Some(id) = gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), raw, picktol) {
+                    self.box_start = None;
+                    let is_text = matches!(self.eng.st.doc.get(id).map(|e| &e.geom), Some(Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. }));
+                    self.eng.st.sel = vec![id];
+                    if is_text {
+                        self.run("textedit");
+                    } else {
+                        self.show_props = true;
+                    }
+                }
+            }
+            if resp.drag_started_by(PointerButton::Primary) && matches!(want, Want::Idle | Want::Selection) && self.box_start.is_none() && self.grip.is_none() {
+                if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
+                    self.box_start = Some((to_world(o), o));
+                }
+            }
+            if resp.drag_stopped_by(PointerButton::Primary) {
+                if let Some((sw, sp)) = self.box_start.take() {
+                    let cur = hover.unwrap_or(sp);
+                    if (cur - sp).length() > 4.0 {
+                        self.finish_box(sw, raw, cur.x < sp.x);
+                    }
+                }
+            }
+            if resp.clicked_by(PointerButton::Secondary) {
+                if self.grip.is_some() {
+                    self.grip = None;
+                } else {
+                    self.eng.enter();
+                }
+            }
+        });
+    }
+
+    fn finish_box(&mut self, a: P2, b: P2, crossing: bool) {
+        let bb = BBox::from_pts(a, b);
+        let ids = gbcad_core::snap::select_box(&self.eng.st.doc, self.eng.st.doc.ents(), &bb, crossing);
+        if self.eng.want() == Want::Selection {
+            self.eng.st.msg(format!("{} trovati", ids.len()));
+        }
+        self.eng.add_to_selection(&ids);
+    }
+}
+
+fn view_screen_x(m: &Affine, p: P2) -> f32 {
+    render::pos(m, p).x
+}
+
+fn completions(input: &str) -> Vec<&'static str> {
+    let up = input.trim().to_uppercase();
+    if up.is_empty() {
+        return vec![];
+    }
+    let mut v: Vec<&'static str> = alias::COMMANDS.iter().flat_map(|c| c.2.iter().copied()).filter(|a| a.starts_with(&up)).collect();
+    v.sort_by_key(|a| (a.len(), *a));
+    v.dedup();
+    v
+}
+
+fn gbcad_dxf_default_viewport(doc: &mut Document) {
+    let (w, h) = (doc.layouts[0].paper_w, doc.layouts[0].paper_h);
+    let mut e = Entity::new(Geom::Viewport { c: P2::new(w / 2.0, h / 2.0), w: w - 20.0, h: h - 20.0, view_c: P2::new(210.0, 148.5), view_h: 297.0, on: true });
+    e.id = doc.alloc_id();
+    doc.layouts[0].entities.push(e);
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm = Some(Pending::Quit);
+        }
+        self.keys(ctx);
+        self.menu(ctx);
+        self.toolbar(ctx);
+        self.status_bar(ctx);
+        self.tabs(ctx);
+        self.command_line(ctx);
+        if self.show_layers || self.show_props {
+            egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if self.show_props {
+                        egui::CollapsingHeader::new("Proprietà").default_open(true).show(ui, |ui| panels::properties(ui, &mut self.eng));
+                    }
+                    if self.show_layers {
+                        egui::CollapsingHeader::new("Gestione proprietà layer").default_open(true).show(ui, |ui| panels::layers(ui, &mut self.eng));
+                    }
+                });
+            });
+        }
+        self.canvas_ui(ctx);
+        panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
+        panels::help_window(ctx, &mut self.show_help, &mut self.eng);
+        if let Some(dlg) = &mut self.plot_dlg {
+            if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
+                let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
+                self.plot_dlg = None;
+                if ok {
+                    let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
+                    if let Some(path) = rfd::FileDialog::new().add_filter(fmt.to_uppercase(), &[fmt]).set_file_name(format!("{base}.{fmt}")).save_file() {
+                        let sheet = gbcad_plot::plot(&self.eng.st.doc, &settings);
+                        let res = if fmt == "svg" { std::fs::write(&path, gbcad_plot::write_svg(&sheet)) } else { std::fs::write(&path, gbcad_plot::write_pdf(&sheet)) };
+                        match res {
+                            Ok(_) => self.eng.st.msg(format!("Stampa salvata in {} ({:.0} x {:.0} mm).", path.display(), sheet.w, sheet.h)),
+                            Err(e) => self.eng.st.msg(format!("Errore di stampa: {e}")),
+                        }
+                    }
+                }
+            }
+        }
+        panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
+        panels::textstyle_window(ctx, &mut self.show_textstyle, &mut self.ts_sel, &mut self.eng);
+        if let Some(p) = panels::lisp_console(ctx, &mut self.show_lisp, &mut self.lisp_buf, &mut self.eng) {
+            if p {
+                if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).pick_file() {
+                    if let Ok(t) = std::fs::read_to_string(&path) {
+                        self.lisp_buf = t;
+                    }
+                }
+            }
+        }
+        if let Some(t) = self.eng.st.alert.clone() {
+            egui::Window::new("GB-CAD - Messaggio").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(" ! ").size(22.0).strong().color(Color32::from_rgb(240, 190, 60)));
+                    ui.label(&t);
+                });
+                ui.vertical_centered(|ui| {
+                    if ui.button("   OK   ").clicked() {
+                        self.eng.st.alert = None;
+                    }
+                });
+            });
+        }
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        for p in dropped {
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            match ext.as_str() {
+                "lsp" => self.load_lisp(&p),
+                "dxf" | "dwg" => {
+                    if !self.eng.st.modified {
+                        self.load(p);
+                    } else {
+                        self.eng.st.msg("Salvare il disegno prima di aprirne un altro.");
+                    }
+                }
+                _ => self.eng.st.msg(format!("Tipo di file non gestito: {}", p.display())),
+            }
+        }
+        if self.eng.want() == Want::Text && self.eng.st.text_default.is_some() {
+            let buf = self.text_buf.get_or_insert_with(|| self.eng.st.text_default.clone().unwrap_or_default());
+            let mut b = buf.clone();
+            let res = panels::text_editor(ctx, &mut b, &mut self.eng);
+            self.text_buf = Some(b);
+            match res {
+                Some(Some(t)) => {
+                    self.text_buf = None;
+                    self.eng.submit_text_raw(&t);
+                }
+                Some(None) => {
+                    self.text_buf = None;
+                    self.eng.cancel();
+                }
+                None => {}
+            }
+        } else {
+            self.text_buf = None;
+        }
+        if let Some(p) = self.confirm {
+            let mut close = false;
+            egui::Window::new("GB-CAD").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+                ui.label("Salvare le modifiche al disegno?");
+                ui.horizontal(|ui| {
+                    if ui.button("Sì").clicked() {
+                        close = true;
+                        if self.save(false) {
+                            self.do_pending(ctx, p);
+                        }
+                    }
+                    if ui.button("No").clicked() {
+                        close = true;
+                        self.eng.st.modified = false;
+                        self.do_pending(ctx, p);
+                    }
+                    if ui.button("Annulla").clicked() {
+                        close = true;
+                    }
+                });
+            });
+            if close {
+                self.confirm = None;
+            }
+        }
+        self.handle_requests(ctx);
+        let t = self.title();
+        if t != self.last_title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
+            self.last_title = t;
+        }
+    }
+}

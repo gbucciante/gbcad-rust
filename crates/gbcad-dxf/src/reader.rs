@@ -1,0 +1,807 @@
+//! Lettore DXF ASCII: HEADER, TABLES (LAYER, LTYPE), BLOCKS, ENTITIES.
+
+use crate::text::{clean_mtext, decode_dxf_text};
+use crate::DxfError;
+use gbcad_core::geom::rad;
+use gbcad_core::*;
+use gbcad_core::dim::{ArrowKind, DimStyle};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default, Clone)]
+pub struct ReadReport {
+    pub version: String,
+    pub entities: usize,
+    /// Tipi di entità non ancora gestiti, con il numero di occorrenze.
+    pub skipped: BTreeMap<String, usize>,
+}
+
+struct Pairs {
+    codes: Vec<i32>,
+    vals: Vec<String>,
+}
+
+impl Pairs {
+    fn len(&self) -> usize {
+        self.codes.len()
+    }
+}
+
+/// Un gruppo di coppie (un'entità o un record di tabella).
+struct Rec<'a> {
+    codes: &'a [i32],
+    vals: &'a [String],
+}
+
+impl<'a> Rec<'a> {
+    fn s(&self, c: i32) -> Option<&'a str> {
+        self.codes.iter().position(|&k| k == c).map(|i| self.vals[i].trim_end())
+    }
+    fn f(&self, c: i32) -> Option<f64> {
+        self.s(c).and_then(|v| v.trim().parse::<f64>().ok())
+    }
+    fn fd(&self, c: i32, d: f64) -> f64 {
+        self.f(c).unwrap_or(d)
+    }
+    fn i(&self, c: i32) -> Option<i32> {
+        self.s(c).and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v as i32)
+    }
+    fn p(&self, cx: i32) -> P2 {
+        P2::new(self.fd(cx, 0.0), self.fd(cx + 10, 0.0))
+    }
+    fn all_f(&self, c: i32) -> Vec<f64> {
+        self.codes.iter().enumerate().filter(|(_, &k)| k == c).filter_map(|(i, _)| self.vals[i].trim().parse().ok()).collect()
+    }
+    /// Coppie di punti ripetuti (es. 10/20 delle LWPOLYLINE) in ordine.
+    fn all_p(&self, cx: i32) -> Vec<P2> {
+        let mut out = Vec::new();
+        let mut cur: Option<f64> = None;
+        for (i, &k) in self.codes.iter().enumerate() {
+            if k == cx {
+                cur = self.vals[i].trim().parse().ok();
+            } else if k == cx + 10 {
+                if let Some(x) = cur.take() {
+                    out.push(P2::new(x, self.vals[i].trim().parse().unwrap_or(0.0)));
+                }
+            }
+        }
+        out
+    }
+}
+
+fn decode_bytes(b: &[u8]) -> String {
+    match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        // DXF fino al 2004: ANSI_1252 → per i caratteri latini basta Latin-1
+        Err(_) => b.iter().map(|&c| c as char).collect(),
+    }
+}
+
+pub fn read_dxf_bytes(b: &[u8]) -> Result<(Document, ReadReport), DxfError> {
+    if b.starts_with(b"AutoCAD Binary DXF") {
+        return Err(DxfError::Binary);
+    }
+    read_dxf(&decode_bytes(b))
+}
+
+pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return Err(DxfError::Empty);
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let mut pairs = Pairs { codes: Vec::with_capacity(lines.len() / 2), vals: Vec::with_capacity(lines.len() / 2) };
+    let mut k = 0;
+    while k + 1 < lines.len() {
+        let c = lines[k].trim().parse::<i32>().unwrap_or(-9999);
+        pairs.codes.push(c);
+        pairs.vals.push(lines[k + 1].to_string());
+        k += 2;
+    }
+    if !pairs.codes.contains(&0) {
+        return Err(DxfError::Syntax("nessuna sezione".into()));
+    }
+    let mut doc = Document::new();
+    doc.layers.clear();
+    doc.layouts[0].entities.clear();
+    // layout dagli oggetti LAYOUT (DXF 2000+): nome, ordine, foglio, blocco *Paper_Space collegato
+    let paper_map = scan_layouts(&pairs, &mut doc);
+    let mut rep = ReadReport::default();
+    let mut i = 0;
+    let n = pairs.len();
+    let is = |i: usize, c: i32, v: &str| i < n && pairs.codes[i] == c && pairs.vals[i].trim() == v;
+    while i < n {
+        if is(i, 0, "SECTION") && i + 1 < n && pairs.codes[i + 1] == 2 {
+            let name = pairs.vals[i + 1].trim().to_string();
+            i += 2;
+            let start = i;
+            while i < n && !is(i, 0, "ENDSEC") {
+                i += 1;
+            }
+            let end = i;
+            match name.as_str() {
+                "HEADER" => read_header(&pairs, start, end, &mut doc, &mut rep),
+                "TABLES" => read_tables(&pairs, start, end, &mut doc),
+                "BLOCKS" => read_blocks(&pairs, start, end, &mut doc, &mut rep, &paper_map),
+                "ENTITIES" => {
+                    let ents = read_entities(&pairs, start, end, &mut rep);
+                    for e in ents {
+                        if e.1 {
+                            let li = paper_map.get("*PAPER_SPACE").copied().unwrap_or(0);
+                            doc.layouts[li].entities.push(e.0);
+                        } else {
+                            doc.model.push(e.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    if doc.layer("0").is_none() {
+        doc.layers.insert(0, Layer::new("0", 7));
+    }
+    // livelli usati ma non dichiarati
+    let used: Vec<String> = doc.model.iter().chain(doc.layouts.iter().flat_map(|l| l.entities.iter())).map(|e| e.props.layer.clone()).collect();
+    for l in used {
+        doc.ensure_layer(&l);
+    }
+    // se nel file non c'è una finestra di layout, se ne crea una che mostra tutto
+    if !doc.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Viewport { .. })) {
+        add_default_viewport(&mut doc);
+    }
+    doc.renumber();
+    rep.entities = doc.model.len() + doc.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
+    Ok((doc, rep))
+}
+
+/// Finestra standard del Layout1: il foglio meno i margini, con la vista estesa del modello.
+pub fn add_default_viewport(doc: &mut Document) {
+    let (w, h) = (doc.layouts[0].paper_w, doc.layouts[0].paper_h);
+    let bb = doc.extents(Space::Model);
+    let (vc, vh) = if bb.is_empty() { (P2::new(w / 2.0, h / 2.0), h - 20.0) } else { (bb.center(), (bb.height()).max(bb.width() * (h - 20.0) / (w - 20.0)) * 1.05) };
+    let mut e = Entity::new(Geom::Viewport { c: P2::new(w / 2.0, h / 2.0), w: w - 20.0, h: h - 20.0, view_c: vc, view_h: vh.max(1e-6), on: true });
+    e.props.layer = "0".into();
+    doc.layouts[0].entities.insert(0, e);
+}
+
+fn read_header(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut ReadReport) {
+    let mut i = s;
+    while i < e {
+        if p.codes[i] == 9 {
+            let var = p.vals[i].trim();
+            let v = p.vals.get(i + 1).map(|v| v.trim()).unwrap_or("");
+            match var {
+                "$ACADVER" => rep.version = v.to_string(),
+                "$LTSCALE" => doc.header.ltscale = v.parse().unwrap_or(1.0),
+                "$TEXTSIZE" => doc.header.textsize = v.parse().unwrap_or(2.5),
+                "$DIMTXT" => doc.header.dimtxt = v.parse().unwrap_or(2.5),
+                "$INSUNITS" => doc.header.insunits = v.parse().unwrap_or(4),
+                "$PDMODE" => doc.header.pdmode = v.parse().unwrap_or(0),
+                "$PDSIZE" => doc.header.pdsize = v.parse().unwrap_or(0.0),
+                "$CLAYER" => doc.current_layer = v.to_string(),
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+}
+
+fn records(p: &Pairs, s: usize, e: usize) -> Vec<(String, usize, usize)> {
+    // (tipo, inizio, fine) di ogni gruppo che comincia con un codice 0
+    let mut out = Vec::new();
+    let mut i = s;
+    while i < e {
+        if p.codes[i] == 0 {
+            let t = p.vals[i].trim().to_string();
+            let st = i + 1;
+            let mut j = st;
+            while j < e && p.codes[j] != 0 {
+                j += 1;
+            }
+            out.push((t, st, j));
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
+    // handle → nome dei BLOCK_RECORD (le frecce degli stili di quota li citano per handle)
+    let mut brec: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for (t, a, b) in records(p, s, e) {
+        if t == "BLOCK_RECORD" {
+            let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+            if let (Some(h), Some(n)) = (r.s(5), r.s(2)) {
+                brec.insert(h.trim().to_ascii_uppercase(), n.to_string());
+            }
+        }
+    }
+    for (t, a, b) in records(p, s, e) {
+        let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+        match t.as_str() {
+            "LAYER" => {
+                let Some(name) = r.s(2) else { continue };
+                let c = r.i(62).unwrap_or(7);
+                let flags = r.i(70).unwrap_or(0);
+                let mut l = Layer::new(name, c.unsigned_abs().clamp(1, 255) as u8);
+                if let Some(tc) = r.i(420) {
+                    l.color = Color::Rgb(((tc >> 16) & 255) as u8, ((tc >> 8) & 255) as u8, (tc & 255) as u8);
+                }
+                l.on = c >= 0;
+                l.frozen = flags & 1 != 0;
+                l.locked = flags & 4 != 0;
+                l.linetype = r.s(6).unwrap_or("CONTINUOUS").to_string();
+                l.lineweight = r.i(370).map(LineWeight::from_code).unwrap_or(LineWeight::Default);
+                l.plot = r.i(290).map(|v| v != 0).unwrap_or(true);
+                if doc.layer(name).is_none() {
+                    doc.layers.push(l);
+                }
+            }
+            "LTYPE" => {
+                let Some(name) = r.s(2) else { continue };
+                if name.eq_ignore_ascii_case("BYLAYER") || name.eq_ignore_ascii_case("BYBLOCK") {
+                    continue;
+                }
+                let pat = r.all_f(49);
+                let desc = r.s(3).unwrap_or("").to_string();
+                if let Some(lt) = doc.linetypes.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name)) {
+                    if !pat.is_empty() {
+                        lt.pattern = pat;
+                    }
+                } else {
+                    doc.linetypes.push(Linetype { name: name.into(), description: desc, pattern: pat });
+                }
+            }
+            "STYLE" => {
+                let Some(name) = r.s(2) else { continue };
+                if name.is_empty() || r.i(70).unwrap_or(0) & 1 != 0 {
+                    continue;
+                }
+                let ts = TextStyle { name: name.into(), font: r.s(3).unwrap_or("").to_string(), height: r.fd(40, 0.0), width_factor: r.fd(41, 1.0), oblique: r.fd(50, 0.0) };
+                if let Some(x) = doc.text_styles.iter_mut().find(|t| t.name.eq_ignore_ascii_case(name)) {
+                    *x = ts;
+                } else {
+                    doc.text_styles.push(ts);
+                }
+            }
+            "DIMSTYLE" => {
+                let Some(name) = r.s(2) else { continue };
+                let base = DimStyle::default();
+                let ds = DimStyle {
+                    name: name.into(),
+                    txt: r.fd(140, base.txt),
+                    asz: r.fd(41, base.asz),
+                    exo: r.fd(42, base.exo),
+                    exe: r.fd(44, base.exe),
+                    gap: r.fd(147, base.gap).abs(),
+                    dec: r.i(271).map(|v| v.clamp(0, 8) as usize).unwrap_or(base.dec),
+                    scale: { let v = r.fd(40, 1.0); if v > 0.0 { v } else { 1.0 } },
+                    dsep: r.i(278).and_then(|c| char::from_u32(c as u32)).filter(|c| *c == ',' || *c == '.').unwrap_or('.'),
+                    arrow: match r.s(342).or(r.s(343)).and_then(|h| brec.get(&h.trim().to_ascii_uppercase())) {
+                        Some(n) => ArrowKind::from_block(n),
+                        None => ArrowKind::from_block(r.s(5).unwrap_or("")),
+                    },
+                    text_style: "Standard".into(),
+                    post: r.s(3).unwrap_or("").to_string(),
+                    lfac: { let v = r.fd(144, 1.0); if v != 0.0 { v.abs() } else { 1.0 } },
+                    adec: r.i(179).map(|v| v.clamp(0, 8) as usize).unwrap_or(0),
+                };
+                if let Some(x) = doc.dim_styles.iter_mut().find(|t| t.name.eq_ignore_ascii_case(name)) {
+                    *x = ds;
+                } else {
+                    doc.dim_styles.push(ds);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Legge gli oggetti LAYOUT e prepara i layout del documento; restituisce nome del blocco → indice.
+fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<String, usize> {
+    let mut brec: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut lays: Vec<(i32, String, f64, f64, String)> = Vec::new();
+    for (t, a, b) in records(p, 0, p.len()) {
+        let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+        match t.as_str() {
+            "BLOCK_RECORD" => {
+                if let (Some(h), Some(n)) = (r.s(5), r.s(2)) {
+                    brec.insert(h.trim().to_ascii_uppercase(), n.to_ascii_uppercase());
+                }
+            }
+            "LAYOUT" => {
+                // il nome è il codice 1 dopo il marcatore AcDbLayout
+                let sub = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 100 && v.trim() == "AcDbLayout").unwrap_or(0);
+                let tail = Rec { codes: &r.codes[sub..], vals: &r.vals[sub..] };
+                let name = tail.s(1).unwrap_or("").to_string();
+                let order = tail.i(71).unwrap_or(0);
+                let owner = tail.codes.iter().rposition(|c| *c == 330).map(|i| tail.vals[i].trim().to_ascii_uppercase()).unwrap_or_default();
+                let (mut w, mut h) = (r.fd(44, 420.0), r.fd(45, 297.0));
+                if r.i(73).unwrap_or(0) % 2 == 1 {
+                    std::mem::swap(&mut w, &mut h);
+                }
+                if r.i(72).unwrap_or(1) == 0 {
+                    // pollici
+                    w *= 25.4;
+                    h *= 25.4;
+                }
+                if name.eq_ignore_ascii_case("Model") || name.is_empty() {
+                    continue;
+                }
+                lays.push((order, name, w, h, owner));
+            }
+            _ => {}
+        }
+    }
+    let mut map = std::collections::HashMap::new();
+    if lays.is_empty() {
+        return map;
+    }
+    lays.sort_by_key(|l| l.0);
+    doc.layouts.clear();
+    for (i, (_, name, w, h, owner)) in lays.into_iter().enumerate() {
+        let (w, h) = if w > 1.0 && h > 1.0 { (w, h) } else { (420.0, 297.0) };
+        doc.layouts.push(Layout { name, paper_w: w, paper_h: h, entities: Vec::new() });
+        if let Some(bn) = brec.get(&owner) {
+            map.insert(bn.clone(), i);
+        }
+    }
+    map
+}
+
+fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut ReadReport, paper_map: &std::collections::HashMap<String, usize>) {
+    let mut i = s;
+    while i < e {
+        if p.codes[i] == 0 && p.vals[i].trim() == "BLOCK" {
+            let st = i + 1;
+            let mut j = st;
+            while j < e && p.codes[j] != 0 {
+                j += 1;
+            }
+            let r = Rec { codes: &p.codes[st..j], vals: &p.vals[st..j] };
+            let name = r.s(2).unwrap_or("").to_string();
+            let base = r.p(10);
+            let es = j;
+            let mut k = j;
+            while k < e && !(p.codes[k] == 0 && p.vals[k].trim() == "ENDBLK") {
+                k += 1;
+            }
+            let upper = name.to_ascii_uppercase();
+            let ents: Vec<Entity> = read_entities(p, es, k, rep).into_iter().map(|(e, _)| e).collect();
+            if upper.starts_with("*PAPER_SPACE") {
+                let li = paper_map.get(&upper).copied().unwrap_or(0).min(doc.layouts.len() - 1);
+                for en in ents {
+                    doc.layouts[li].entities.push(en);
+                }
+            } else if !upper.starts_with("*MODEL_SPACE") && !name.is_empty() {
+                doc.blocks.insert(name.clone(), Block { name, base, entities: ents });
+            }
+            i = k + 1;
+            continue;
+        }
+        i += 1;
+    }
+}
+
+fn props_of(r: &Rec) -> Props {
+    let mut pr = Props { layer: r.s(8).unwrap_or("0").to_string(), ..Props::default() };
+    if let Some(c) = r.i(62) {
+        pr.color = Color::from_aci_code(c);
+    }
+    if let Some(tc) = r.i(420) {
+        pr.color = Color::Rgb(((tc >> 16) & 255) as u8, ((tc >> 8) & 255) as u8, (tc & 255) as u8);
+    }
+    if let Some(lt) = r.s(6) {
+        if !lt.eq_ignore_ascii_case("BYLAYER") {
+            pr.linetype = Some(lt.to_string());
+        }
+    }
+    if let Some(lw) = r.i(370) {
+        pr.lineweight = LineWeight::from_code(lw);
+    }
+    pr.ltscale = r.fd(48, 1.0);
+    pr
+}
+
+/// Le entità fra s ed e. Restituisce (entità, sta nello spazio carta).
+fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(Entity, bool)> {
+    let recs = records(p, s, e);
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < recs.len() {
+        let (t, a, b) = &recs[k];
+        let r = Rec { codes: &p.codes[*a..*b], vals: &p.vals[*a..*b] };
+        let paper = r.i(67).unwrap_or(0) == 1;
+        let props = props_of(&r);
+        let mut push = |g: Geom, pr: Props| out.push((Entity::with_props(g, pr), paper));
+        match t.as_str() {
+            "LINE" => push(Geom::Line { a: r.p(10), b: r.p(11) }, props),
+            "CIRCLE" => push(Geom::Circle { c: r.p(10), r: r.fd(40, 0.0) }, props),
+            "ARC" => push(Geom::Arc { c: r.p(10), r: r.fd(40, 0.0), a0: rad(r.fd(50, 0.0)), a1: rad(r.fd(51, 360.0)) }, props),
+            "POINT" => push(Geom::Point { p: r.p(10) }, props),
+            "LWPOLYLINE" => {
+                let flags = r.i(70).unwrap_or(0);
+                let mut verts: Vec<Vertex> = Vec::new();
+                let mut x: Option<f64> = None;
+                for (i, &c) in r.codes.iter().enumerate() {
+                    let v = r.vals[i].trim();
+                    match c {
+                        10 => x = v.parse().ok(),
+                        20 => {
+                            if let Some(xx) = x.take() {
+                                verts.push(Vertex { p: P2::new(xx, v.parse().unwrap_or(0.0)), bulge: 0.0 });
+                            }
+                        }
+                        42 => {
+                            if let Some(last) = verts.last_mut() {
+                                last.bulge = v.parse().unwrap_or(0.0);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(43, 0.0) }, props);
+            }
+            "POLYLINE" => {
+                let flags = r.i(70).unwrap_or(0);
+                let mut verts = Vec::new();
+                let mut j = k + 1;
+                while j < recs.len() && recs[j].0 == "VERTEX" {
+                    let (_, va, vb) = recs[j];
+                    let vr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
+                    let vf = vr.i(70).unwrap_or(0);
+                    // 16 = punto di controllo di una spline adattata: non è un vertice da disegnare
+                    if vf & 16 == 0 && vf & 128 == 0 {
+                        verts.push(Vertex { p: vr.p(10), bulge: vr.fd(42, 0.0) });
+                    }
+                    j += 1;
+                }
+                if j < recs.len() && recs[j].0 == "SEQEND" {
+                    j += 1;
+                }
+                k = j;
+                if flags & (16 | 64) != 0 {
+                    *rep.skipped.entry("POLYLINE (mesh)".into()).or_default() += 1;
+                } else {
+                    push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(40, 0.0) }, props);
+                }
+                continue;
+            }
+            "TEXT" | "ATTRIB" => {
+                if t == "ATTRIB" && r.i(70).unwrap_or(0) & 1 != 0 {
+                    k += 1;
+                    continue;
+                }
+                let hj = r.i(72).unwrap_or(0);
+                let vj = r.i(if t == "ATTRIB" { 74 } else { 73 }).unwrap_or(0);
+                let h = match hj {
+                    1 | 4 => HAlign::Center,
+                    2 => HAlign::Right,
+                    _ => HAlign::Left,
+                };
+                let v = if hj == 4 {
+                    VAlign::Middle
+                } else {
+                    match vj {
+                        1 => VAlign::Bottom,
+                        2 => VAlign::Middle,
+                        3 => VAlign::Top,
+                        _ => VAlign::Baseline,
+                    }
+                };
+                let align_pt = if hj != 0 || vj != 0 { r.f(11).map(|_| r.p(11)) } else { None };
+                push(
+                    Geom::Text {
+                        p: r.p(10),
+                        align_pt,
+                        height: r.fd(40, 2.5),
+                        rot: rad(r.fd(50, 0.0)),
+                        value: decode_dxf_text(r.s(1).unwrap_or("")),
+                        style: r.s(7).unwrap_or("Standard").to_string(),
+                        h,
+                        v,
+                        width_factor: r.fd(41, 1.0),
+                    },
+                    props,
+                );
+            }
+            "MTEXT" => {
+                let mut raw = String::new();
+                for (i, &c) in r.codes.iter().enumerate() {
+                    if c == 3 {
+                        raw.push_str(&r.vals[i]);
+                    }
+                }
+                raw.push_str(r.s(1).unwrap_or(""));
+                // la direzione 11/21 ha la precedenza; il codice 50 è in gradi come lo scrive ezdxf
+                let rot = match r.f(11) {
+                    Some(_) => r.p(11).angle(),
+                    None => rad(r.fd(50, 0.0)),
+                };
+                push(
+                    Geom::MText { p: r.p(10), height: r.fd(40, 2.5), width: r.fd(41, 0.0), rot, value: clean_mtext(&raw), style: r.s(7).unwrap_or("Standard").to_string(), attach: r.i(71).unwrap_or(1).clamp(1, 9) as u8 },
+                    props,
+                );
+            }
+            "ELLIPSE" => push(Geom::Ellipse { c: r.p(10), major: r.p(11), ratio: r.fd(40, 1.0), t0: r.fd(41, 0.0), t1: r.fd(42, std::f64::consts::TAU) }, props),
+            "SPLINE" => {
+                let flags = r.i(70).unwrap_or(0);
+                push(Geom::Spline { degree: r.i(71).unwrap_or(3).max(1) as u32, ctrl: r.all_p(10), knots: r.all_f(40), fit: r.all_p(11), closed: flags & 1 != 0 }, props);
+            }
+            "INSERT" => {
+                let name = r.s(2).unwrap_or("").to_string();
+                push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)) }, props);
+                // gli ATTRIB che seguono vengono letti come testi
+            }
+            "SEQEND" => {}
+            "HATCH" => {
+                if let Some(g) = read_hatch(&r) {
+                    push(g, props);
+                }
+            }
+            "SOLID" | "TRACE" => {
+                let p3 = r.p(12);
+                let p4 = if r.f(13).is_some() { r.p(13) } else { p3 };
+                push(Geom::Solid { pts: [r.p(10), r.p(11), p3, p4] }, props);
+            }
+            "DIMENSION" => {
+                let ty = r.i(70).unwrap_or(0) & 7;
+                let text = decode_dxf_text(r.s(1).unwrap_or(""));
+                let style = r.s(3).unwrap_or("Standard").to_string();
+                let mk = |kind: DimKind, p1: P2, p2: P2, dim_pt: P2| Geom::Dim { kind, p1, p2, dim_pt, text: text.clone(), height: 0.0, style: style.clone() };
+                let g = match ty {
+                    0 => Some(mk(DimKind::Rotated(rad(r.fd(50, 0.0))), r.p(13), r.p(14), r.p(10))),
+                    1 => Some(mk(DimKind::Aligned, r.p(13), r.p(14), r.p(10))),
+                    2 => {
+                        // due linee: 13-14 e 15-10, arco in 16
+                        let (a1, a2, b1, b2) = (r.p(13), r.p(14), r.p(15), r.p(10));
+                        gbcad_core::intersect::line_line(a1, a2, b1, b2).map(|(v, _, _)| {
+                            let pa = if a1.dist(v) > a2.dist(v) { a1 } else { a2 };
+                            let pb = if b1.dist(v) > b2.dist(v) { b1 } else { b2 };
+                            mk(DimKind::Angular(v), pa, pb, r.p(16))
+                        })
+                    }
+                    5 => Some(mk(DimKind::Angular(r.p(15)), r.p(13), r.p(14), r.p(10))),
+                    3 => {
+                        let (a, b) = (r.p(10), r.p(15));
+                        Some(mk(DimKind::Diameter, (a + b) * 0.5, b, r.p(11)))
+                    }
+                    4 => Some(mk(DimKind::Radius, r.p(10), r.p(15), r.p(11))),
+                    _ => None,
+                };
+                match g {
+                    Some(g) => push(g, props),
+                    None => {
+                        // le altre quote (ordinate) si mostrano col loro blocco anonimo
+                        if let Some(bn) = r.s(2) {
+                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0 }, props);
+                        }
+                    }
+                }
+            }
+            "VIEWPORT" => {
+                let id = r.i(69).unwrap_or(2);
+                if id != 1 {
+                    let vh = r.fd(45, 100.0);
+                    push(Geom::Viewport { c: r.p(10), w: r.fd(40, 100.0), h: r.fd(41, 100.0), view_c: r.p(12), view_h: vh, on: true }, props);
+                }
+            }
+            other => {
+                *rep.skipped.entry(other.to_string()).or_default() += 1;
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// Cursore sequenziale sulle coppie di un'entità (per HATCH, dove l'ordine conta).
+struct Seq<'a, 'b> {
+    r: &'b Rec<'a>,
+    i: usize,
+}
+
+impl Seq<'_, '_> {
+    fn peek(&self) -> Option<i32> {
+        self.r.codes.get(self.i).copied()
+    }
+    fn take(&mut self, c: i32) -> Option<&str> {
+        if self.peek() == Some(c) {
+            self.i += 1;
+            Some(self.r.vals[self.i - 1].trim())
+        } else {
+            None
+        }
+    }
+    fn num(&mut self, c: i32) -> Option<f64> {
+        self.take(c).and_then(|v| v.parse().ok())
+    }
+    fn int(&mut self, c: i32) -> Option<i64> {
+        self.num(c).map(|v| v as i64)
+    }
+    /// Avanza fino al prossimo codice `c`.
+    fn seek(&mut self, c: i32) -> bool {
+        while let Some(k) = self.peek() {
+            if k == c {
+                return true;
+            }
+            self.i += 1;
+        }
+        false
+    }
+    fn pt(&mut self, cx: i32) -> Option<P2> {
+        let x = self.num(cx)?;
+        let y = self.num(cx + 10).unwrap_or(0.0);
+        self.num(cx + 20);
+        Some(P2::new(x, y))
+    }
+}
+
+fn read_hatch(r: &Rec) -> Option<Geom> {
+    let mut s = Seq { r, i: 0 };
+    if !s.seek(2) {
+        return None;
+    }
+    let pattern = s.take(2).unwrap_or("").to_string();
+    s.seek(70);
+    let solid = s.int(70).unwrap_or(0) & 1 != 0;
+    s.seek(91);
+    let nloops = s.int(91).unwrap_or(0).max(0) as usize;
+    let mut loops: Vec<Vec<Vertex>> = Vec::new();
+    for _ in 0..nloops {
+        if !s.seek(92) {
+            break;
+        }
+        let flags = s.int(92).unwrap_or(0);
+        let mut verts: Vec<Vertex> = Vec::new();
+        if flags & 2 != 0 {
+            let has_bulge = s.int(72).unwrap_or(0) != 0;
+            s.int(73);
+            let n = s.int(93).unwrap_or(0).max(0) as usize;
+            for _ in 0..n {
+                s.seek(10);
+                let p = s.pt(10).unwrap_or(P2::ZERO);
+                let bulge = if has_bulge { s.num(42).unwrap_or(0.0) } else { 0.0 };
+                verts.push(Vertex { p, bulge });
+            }
+        } else {
+            let n = s.int(93).unwrap_or(0).max(0) as usize;
+            for _ in 0..n {
+                s.seek(72);
+                let ty = s.int(72).unwrap_or(1);
+                match ty {
+                    1 => {
+                        let a = s.pt(10).unwrap_or(P2::ZERO);
+                        let _b = s.pt(11);
+                        push_vertex(&mut verts, a, 0.0);
+                    }
+                    2 => {
+                        let c = s.pt(10).unwrap_or(P2::ZERO);
+                        let rr = s.num(40).unwrap_or(0.0);
+                        let a0 = gbcad_core::geom::rad(s.num(50).unwrap_or(0.0));
+                        let a1 = gbcad_core::geom::rad(s.num(51).unwrap_or(0.0));
+                        let ccw = s.int(73).unwrap_or(1) != 0;
+                        // in senso orario gli angoli sono riflessi
+                        let s0 = if ccw { a0 } else { -a0 };
+                        let mut sw = gbcad_core::geom::sweep_ccw(a0, a1);
+                        if sw.abs() < 1e-12 {
+                            sw = std::f64::consts::TAU;
+                        }
+                        let sw = if ccw { sw } else { -sw };
+                        let start = c + P2::polar(rr, s0);
+                        if sw.abs() >= std::f64::consts::TAU - 1e-9 {
+                            // cerchio intero: due semicerchi
+                            let mid = c + P2::polar(rr, s0 + sw / 2.0);
+                            let b = (sw / 8.0).tan();
+                            push_vertex(&mut verts, start, b);
+                            push_vertex(&mut verts, mid, b);
+                        } else {
+                            push_vertex(&mut verts, start, (sw / 4.0).tan());
+                        }
+                    }
+                    3 => {
+                        let c = s.pt(10).unwrap_or(P2::ZERO);
+                        let major = s.pt(11).unwrap_or(P2::new(1.0, 0.0));
+                        let ratio = s.num(40).unwrap_or(1.0);
+                        let t0 = gbcad_core::geom::rad(s.num(50).unwrap_or(0.0));
+                        let t1 = gbcad_core::geom::rad(s.num(51).unwrap_or(360.0));
+                        let ccw = s.int(73).unwrap_or(1) != 0;
+                        let mut sw = gbcad_core::geom::sweep_ccw(t0, t1);
+                        if sw.abs() < 1e-12 {
+                            sw = std::f64::consts::TAU;
+                        }
+                        let n = 32;
+                        for k in 0..n {
+                            let t = t0 + sw * k as f64 / n as f64;
+                            let mut q = gbcad_core::tess::ellipse_point(c, major, ratio, t);
+                            if !ccw {
+                                q = P2::new(q.x, 2.0 * c.y - q.y);
+                            }
+                            push_vertex(&mut verts, q, 0.0);
+                        }
+                    }
+                    4 => {
+                        let degree = s.int(94).unwrap_or(3).max(1) as u32;
+                        s.int(73);
+                        s.int(74);
+                        let nk = s.int(95).unwrap_or(0).max(0) as usize;
+                        let nc = s.int(96).unwrap_or(0).max(0) as usize;
+                        let mut knots = Vec::new();
+                        for _ in 0..nk {
+                            knots.push(s.num(40).unwrap_or(0.0));
+                        }
+                        let mut ctrl = Vec::new();
+                        for _ in 0..nc {
+                            ctrl.push(s.pt(10).unwrap_or(P2::ZERO));
+                            s.num(42);
+                        }
+                        let mut fit = Vec::new();
+                        if let Some(nf) = s.int(97) {
+                            for _ in 0..nf.max(0) {
+                                fit.push(s.pt(11).unwrap_or(P2::ZERO));
+                            }
+                        }
+                        let pts = gbcad_core::tess::spline_points(degree, &ctrl, &knots, &fit, false, 8);
+                        for q in pts.iter().take(pts.len().saturating_sub(1)) {
+                            push_vertex(&mut verts, *q, 0.0);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if verts.len() >= 2 {
+            loops.push(verts);
+        }
+    }
+    let mut scale = 1.0;
+    let mut angle = 0.0;
+    let mut lines = Vec::new();
+    if s.seek(75) {
+        s.int(75);
+        s.int(76);
+        if !solid {
+            angle = gbcad_core::geom::rad(s.num(52).unwrap_or(0.0));
+            scale = s.num(41).unwrap_or(1.0);
+            s.int(77);
+            let n = s.int(78).unwrap_or(0).max(0) as usize;
+            for _ in 0..n {
+                if !s.seek(53) {
+                    break;
+                }
+                let a = gbcad_core::geom::rad(s.num(53).unwrap_or(0.0));
+                let base = P2::new(s.num(43).unwrap_or(0.0), s.num(44).unwrap_or(0.0));
+                let offset = P2::new(s.num(45).unwrap_or(0.0), s.num(46).unwrap_or(0.0));
+                let nd = s.int(79).unwrap_or(0).max(0) as usize;
+                let mut dashes = Vec::new();
+                for _ in 0..nd {
+                    dashes.push(s.num(49).unwrap_or(0.0));
+                }
+                lines.push(PatLine { angle: a, base, offset, dashes });
+            }
+        }
+    }
+    // i riempimenti sfumati (codice 450) si mostrano pieni
+    let gradient = r.i(450).unwrap_or(0) != 0;
+    let solid = solid || gradient;
+    if !solid && lines.is_empty() {
+        lines = gbcad_core::hatch::pattern_lines(&pattern, scale, angle).unwrap_or_default();
+    }
+    if loops.is_empty() {
+        return None;
+    }
+    Some(Geom::Hatch { loops, pattern: if solid { "SOLID".into() } else { pattern }, scale, angle, solid, lines })
+}
+
+fn push_vertex(v: &mut Vec<Vertex>, p: P2, bulge: f64) {
+    if let Some(last) = v.last_mut() {
+        if last.p.approx_eq(p, 1e-9) {
+            last.bulge = bulge;
+            return;
+        }
+    }
+    v.push(Vertex { p, bulge });
+}

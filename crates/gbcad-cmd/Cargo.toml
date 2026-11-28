@@ -1,0 +1,10 @@
+[package]
+name = "gbcad-cmd"
+description = "Riga di comando stile AutoCAD: alias, input coordinate, comandi"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gbcad-core.workspace = true
+gbcad-lisp.workspace = true

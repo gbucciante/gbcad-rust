@@ -1,0 +1,441 @@
+//! Prove dei comandi senza interfaccia: si "digita" come farebbe una persona.
+
+use super::*;
+
+fn eng() -> Engine {
+    let mut e = Engine::new();
+    e.st.modes.osnap = false;
+    e.st.modes.polar = false;
+    e
+}
+
+fn type_all(e: &mut Engine, cmds: &[&str]) {
+    for c in cmds {
+        e.submit(c);
+    }
+}
+
+#[test]
+fn line_with_close_and_undo() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "@100,0", "@0,50", "@-100,0", "C"]);
+    assert!(e.is_idle());
+    assert_eq!(e.st.doc.model.len(), 4);
+    // ogni segmento si annulla da solo
+    e.submit("U");
+    assert_eq!(e.st.doc.model.len(), 3);
+    e.submit("REDO");
+    assert_eq!(e.st.doc.model.len(), 4);
+}
+
+#[test]
+fn line_italian_alias_and_polar() {
+    let mut e = eng();
+    type_all(&mut e, &["LINEA", "10,10", "@20<90", ""]);
+    assert_eq!(e.st.doc.model.len(), 1);
+    match e.st.doc.model[0].geom {
+        Geom::Line { b, .. } => assert!(b.approx_eq(p2(10.0, 30.0), 1e-9)),
+        _ => panic!(),
+    }
+}
+
+#[test]
+fn repeat_last_command_with_enter() {
+    let mut e = eng();
+    type_all(&mut e, &["C", "0,0", "5"]);
+    e.enter(); // ripete CERCHIO
+    assert_eq!(e.active_name(), Some("circle"));
+    type_all(&mut e, &["20,0", "D", "10"]);
+    assert_eq!(e.st.doc.model.len(), 2);
+    assert_eq!(e.st.doc.model[1].geom, Geom::Circle { c: p2(20.0, 0.0), r: 5.0 });
+}
+
+#[test]
+fn rect_move_copy_mirror() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "10,5"]);
+    let id = e.st.doc.model[0].id;
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["M", "0,0", "100,0"]);
+    let bb = e.st.doc.entity_bbox(&e.st.doc.model[0]);
+    assert!(bb.min.approx_eq(p2(100.0, 0.0), 1e-9));
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["CO", "0,0", "0,10", "0,20", ""]);
+    assert_eq!(e.st.doc.model.len(), 3);
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["MI", "0,0", "0,10", "N"]);
+    assert_eq!(e.st.doc.model.len(), 4);
+    let bb = e.st.doc.entity_bbox(e.st.doc.model.last().unwrap());
+    assert!(bb.max.approx_eq(p2(-100.0, 5.0), 1e-9));
+}
+
+#[test]
+fn rotate_and_scale_values() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    let id = e.st.doc.model[0].id;
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["RO", "0,0", "90"]);
+    match e.st.doc.model[0].geom {
+        Geom::Line { b, .. } => assert!(b.approx_eq(p2(0.0, 10.0), 1e-9)),
+        _ => panic!(),
+    }
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["SC", "0,0", "2"]);
+    assert!((e.st.doc.model[0].geom.length() - 20.0).abs() < 1e-9);
+}
+
+#[test]
+fn offset_trim_fillet() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    type_all(&mut e, &["L", "50,-10", "50,10", ""]);
+    let h = e.st.doc.model[0].id;
+    // OFFSET 5 verso l'alto
+    e.submit("O");
+    e.submit("5");
+    e.click(p2(20.0, 0.0), Some(h));
+    e.click(p2(20.0, 3.0), None);
+    e.enter();
+    assert_eq!(e.st.doc.model.len(), 3);
+    // TAGLIA: la linea orizzontale a destra della verticale
+    e.submit("TR");
+    e.click(p2(80.0, 0.0), Some(h));
+    e.enter();
+    let horiz: Vec<_> = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Line{a,b} if a.y.abs()<1e-9 && b.y.abs()<1e-9)).collect();
+    assert_eq!(horiz.len(), 1);
+    assert!((horiz[0].geom.length() - 50.0).abs() < 1e-9);
+}
+
+#[test]
+fn layers_command_line() {
+    let mut e = eng();
+    type_all(&mut e, &["-LAYER", "N", "MURI, PORTE", "I", "MURI", ""]);
+    assert!(e.st.doc.layer("PORTE").is_some());
+    assert_eq!(e.st.doc.current_layer, "MURI");
+    type_all(&mut e, &["L", "0,0", "1,1", ""]);
+    assert_eq!(e.st.doc.model[0].props.layer, "MURI");
+    type_all(&mut e, &["-LA", "C", "1 MURI", ""]);
+    assert_eq!(e.st.doc.layer("MURI").unwrap().color, Color::Aci(1));
+}
+
+#[test]
+fn pline_with_arc_segment() {
+    let mut e = eng();
+    type_all(&mut e, &["PL", "0,0", "10,0", "R", "10,10", "L", "0,10", "C"]);
+    let g = &e.st.doc.model[0].geom;
+    // rettangolo 10x10 con un lato a semicerchio verso destra
+    let area = g.area().unwrap();
+    assert!((area - (100.0 + std::f64::consts::PI * 25.0 / 2.0)).abs() < 1e-6, "area {area}");
+}
+
+#[test]
+fn block_and_insert() {
+    let mut e = eng();
+    type_all(&mut e, &["C", "0,0", "1"]);
+    let id = e.st.doc.model[0].id;
+    e.add_to_selection(&[id]);
+    type_all(&mut e, &["B", "TONDO", "0,0"]);
+    assert!(e.st.doc.blocks.contains_key("TONDO"));
+    assert!(matches!(e.st.doc.model[0].geom, Geom::Insert { .. }));
+    type_all(&mut e, &["I", "TONDO", "10,10", "2", "0"]);
+    let bb = e.st.doc.entity_bbox(&e.st.doc.model[1]);
+    assert!(bb.min.approx_eq(p2(8.0, 8.0), 1e-9));
+}
+
+#[test]
+fn osnap_endpoint_in_line() {
+    let mut e = Engine::new();
+    type_all(&mut e, &["L", "0,0", "10,0", ""]);
+    e.submit("L");
+    let (p, hit) = e.effective_point(p2(9.8, 0.3), 1.0);
+    assert_eq!(hit.unwrap().kind, gbcad_core::snap::SnapKind::End);
+    assert_eq!(p, p2(10.0, 0.0));
+}
+
+#[test]
+fn unknown_command_suggests() {
+    let mut e = eng();
+    e.submit("LIN");
+    assert!(e.st.log.last().unwrap().contains("LINE") || e.st.log.last().unwrap().contains("LINEA"));
+}
+
+#[test]
+fn radius_diameter_angular_dims() {
+    let mut e = eng();
+    type_all(&mut e, &["C", "0,0", "10"]);
+    let c = e.st.doc.model[0].id;
+    e.submit("DRA");
+    e.click(p2(10.0, 0.0), Some(c));
+    e.submit("20,0");
+    assert!(e.is_idle());
+    assert!(e.st.log.iter().any(|l| l.contains("R10,00")), "{:?}", e.st.log);
+    e.submit("DDI");
+    e.click(p2(0.0, 10.0), Some(c));
+    e.submit("0,25");
+    assert!(e.st.log.iter().any(|l| l.contains("Ø20,00")));
+    // angolare con due linee a 90°
+    type_all(&mut e, &["L", "0,0", "50,0", "", "L", "0,0", "0,50", ""]);
+    let n = e.st.doc.model.len();
+    let (l1, l2) = (e.st.doc.model[n - 2].id, e.st.doc.model[n - 1].id);
+    e.submit("QUOTAANGOLARE");
+    e.click(p2(40.0, 0.0), Some(l1));
+    e.click(p2(0.0, 40.0), Some(l2));
+    e.submit("20,20");
+    assert!(e.st.log.iter().any(|l| l.contains("90°")), "{:?}", e.st.log);
+    // angolare a tre punti (Invio, vertice, due punti)
+    e.submit("DAN");
+    type_all(&mut e, &["", "0,0", "10,0", "10,10", "30,5"]);
+    assert!(e.st.log.iter().any(|l| l.contains("45°")), "{:?}", e.st.log);
+    // le quote si esplodono con il loro stile
+    let dims = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Dim { .. })).count();
+    assert_eq!(dims, 4);
+    let mut flat = vec![];
+    e.st.doc.flatten(&e.st.doc.model[1].clone(), &mut flat, 0);
+    assert!(flat.iter().any(|x| matches!(&x.geom, Geom::Text { value, .. } if value == "R10,00")));
+}
+
+#[test]
+fn hatch_internal_point_with_island_and_objects() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "100,60", "C", "50,30", "10"]);
+    // una linea che attraversa il rettangolo: il punto sotto la linea trova solo la parte bassa
+    type_all(&mut e, &["L", "-10,50", "110,50", ""]);
+    type_all(&mut e, &["H", "M", "ANSI37", "SC", "2", "5,5", ""]);
+    let h = e.st.doc.model.last().unwrap().clone();
+    match &h.geom {
+        Geom::Hatch { loops, pattern, scale, .. } => {
+            assert_eq!(pattern, "ANSI37");
+            assert_eq!(*scale, 2.0);
+            assert_eq!(loops.len(), 2, "rettangolo tagliato e isola del cerchio");
+            let a = gbcad_core::hatch::hatch_area(loops);
+            assert!((a - (100.0 * 50.0 - std::f64::consts::PI * 100.0)).abs() < 2.0, "{a}");
+        }
+        g => panic!("{g:?}"),
+    }
+    // pieno dagli oggetti selezionati (il cerchio)
+    let c = e.st.doc.model[1].id;
+    e.add_to_selection(&[c]);
+    type_all(&mut e, &["H"]);
+    assert!(e.is_idle());
+    type_all(&mut e, &["TRATTEGGIO", "M", "SOLID", "S"]);
+    e.click(p2(60.0, 30.0), Some(c));
+    e.enter();
+    match &e.st.doc.model.last().unwrap().geom {
+        Geom::Hatch { solid, loops, .. } => {
+            assert!(*solid);
+            assert!((gbcad_core::hatch::hatch_area(loops) - std::f64::consts::PI * 100.0).abs() < 0.5);
+        }
+        g => panic!("{g:?}"),
+    }
+    // si sposta e si annulla come gli altri oggetti
+    let n = e.st.doc.model.len();
+    e.submit("U");
+    assert_eq!(e.st.doc.model.len(), n - 1);
+}
+
+#[test]
+fn stretch_join_pedit_draworder() {
+    let mut e = eng();
+    type_all(&mut e, &["REC", "0,0", "10,5"]);
+    // STIRA con finestra di intersezione sul lato destro
+    type_all(&mut e, &["STIRA", "8,-1", "12,6", "0,0", "@5,0"]);
+    assert!((e.st.doc.model[0].geom.area().unwrap().abs() - 75.0).abs() < 1e-9, "{:?} {:?}", e.st.log, e.st.doc.model[0].geom);
+    // UNISCI tre linee in una polilinea aperta
+    type_all(&mut e, &["L", "100,0", "110,0", "", "L", "110,0", "110,10", "", "L", "120,10", "110,10", ""]);
+    let ids: Vec<_> = e.st.doc.model[1..].iter().map(|x| x.id).collect();
+    e.add_to_selection(&ids);
+    e.submit("J");
+    assert_eq!(e.st.doc.model.len(), 2);
+    assert!(matches!(&e.st.doc.model[1].geom, Geom::Polyline { verts, closed: false, .. } if verts.len() == 4));
+    // EDITPL: chiudi, larghezza
+    let pl = e.st.doc.model[1].id;
+    e.submit("PE");
+    e.click(p2(105.0, 0.0), Some(pl));
+    type_all(&mut e, &["C", "L", "0.5", ""]);
+    assert!(matches!(&e.st.doc.model[1].geom, Geom::Polyline { closed: true, width, .. } if *width == 0.5));
+    // ORDINE: il rettangolo in primo piano
+    let r = e.st.doc.model[0].id;
+    e.add_to_selection(&[r]);
+    type_all(&mut e, &["DR", "P"]);
+    assert_eq!(e.st.doc.model.last().unwrap().id, r);
+    // EDITPL su una linea: conversione
+    type_all(&mut e, &["L", "0,50", "10,50", ""]);
+    let l = e.st.doc.model.last().unwrap().id;
+    e.submit("EDITPL");
+    e.click(p2(5.0, 50.0), Some(l));
+    type_all(&mut e, &["", ""]);
+    assert!(matches!(e.st.doc.get(l).unwrap().geom, Geom::Polyline { .. }));
+}
+
+#[test]
+fn lisp_command_entmake_entget_ssget() {
+    let mut e = eng();
+    // espressione sulla riga di comando: il valore viene stampato
+    e.submit("(+ 1 2)");
+    assert_eq!(e.st.log.last().unwrap(), "3");
+    // (command) disegna come se si digitasse
+    e.submit("(command \"_.line\" '(0 0) '(100 0) \"\")");
+    assert_eq!(e.st.doc.model.len(), 1);
+    assert!(e.is_idle());
+    // entmake + entget + entmod
+    e.lisp_load("prova.lsp", r#"
+(defun c:CERCHI (/ i)
+  (setq i 0)
+  (repeat 3
+    (entmake (list '(0 . "CIRCLE") (cons 10 (list (* i 20.0) 0.0 0.0)) '(40 . 5.0) '(8 . "FORI")))
+    (setq i (1+ i)))
+  (princ))
+(defun c:ROSSI (/ ss n e)
+  (setq ss (ssget "X" '((0 . "CIRCLE") (8 . "FOR*"))) n 0)
+  (while (< n (sslength ss))
+    (setq e (entget (ssname ss n)))
+    (entmod (subst '(62 . 1) (assoc 8 e) (append e (list '(62 . 1)))))
+    (setq n (1+ n)))
+  (princ (strcat "\nCerchi: " (itoa (sslength ss))))
+  (princ))
+"#);
+    assert_eq!(e.lisp_commands(), vec!["CERCHI".to_string(), "ROSSI".to_string()]);
+    e.submit("CERCHI");
+    assert_eq!(e.st.doc.model.len(), 4);
+    assert!(e.st.doc.layer("FORI").is_some());
+    e.submit("rossi");
+    assert!(e.st.log.iter().any(|l| l == "Cerchi: 3"), "{:?}", e.st.log);
+    let red = e.st.doc.model.iter().filter(|x| x.props.color == Color::Aci(1)).count();
+    assert_eq!(red, 3);
+    // un solo ANNULLA toglie tutto quello che ha fatto il programma
+    e.submit("U");
+    assert_eq!(e.st.doc.model.iter().filter(|x| x.props.color == Color::Aci(1)).count(), 0);
+}
+
+#[test]
+fn lisp_getpoint_waits_for_user_and_escape() {
+    let mut e = eng();
+    e.lisp_load("q.lsp", r#"
+(defun c:QUADRO (/ p l)
+  (setq p (getpoint "\nAngolo: "))
+  (initget 7)
+  (setq l (getdist p "\nLato: "))
+  (command "_pline" p (polar p 0 l) (polar p (/ pi 2) l) "")
+  (princ))
+"#);
+    e.submit("QUADRO");
+    assert_eq!(e.want(), Want::Point);
+    assert_eq!(e.st.prompt.text, "Angolo:");
+    e.click(p2(10.0, 10.0), None);
+    assert_eq!(e.want(), Want::Value);
+    e.submit("-5");
+    assert!(e.st.log.iter().any(|l| l.contains("positivo")));
+    e.submit("30");
+    assert!(e.is_idle(), "{:?}", e.st.log);
+    match &e.st.doc.model[0].geom {
+        Geom::Polyline { verts, .. } => {
+            assert_eq!(verts.len(), 3);
+            assert!(verts[1].p.approx_eq(p2(40.0, 10.0), 1e-9));
+        }
+        g => panic!("{g:?}"),
+    }
+    // Esc durante una richiesta: *error* riceve il messaggio
+    e.lisp_load("err.lsp", r#"
+(defun c:ASPETTA (/ *error*)
+  (defun *error* (m) (princ (strcat "\nInterrotto: " m)) (princ))
+  (getpoint "\nPunto: "))
+"#);
+    e.submit("ASPETTA");
+    e.cancel();
+    assert!(e.is_idle());
+    assert!(e.st.log.iter().any(|l| l == "Interrotto: Funzione annullata"), "{:?}", e.st.log);
+}
+
+#[test]
+fn lisp_pause_and_keywords() {
+    let mut e = eng();
+    e.lisp_load("k.lsp", r#"
+(defun c:SCEGLI (/ k)
+  (initget "Linea Cerchio")
+  (setq k (getkword "\nTipo [Linea/Cerchio] <Linea>: "))
+  (if (= k "Cerchio")
+    (command "_circle" pause 7)
+    (command "_line" '(0 0) pause ""))
+  (princ))
+"#);
+    e.submit("SCEGLI");
+    assert_eq!(e.st.prompt.full_text(), "Tipo [Linea/Cerchio] <Linea>:");
+    e.submit("c");
+    // il comando CERCHIO aspetta il centro (pause)
+    assert_eq!(e.want(), Want::Point);
+    e.click(p2(50.0, 50.0), None);
+    assert!(e.is_idle(), "{:?}", e.st.log);
+    match e.st.doc.model[0].geom {
+        Geom::Circle { c, r } => {
+            assert!(c.approx_eq(p2(50.0, 50.0), 1e-9));
+            assert_eq!(r, 7.0);
+        }
+        ref g => panic!("{g:?}"),
+    }
+}
+
+#[test]
+fn region_union_subtract() {
+    let mut e = eng();
+    type_all(&mut e, &["RETTANGOLO", "0,0", "100,50"]);
+    type_all(&mut e, &["C", "100,25", "25"]);
+    // quattro linee chiuse diventano una regione anche loro
+    type_all(&mut e, &["L", "20,10", "40,10", "40,40", "20,40", "C"]);
+    assert_eq!(e.st.doc.model.len(), 6);
+    type_all(&mut e, &["REGIONE", "T", ""]);
+    assert_eq!(e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Region { .. })).count(), 3, "{:?}", e.st.log);
+    let ids: Vec<EntityId> = e.st.doc.model.iter().map(|x| x.id).collect();
+    // unione rettangolo + cerchio
+    e.add_to_selection(&ids[0..2]);
+    e.submit("UNIONE");
+    assert_eq!(e.st.doc.model.len(), 2);
+    let area_u = match &e.st.doc.model[1].geom {
+        Geom::Region { loops } => hatch::hatch_area(loops),
+        g => panic!("{g:?}"),
+    };
+    let expect = 5000.0 + std::f64::consts::PI * 625.0 / 2.0;
+    assert!((area_u - expect).abs() < 5.0, "{area_u} {expect}");
+    // sottrai il quadrato: rimane un foro
+    let (big, small) = (e.st.doc.model[1].id, e.st.doc.model[0].id);
+    e.submit("SOTTRAI");
+    e.add_to_selection(&[big]);
+    e.submit("");
+    e.add_to_selection(&[small]);
+    e.submit("");
+    assert_eq!(e.st.doc.model.len(), 1);
+    match &e.st.doc.model[0].geom {
+        Geom::Region { loops } => {
+            assert_eq!(loops.len(), 2);
+            assert!((hatch::hatch_area(loops) - (expect - 600.0)).abs() < 5.0);
+        }
+        g => panic!("{g:?}"),
+    }
+}
+
+#[test]
+fn ucs_coordinates_and_ortho() {
+    let mut e = eng();
+    // UCS con origine in 100,100 ruotato di 90°
+    type_all(&mut e, &["UCS", "100,100", "100,200"]);
+    assert!((e.st.ucs.angle - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+    type_all(&mut e, &["L", "0,0", "@10,0", ""]);
+    match e.st.doc.model[0].geom {
+        Geom::Line { a, b } => {
+            assert!(a.approx_eq(p2(100.0, 100.0), 1e-9));
+            assert!(b.approx_eq(p2(100.0, 110.0), 1e-9), "{b:?}");
+        }
+        ref g => panic!("{g:?}"),
+    }
+    // orto lungo gli assi dell'UCS
+    e.st.modes.ortho = true;
+    e.run("line");
+    e.click(p2(100.0, 100.0), None);
+    let c = e.constrained(p2(103.0, 150.0));
+    assert!(c.approx_eq(p2(100.0, 150.0), 1e-9));
+    e.cancel();
+    type_all(&mut e, &["UCS", "G"]);
+    assert!(e.st.ucs.is_world());
+    type_all(&mut e, &["UCS", "P"]);
+    assert!(!e.st.ucs.is_world());
+}

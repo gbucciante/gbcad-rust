@@ -1,0 +1,428 @@
+//! Il documento: livelli, tipi di linea, blocchi, spazio modello e layout, annulla/ripristina.
+
+use crate::color::Color;
+use crate::entity::*;
+use crate::geom::*;
+use crate::dim::{self, DimStyle};
+use crate::tess;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub name: String,
+    pub color: Color,
+    pub linetype: String,
+    pub lineweight: LineWeight,
+    pub on: bool,
+    pub frozen: bool,
+    pub locked: bool,
+    pub plot: bool,
+}
+
+impl Layer {
+    pub fn new(name: &str, color: u8) -> Self {
+        Layer { name: name.into(), color: Color::Aci(color), linetype: "CONTINUOUS".into(), lineweight: LineWeight::Default, on: true, frozen: false, locked: false, plot: true }
+    }
+    pub fn visible(&self) -> bool {
+        self.on && !self.frozen
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Linetype {
+    pub name: String,
+    pub description: String,
+    /// Trattini (>0), spazi (<0), punti (0), in unità del disegno (mm per acadiso.lin).
+    pub pattern: Vec<f64>,
+}
+
+impl Linetype {
+    pub fn new(name: &str, description: &str, pattern: &[f64]) -> Self {
+        Linetype { name: name.into(), description: description.into(), pattern: pattern.to_vec() }
+    }
+    pub fn total(&self) -> f64 {
+        self.pattern.iter().map(|v| v.abs()).sum()
+    }
+    /// Tipi di linea standard (valori di acadiso.lin).
+    pub fn standard() -> Vec<Linetype> {
+        vec![
+            Linetype::new("CONTINUOUS", "Continua", &[]),
+            Linetype::new("DASHED", "Tratteggiata __ __ __", &[12.7, -6.35]),
+            Linetype::new("HIDDEN", "Nascosta _ _ _ _", &[6.35, -3.175]),
+            Linetype::new("CENTER", "Asse ____ _ ____ _", &[31.75, -6.35, 6.35, -6.35]),
+            Linetype::new("DASHDOT", "Tratto punto __ . __ .", &[12.7, -6.35, 0.0, -6.35]),
+            Linetype::new("DOT", "Punteggiata . . . .", &[0.0, -6.35]),
+            Linetype::new("PHANTOM", "Fantasma ____ _ _ ____", &[31.75, -6.35, 6.35, -6.35, 6.35, -6.35]),
+            Linetype::new("BORDER", "Bordo __ __ . __ __ .", &[12.7, -6.35, 12.7, -6.35, 0.0, -6.35]),
+            Linetype::new("DIVIDE", "Divisione __ . . __ . .", &[12.7, -6.35, 0.0, -6.35, 0.0, -6.35]),
+        ]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub name: String,
+    pub base: P2,
+    pub entities: Vec<Entity>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub name: String,
+    /// Dimensioni del foglio in mm.
+    pub paper_w: f64,
+    pub paper_h: f64,
+    pub entities: Vec<Entity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Space {
+    Model,
+    Layout(usize),
+}
+
+/// Stile di testo (tabella STYLE): font, altezza fissa (0 = variabile), fattore di larghezza, obliquo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextStyle {
+    pub name: String,
+    pub font: String,
+    pub height: f64,
+    pub width_factor: f64,
+    /// angolo obliquo in gradi
+    pub oblique: f64,
+}
+
+impl TextStyle {
+    pub fn new(name: &str, font: &str) -> Self {
+        TextStyle { name: name.into(), font: font.into(), height: 0.0, width_factor: 1.0, oblique: 0.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Header {
+    pub ltscale: f64,
+    pub textsize: f64,
+    pub dimtxt: f64,
+    /// $INSUNITS: 4 = mm
+    pub insunits: i32,
+    pub pdmode: i32,
+    pub pdsize: f64,
+}
+
+impl Default for Header {
+    fn default() -> Self {
+        Header { ltscale: 1.0, textsize: 2.5, dimtxt: 2.5, insunits: 4, pdmode: 0, pdsize: 0.0 }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Document {
+    pub layers: Vec<Layer>,
+    pub current_layer: String,
+    pub current_color: Color,
+    pub current_linetype: Option<String>,
+    pub current_lineweight: LineWeight,
+    pub linetypes: Vec<Linetype>,
+    pub blocks: BTreeMap<String, Block>,
+    pub model: Vec<Entity>,
+    pub layouts: Vec<Layout>,
+    pub space: Space,
+    pub header: Header,
+    pub text_styles: Vec<TextStyle>,
+    pub current_text_style: String,
+    pub dim_styles: Vec<DimStyle>,
+    pub current_dim_style: String,
+    next_id: EntityId,
+}
+
+impl Default for Document {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Document {
+    pub fn new() -> Self {
+        Document {
+            layers: vec![Layer::new("0", 7), Layer { plot: false, ..Layer::new("Defpoints", 7) }],
+            current_layer: "0".into(),
+            current_color: Color::ByLayer,
+            current_linetype: None,
+            current_lineweight: LineWeight::ByLayer,
+            linetypes: Linetype::standard(),
+            blocks: BTreeMap::new(),
+            model: Vec::new(),
+            layouts: vec![Layout { name: "Layout1".into(), paper_w: 420.0, paper_h: 297.0, entities: Vec::new() }],
+            space: Space::Model,
+            header: Header::default(),
+            text_styles: vec![TextStyle::new("Standard", "arial.ttf"), TextStyle::new("Annotativo", "arial.ttf")],
+            current_text_style: "Standard".into(),
+            dim_styles: vec![DimStyle::default(), DimStyle::standard()],
+            current_dim_style: "ISO-25".into(),
+            next_id: 1,
+        }
+    }
+
+    pub fn alloc_id(&mut self) -> EntityId {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /* ----- livelli ----- */
+    pub fn layer(&self, name: &str) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+    }
+    pub fn layer_mut(&mut self, name: &str) -> Option<&mut Layer> {
+        self.layers.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name))
+    }
+    pub fn ensure_layer(&mut self, name: &str) -> &mut Layer {
+        if self.layer(name).is_none() {
+            self.layers.push(Layer::new(name, 7));
+        }
+        self.layer_mut(name).unwrap()
+    }
+    /// Stile di quota per nome (se manca, il corrente o il primo).
+    pub fn dim_style(&self, name: &str) -> &DimStyle {
+        self.dim_styles
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(name))
+            .or_else(|| self.dim_styles.iter().find(|d| d.name.eq_ignore_ascii_case(&self.current_dim_style)))
+            .or_else(|| self.dim_styles.first())
+            .expect("almeno uno stile di quota")
+    }
+    pub fn dim_style_mut(&mut self, name: &str) -> Option<&mut DimStyle> {
+        self.dim_styles.iter_mut().find(|d| d.name.eq_ignore_ascii_case(name))
+    }
+    pub fn text_style(&self, name: &str) -> Option<&TextStyle> {
+        self.text_styles.iter().find(|d| d.name.eq_ignore_ascii_case(name))
+    }
+    /// Le parti di una quota (linee, frecce, testo) con il suo stile.
+    pub fn dim_parts(&self, g: &Geom) -> Vec<Geom> {
+        let Geom::Dim { style, .. } = g else { return vec![] };
+        dim::dim_geometry_with(g, self.dim_style(style))
+    }
+    pub fn linetype(&self, name: &str) -> Option<&Linetype> {
+        self.linetypes.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+    }
+
+    /// Proprietà correnti per una nuova entità (livello, colore, tipo e spessore correnti).
+    pub fn current_props(&self) -> Props {
+        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0 }
+    }
+
+    /* ----- spazi ----- */
+    pub fn space_ents(&self, s: Space) -> &Vec<Entity> {
+        match s {
+            Space::Model => &self.model,
+            Space::Layout(i) => &self.layouts[i.min(self.layouts.len() - 1)].entities,
+        }
+    }
+    pub fn space_ents_mut(&mut self, s: Space) -> &mut Vec<Entity> {
+        match s {
+            Space::Model => &mut self.model,
+            Space::Layout(i) => {
+                let n = self.layouts.len() - 1;
+                &mut self.layouts[i.min(n)].entities
+            }
+        }
+    }
+    pub fn ents(&self) -> &Vec<Entity> {
+        self.space_ents(self.space)
+    }
+    pub fn ents_mut(&mut self) -> &mut Vec<Entity> {
+        let s = self.space;
+        self.space_ents_mut(s)
+    }
+
+    /// Aggiunge un'entità allo spazio corrente con le proprietà correnti.
+    pub fn add(&mut self, g: Geom) -> EntityId {
+        let props = self.current_props();
+        self.add_with(g, props)
+    }
+    pub fn add_with(&mut self, g: Geom, props: Props) -> EntityId {
+        let id = self.alloc_id();
+        self.ents_mut().push(Entity { id, props, geom: g });
+        id
+    }
+    pub fn add_entity(&mut self, mut e: Entity) -> EntityId {
+        e.id = self.alloc_id();
+        let id = e.id;
+        self.ents_mut().push(e);
+        id
+    }
+    pub fn get(&self, id: EntityId) -> Option<&Entity> {
+        self.ents().iter().find(|e| e.id == id)
+    }
+    pub fn get_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
+        self.ents_mut().iter_mut().find(|e| e.id == id)
+    }
+    pub fn remove(&mut self, ids: &[EntityId]) -> usize {
+        let before = self.ents().len();
+        self.ents_mut().retain(|e| !ids.contains(&e.id));
+        before - self.ents().len()
+    }
+    /// Riassegna gli id dopo una lettura da file.
+    pub fn renumber(&mut self) {
+        let mut next = 1;
+        let mut f = |v: &mut Vec<Entity>| {
+            for e in v.iter_mut() {
+                e.id = next;
+                next += 1;
+            }
+        };
+        f(&mut self.model);
+        for l in &mut self.layouts {
+            f(&mut l.entities);
+        }
+        for b in self.blocks.values_mut() {
+            f(&mut b.entities);
+        }
+        self.next_id = next;
+    }
+
+    pub fn entity_layer(&self, e: &Entity) -> Option<&Layer> {
+        self.layer(&e.props.layer)
+    }
+    pub fn is_visible(&self, e: &Entity) -> bool {
+        self.entity_layer(e).map(|l| l.visible()).unwrap_or(true)
+    }
+    pub fn is_locked(&self, e: &Entity) -> bool {
+        self.entity_layer(e).map(|l| l.locked).unwrap_or(false)
+    }
+
+    /* ----- blocchi ----- */
+    /// Le entità di un INSERT nel sistema del disegno (un livello di annidamento; i blocchi annidati restano INSERT).
+    pub fn explode_insert(&self, g: &Geom) -> Vec<Entity> {
+        let Geom::Insert { name, p, sx, sy, rot } = g else { return vec![] };
+        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
+        b.entities.iter().map(|e| Entity { id: 0, props: e.props.clone(), geom: e.geom.transformed(&m) }).collect()
+    }
+
+    /// Geometrie "piatte" (senza INSERT) di un'entità, ricorsivamente, con le proprietà effettive.
+    pub fn flatten(&self, e: &Entity, out: &mut Vec<Entity>, depth: usize) {
+        if depth > 16 {
+            return;
+        }
+        match &e.geom {
+            Geom::Insert { .. } => {
+                for mut sub in self.explode_insert(&e.geom) {
+                    // le proprietà DaBlocco ereditano quelle dell'inserimento
+                    if sub.props.layer == "0" {
+                        sub.props.layer = e.props.layer.clone();
+                    }
+                    if sub.props.color == Color::ByBlock {
+                        sub.props.color = e.props.color;
+                    }
+                    if sub.props.lineweight == LineWeight::ByBlock {
+                        sub.props.lineweight = e.props.lineweight;
+                    }
+                    self.flatten(&sub, out, depth + 1);
+                }
+            }
+            Geom::Dim { .. } => {
+                for g in self.dim_parts(&e.geom) {
+                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                }
+            }
+            _ => out.push(e.clone()),
+        }
+    }
+
+    /* ----- misure ----- */
+    pub fn entity_bbox(&self, e: &Entity) -> BBox {
+        let mut bb = BBox::EMPTY;
+        let mut flat = Vec::new();
+        self.flatten(e, &mut flat, 0);
+        for f in &flat {
+            match &f.geom {
+                Geom::Circle { c, r } => {
+                    bb.add(*c - p2(*r, *r));
+                    bb.add(*c + p2(*r, *r));
+                }
+                g => {
+                    for pl in tess::tessellate(g, 0.0) {
+                        for p in pl {
+                            bb.add(p);
+                        }
+                    }
+                }
+            }
+        }
+        bb
+    }
+    pub fn extents(&self, s: Space) -> BBox {
+        let mut bb = BBox::EMPTY;
+        for e in self.space_ents(s) {
+            if self.is_visible(e) {
+                bb.union(&self.entity_bbox(e));
+            }
+        }
+        bb
+    }
+
+    /// Effettivo colore RGB di un'entità già "appiattita".
+    pub fn rgb_of(&self, e: &Entity) -> [u8; 3] {
+        let lc = self.entity_layer(e).map(|l| l.color).unwrap_or(Color::Aci(7));
+        e.props.color.resolve(lc, None)
+    }
+    /// Il motivo del tipo di linea effettivo (vuoto = continua).
+    pub fn pattern_of(&self, e: &Entity) -> Vec<f64> {
+        let name = match &e.props.linetype {
+            Some(n) if n.eq_ignore_ascii_case("BYLAYER") => None,
+            Some(n) => Some(n.clone()),
+            None => None,
+        };
+        let name = name.or_else(|| self.entity_layer(e).map(|l| l.linetype.clone())).unwrap_or_default();
+        self.linetype(&name).map(|l| l.pattern.iter().map(|v| v * self.header.ltscale * e.props.ltscale).collect()).unwrap_or_default()
+    }
+    pub fn lineweight_mm(&self, e: &Entity) -> f64 {
+        let ll = self.entity_layer(e).map(|l| l.lineweight).unwrap_or(LineWeight::Default);
+        e.props.lineweight.mm(ll)
+    }
+}
+
+/// Annulla/ripristina per istantanee del documento (semplice e sicuro; la versione a differenze è nella fase 2).
+#[derive(Default, Clone)]
+pub struct History {
+    undo: Vec<(String, Document)>,
+    redo: Vec<(String, Document)>,
+    pub limit: usize,
+}
+
+impl History {
+    pub fn new() -> Self {
+        History { undo: Vec::new(), redo: Vec::new(), limit: 200 }
+    }
+    /// Da chiamare PRIMA di modificare il documento.
+    pub fn push(&mut self, label: &str, doc: &Document) {
+        self.undo.push((label.into(), doc.clone()));
+        if self.undo.len() > self.limit.max(1) {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+    pub fn undo(&mut self, doc: &mut Document) -> Option<String> {
+        let (label, prev) = self.undo.pop()?;
+        let cur = std::mem::replace(doc, prev);
+        self.redo.push((label.clone(), cur));
+        Some(label)
+    }
+    pub fn redo(&mut self, doc: &mut Document) -> Option<String> {
+        let (label, next) = self.redo.pop()?;
+        let cur = std::mem::replace(doc, next);
+        self.undo.push((label.clone(), cur));
+        Some(label)
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn clear(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+}

@@ -1,0 +1,23 @@
+//! GB-CAD — nucleo in Rust.
+//!
+//! Porting del nucleo di GB-CAD (geometria, entità DXF, livelli, snap, modifiche)
+//! dal JavaScript originale, senza dipendenze dall'interfaccia.
+
+pub mod color;
+pub mod dim;
+pub mod document;
+pub mod entity;
+pub mod geom;
+pub mod grips;
+pub mod boolean;
+pub mod hatch;
+pub mod intersect;
+pub mod modify;
+pub mod pattern;
+pub mod snap;
+pub mod tess;
+
+pub use color::Color;
+pub use document::{TextStyle, Block, Document, History, Layer, Layout, Linetype, Space};
+pub use entity::{PatLine, DimKind, Entity, EntityId, Geom, HAlign, LineWeight, Props, VAlign, Vertex};
+pub use geom::{p2, Affine, ArcGeom, BBox, P2};

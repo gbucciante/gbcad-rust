@@ -1,0 +1,322 @@
+//! Disegno delle entità sul canvas di egui: tipi di linea, spessori, testi ruotati, pieni,
+//! evidenziazione della selezione, marcatori di snap, griglia, icona UCS.
+
+use eframe::egui::{self, epaint, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke};
+use gbcad_core::snap::SnapKind;
+use gbcad_core::*;
+
+/// Vista: centro (in coordinate del disegno) e scala (pixel per unità).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub c: P2,
+    pub s: f64,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View { c: P2::new(210.0, 148.5), s: 2.0 }
+    }
+}
+
+impl View {
+    /// Affine schermo ← disegno (con l'asse Y rovesciato).
+    pub fn to_screen(&self, rect: Rect) -> Affine {
+        let rc = rect.center();
+        Affine::translate(P2::new(rc.x as f64, rc.y as f64)).then_pre(Affine::scale(self.s, -self.s)).then_pre(Affine::translate(-self.c))
+    }
+    pub fn to_world(&self, rect: Rect, p: Pos2) -> P2 {
+        let rc = rect.center();
+        P2::new(self.c.x + (p.x - rc.x) as f64 / self.s, self.c.y - (p.y - rc.y) as f64 / self.s)
+    }
+    pub fn fit(&mut self, bb: &BBox, rect: Rect) {
+        if bb.is_empty() {
+            return;
+        }
+        let w = bb.width().max(1e-9);
+        let h = bb.height().max(1e-9);
+        let s = ((rect.width() as f64 * 0.92) / w).min((rect.height() as f64 * 0.92) / h);
+        if s.is_finite() && s > 0.0 {
+            self.s = s.clamp(1e-9, 1e9);
+            self.c = bb.center();
+        }
+    }
+    pub fn zoom_at(&mut self, rect: Rect, at: Pos2, factor: f64) {
+        let w = self.to_world(rect, at);
+        self.s = (self.s * factor).clamp(1e-9, 1e9);
+        let w2 = self.to_world(rect, at);
+        self.c = self.c + (w - w2);
+    }
+}
+
+#[inline]
+pub fn pos(m: &Affine, p: P2) -> Pos2 {
+    let q = m.apply(p);
+    Pos2::new(q.x as f32, q.y as f32)
+}
+
+pub fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+pub struct Style {
+    pub paper_white: bool,
+    pub lwt: bool,
+}
+
+/// Colore visibile: il bianco/nero (ACI 7) si adatta allo sfondo come in AutoCAD.
+pub fn display_color(c: [u8; 3], paper_white: bool) -> Color32 {
+    if paper_white && c[0] > 240 && c[1] > 240 && c[2] > 240 {
+        Color32::BLACK
+    } else {
+        rgb(c)
+    }
+}
+
+/// Disegna un'entità (con tutti i blocchi esplosi) con l'affine schermo←disegno `m`.
+pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Style, over: Option<(Color32, f32)>) {
+    let mut flat = Vec::new();
+    doc.flatten(e, &mut flat, 0);
+    let k = m.scale_factor().max(1e-12);
+    let tol = 0.35 / k;
+    for f in &flat {
+        if !doc.is_visible(f) {
+            continue;
+        }
+        let col = over.map(|o| o.0).unwrap_or_else(|| display_color(doc.rgb_of(f), st.paper_white));
+        let w = match over {
+            Some(o) => o.1,
+            None if st.lwt => ((doc.lineweight_mm(f) * 3.78) as f32).max(1.0),
+            None => 1.0,
+        };
+        let stroke = Stroke::new(w, col);
+        match &f.geom {
+            g @ (Geom::Text { .. } | Geom::MText { .. }) => draw_text(p, g, m, col),
+            Geom::Solid { pts } => {
+                let poly: Vec<Pos2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|q| pos(m, *q)).collect();
+                p.add(Shape::convex_polygon(poly, col, Stroke::new(1.0_f32, col)));
+            }
+            Geom::Point { p: q } => {
+                let s = pos(m, *q);
+                p.circle_filled(s, 1.5, col);
+            }
+            Geom::Viewport { .. } => {}
+            Geom::Hatch { .. } => draw_hatch(p, &f.geom, m, col, over.is_some()),
+            g => {
+                let pattern = if over.is_some() { vec![] } else { doc.pattern_of(f) };
+                for pl in tess::tessellate(g, tol) {
+                    let pieces = pattern::apply_pattern(&pl, &pattern, 4.0 / k);
+                    for piece in pieces {
+                        if piece.len() < 2 {
+                            continue;
+                        }
+                        let pts: Vec<Pos2> = piece.iter().map(|q| pos(m, *q)).collect();
+                        p.add(Shape::line(pts, stroke));
+                    }
+                }
+                if let Geom::Polyline { width, .. } = g {
+                    if *width > 0.0 && over.is_none() {
+                        let ww = (*width * k) as f32;
+                        for pl in tess::tessellate(g, tol) {
+                            let pts: Vec<Pos2> = pl.iter().map(|q| pos(m, *q)).collect();
+                            p.add(Shape::line(pts, Stroke::new(ww.max(1.0), col)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tratteggio: si calcola direttamente in pixel (il contorno trasformato sullo schermo); il pieno
+/// è un tratteggio orizzontale con passo di un pixel, così le isole funzionano senza triangolare.
+fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) {
+    let sg = g.transformed(m);
+    let Geom::Hatch { loops, solid, lines, .. } = &sg else { return };
+    let polys = gbcad_core::hatch::loop_polys(loops, 0.4);
+    let bb = gbcad_core::hatch::loops_bbox(&polys);
+    let clip = p.clip_rect();
+    if bb.is_empty() || bb.max.x < clip.min.x as f64 || bb.min.x > clip.max.x as f64 || bb.max.y < clip.min.y as f64 || bb.min.y > clip.max.y as f64 {
+        return;
+    }
+    let boundary = |p: &Painter, c: Color32| {
+        for l in &polys {
+            let mut pts: Vec<Pos2> = l.iter().map(|q| Pos2::new(q.x as f32, q.y as f32)).collect();
+            pts.push(pts[0]);
+            p.add(Shape::line(pts, Stroke::new(1.0_f32, c)));
+        }
+    };
+    if highlight {
+        boundary(p, col);
+        return;
+    }
+    let segs = if *solid {
+        let fill = vec![gbcad_core::PatLine { angle: 0.0, base: gbcad_core::p2(0.0, 0.5), offset: gbcad_core::p2(0.0, 1.0), dashes: vec![] }];
+        gbcad_core::hatch::hatch_segments(&polys, &fill, 0.5, 6000)
+    } else {
+        gbcad_core::hatch::hatch_segments(&polys, lines, 0.8, 4000)
+    };
+    match segs {
+        Some(s) => {
+            let w = if *solid { 1.3_f32 } else { 1.0_f32 };
+            for (a, b) in s {
+                p.line_segment([Pos2::new(a.x as f32, a.y as f32), Pos2::new(b.x as f32, b.y as f32)], Stroke::new(w, col));
+            }
+        }
+        // troppo fitto a questo zoom: solo il contorno, come AutoCAD
+        None => boundary(p, col),
+    }
+}
+
+fn draw_text(p: &Painter, g: &Geom, m: &Affine, col: Color32) {
+    let k = m.scale_factor();
+    let (lines, height, rot, frame) = match g {
+        Geom::Text { value, height, rot, .. } => (vec![value.clone()], *height, *rot, tess::text_frame(g).unwrap()),
+        Geom::MText { value, height, rot, .. } => (value.split("\\P").map(|s| s.to_string()).collect(), *height, *rot, tess::text_frame(g).unwrap()),
+        _ => return,
+    };
+    let hpx = height * k;
+    if hpx < 2.0 {
+        // troppo piccolo: si disegna il riquadro, come fa AutoCAD con i testi minuscoli
+        if hpx > 0.3 {
+            let pts: Vec<Pos2> = [frame[0], frame[1]].iter().map(|q| pos(m, *q)).collect();
+            p.add(Shape::line(pts, Stroke::new(1.0_f32, col.gamma_multiply(0.6))));
+        }
+        return;
+    }
+    if hpx > 4000.0 {
+        return;
+    }
+    let size = (hpx / 0.72) as f32;
+    let up = P2::polar(1.0, rot).perp();
+    let line_h = if lines.len() > 1 { height * 1.66 } else { 0.0 };
+    // il riquadro parte dal basso: la prima riga sta in cima
+    let top = frame[3];
+    for (i, l) in lines.iter().enumerate() {
+        let base_top = top - up * (line_h * i as f64);
+        // l'em del font supera l'altezza delle maiuscole: si alza un poco il riquadro
+        let anchor = base_top + up * (height * 0.28);
+        let galley = p.layout_no_wrap(l.clone(), FontId::proportional(size), col);
+        let mut ts = epaint::TextShape::new(pos(m, anchor), galley, col);
+        ts.angle = -(rot as f32);
+        p.add(ts);
+    }
+}
+
+/// Griglia a punti adattiva (come la griglia di AutoCAD a quadretti chiari).
+/// Griglia allineata all'UCS (origine e rotazione).
+pub fn draw_grid(p: &Painter, rect: Rect, view: &View, spacing: f64, dark: bool, origin: P2, angle: f64) {
+    let mut s = spacing.max(1e-9);
+    while s * view.s < 12.0 {
+        s *= 5.0;
+    }
+    while s * view.s > 120.0 {
+        s /= 5.0;
+    }
+    let (sn, cs) = angle.sin_cos();
+    let to_ucs = |q: P2| {
+        let d = q - origin;
+        P2::new(d.x * cs + d.y * sn, -d.x * sn + d.y * cs)
+    };
+    let to_w = |q: P2| origin + P2::new(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
+    let mut bb = gbcad_core::BBox::EMPTY;
+    for c in [rect.left_bottom(), rect.right_top(), rect.left_top(), rect.right_bottom()] {
+        bb.add(to_ucs(view.to_world(rect, c)));
+    }
+    let x0 = (bb.min.x / s).floor() as i64;
+    let x1 = (bb.max.x / s).ceil() as i64;
+    let y0 = (bb.min.y / s).floor() as i64;
+    let y1 = (bb.max.y / s).ceil() as i64;
+    if (x1 - x0) * (y1 - y0) > 40_000 {
+        return;
+    }
+    let m = view.to_screen(rect);
+    let minor = if dark { Color32::from_rgb(46, 54, 66) } else { Color32::from_rgb(225, 225, 225) };
+    let major = if dark { Color32::from_rgb(60, 70, 86) } else { Color32::from_rgb(200, 200, 200) };
+    let clip = p.with_clip_rect(rect);
+    for i in x0..=x1 {
+        let a = pos(&m, to_w(P2::new(i as f64 * s, bb.min.y)));
+        let b = pos(&m, to_w(P2::new(i as f64 * s, bb.max.y)));
+        clip.line_segment([a, b], Stroke::new(1.0_f32, if i == 0 { Color32::from_rgb(70, 110, 70) } else if i % 5 == 0 { major } else { minor }));
+    }
+    for j in y0..=y1 {
+        let a = pos(&m, to_w(P2::new(bb.min.x, j as f64 * s)));
+        let b = pos(&m, to_w(P2::new(bb.max.x, j as f64 * s)));
+        clip.line_segment([a, b], Stroke::new(1.0_f32, if j == 0 { Color32::from_rgb(120, 70, 70) } else if j % 5 == 0 { major } else { minor }));
+    }
+}
+
+/// Icona dell'UCS nell'angolo in basso a sinistra, ruotata come l'UCS; il quadratino
+/// all'origine degli assi indica che è attivo l'UCS globale (WCS), come in AutoCAD.
+pub fn draw_ucs_icon(p: &Painter, rect: Rect, angle: f64, world: bool) {
+    let o = Pos2::new(rect.left() + 40.0, rect.bottom() - 40.0);
+    let red = Color32::from_rgb(220, 60, 60);
+    let green = Color32::from_rgb(60, 200, 90);
+    let (s, c) = (angle as f32).sin_cos();
+    let vx = egui::vec2(c, -s) * 36.0;
+    let vy = egui::vec2(-s, -c) * 36.0;
+    p.arrow(o, vx, Stroke::new(2.0_f32, red));
+    p.arrow(o, vy, Stroke::new(2.0_f32, green));
+    p.text(o + vx * 1.22, egui::Align2::CENTER_CENTER, "X", FontId::proportional(12.0), red);
+    p.text(o + vy * 1.22, egui::Align2::CENTER_CENTER, "Y", FontId::proportional(12.0), green);
+    if world {
+        p.rect_stroke(Rect::from_center_size(o + (vx + vy) * 0.12, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.5_f32, Color32::from_gray(200)));
+    }
+}
+
+/// Marcatori di snap con le forme di AutoCAD.
+pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
+    let c = Color32::from_rgb(255, 210, 0);
+    let s = Stroke::new(2.0_f32, c);
+    let r = 6.0;
+    match kind {
+        SnapKind::End => {
+            p.rect_stroke(Rect::from_center_size(at, egui::vec2(2.0 * r, 2.0 * r)), 0.0, s);
+        }
+        SnapKind::Mid => {
+            let pts = vec![at + egui::vec2(0.0, -r), at + egui::vec2(r, r * 0.8), at + egui::vec2(-r, r * 0.8)];
+            p.add(Shape::closed_line(pts, s));
+        }
+        SnapKind::Center => {
+            p.circle_stroke(at, r, s);
+        }
+        SnapKind::Quadrant => {
+            let pts = vec![at + egui::vec2(0.0, -r), at + egui::vec2(r, 0.0), at + egui::vec2(0.0, r), at + egui::vec2(-r, 0.0)];
+            p.add(Shape::closed_line(pts, s));
+        }
+        SnapKind::Intersection => {
+            p.line_segment([at + egui::vec2(-r, -r), at + egui::vec2(r, r)], s);
+            p.line_segment([at + egui::vec2(-r, r), at + egui::vec2(r, -r)], s);
+        }
+        SnapKind::Perpendicular => {
+            p.line_segment([at + egui::vec2(-r, r), at + egui::vec2(r, r)], s);
+            p.line_segment([at + egui::vec2(-r, r), at + egui::vec2(-r, -r)], s);
+            p.line_segment([at + egui::vec2(-r, 0.0), at + egui::vec2(0.0, 0.0)], s);
+            p.line_segment([at + egui::vec2(0.0, 0.0), at + egui::vec2(0.0, r)], s);
+        }
+        SnapKind::Tangent => {
+            p.circle_stroke(at, r * 0.8, s);
+            p.line_segment([at + egui::vec2(-r, -r), at + egui::vec2(r, -r)], s);
+        }
+        SnapKind::Nearest => {
+            let pts = vec![at + egui::vec2(-r, -r), at + egui::vec2(r, -r), at + egui::vec2(-r, r), at + egui::vec2(r, r)];
+            p.add(Shape::closed_line(pts, s));
+        }
+        SnapKind::Node => {
+            p.circle_stroke(at, r, s);
+            p.line_segment([at + egui::vec2(-r, -r), at + egui::vec2(r, r)], s);
+            p.line_segment([at + egui::vec2(-r, r), at + egui::vec2(r, -r)], s);
+        }
+        SnapKind::Insertion => {
+            p.rect_stroke(Rect::from_min_size(at + egui::vec2(-r, -r), egui::vec2(r, r)), 0.0, s);
+            p.rect_stroke(Rect::from_min_size(at, egui::vec2(r, r)), 0.0, s);
+        }
+    }
+}
+
+/// Linea tratteggiata in pixel (per le finestre di selezione "interseca").
+pub fn dashed_rect(p: &Painter, r: Rect, stroke: Stroke) {
+    let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    for w in pts.windows(2) {
+        p.extend(Shape::dashed_line(&[w[0], w[1]], stroke, 6.0, 4.0));
+    }
+}
