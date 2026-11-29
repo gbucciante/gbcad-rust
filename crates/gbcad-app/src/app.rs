@@ -54,6 +54,11 @@ pub struct App {
     tab: crate::ribbon::Tab,
     save_r12: bool,
     save_dwg: crate::dwg::DwgVer,
+    pub prefs: crate::prefs::Prefs,
+    saved_modes: gbcad_cmd::Modes,
+    options: Option<crate::options::OptionsUi>,
+    /// menu del tasto destro aperto in questo punto dello schermo
+    rc_menu: Option<Pos2>,
     show_dimstyle: bool,
     show_textstyle: bool,
     ds_sel: String,
@@ -162,6 +167,10 @@ impl App {
             tab: crate::ribbon::Tab::Home,
             save_r12: false,
             save_dwg: crate::settings::load_dwg_version(),
+            prefs: Default::default(),
+            saved_modes: Default::default(),
+            options: None,
+            rc_menu: None,
             show_dimstyle: false,
             show_textstyle: false,
             ds_sel: String::new(),
@@ -188,6 +197,9 @@ impl App {
             blk_lib: Default::default(),
         };
         app.eng.st.user_aliases = crate::settings::load_aliases();
+        app.prefs = crate::prefs::Prefs::load(&mut app.eng.st.modes);
+        app.saved_modes = app.eng.st.modes.clone();
+        app.apply_prefs(&cc.egui_ctx);
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
             app.load(PathBuf::from(f));
@@ -195,6 +207,161 @@ impl App {
             gbcad_dxf_default_viewport(&mut app.eng.st.doc);
         }
         app
+    }
+
+    /// Mette in opera le opzioni che non si leggono a ogni disegno (scala dell'interfaccia, icona UCS).
+    fn apply_prefs(&mut self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(self.prefs.ui_scale);
+        render::UCS_ICON.with(|c| c.set(self.prefs.ucs));
+    }
+
+    fn open_options(&mut self) {
+        let doc = &self.eng.st.doc;
+        let ds = doc.dim_style(&doc.current_dim_style);
+        self.options = Some(crate::options::OptionsUi {
+            tab: self.options.as_ref().map(|o| o.tab).unwrap_or(crate::options::Tab::Display),
+            prefs: self.prefs.clone(),
+            modes: self.eng.st.modes.clone(),
+            save_r12: self.save_r12,
+            dwg: self.save_dwg,
+            ws: self.bars.ws,
+            menubar: self.bars.menubar,
+            ltscale: doc.header.ltscale,
+            dimtxt: ds.txt,
+            dimdec: ds.dec,
+            dimstyle: ds.name.clone(),
+            polar_text: format!("{}", self.eng.st.modes.polar_inc),
+        });
+    }
+
+    fn apply_options(&mut self, ctx: &egui::Context, u: &crate::options::OptionsUi) {
+        self.prefs = u.prefs.clone();
+        let mut m = u.modes.clone();
+        match u.polar_text.trim().replace(',', ".").parse::<f64>() {
+            Ok(v) if v > 0.0 && v <= 180.0 => m.polar_inc = v,
+            _ => self.eng.st.msg(format!("Angolo di incremento polare non valido (da 0 a 180): resta {}°.", m.polar_inc)),
+        }
+        self.eng.st.modes = m;
+        self.save_r12 = u.save_r12;
+        if u.dwg != self.save_dwg {
+            self.save_dwg = u.dwg;
+            crate::settings::save_dwg_version(u.dwg);
+        }
+        if u.ws != self.bars.ws {
+            self.bars.set_workspace(u.ws, &mut self.eng);
+        }
+        if u.menubar != self.bars.menubar {
+            self.bars.menubar = u.menubar;
+            self.bars.save(&mut self.eng);
+        }
+        let doc = &self.eng.st.doc;
+        let ds = doc.dim_style(&doc.current_dim_style).clone();
+        if (u.ltscale - doc.header.ltscale).abs() > 1e-12 || (u.dimtxt - ds.txt).abs() > 1e-12 || u.dimdec != ds.dec {
+            self.eng.st.checkpoint("Opzioni del disegno");
+            let doc = &mut self.eng.st.doc;
+            if u.ltscale > 0.0 {
+                doc.header.ltscale = u.ltscale;
+            }
+            let name = doc.current_dim_style.clone();
+            if let Some(d) = doc.dim_style_mut(&name) {
+                if u.dimtxt > 0.0 {
+                    d.txt = u.dimtxt;
+                }
+                d.dec = u.dimdec.min(8);
+            }
+            doc.touch();
+        }
+        self.apply_prefs(ctx);
+        self.save_prefs();
+    }
+
+    fn save_prefs(&mut self) {
+        self.saved_modes = self.eng.st.modes.clone();
+        if let Err(e) = self.prefs.save(&self.eng.st.modes) {
+            self.eng.st.msg(format!("Opzioni non salvate: {e}"));
+        }
+    }
+
+    fn options_window(&mut self, ctx: &egui::Context) {
+        use crate::options::Action;
+        let Some(mut u) = self.options.take() else { return };
+        let cfg = crate::settings::config_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "(non trovata)".into());
+        let dn = gbcad_core::spell::dict_names();
+        let dicts = if dn.is_empty() { "Nessun dizionario caricato".to_string() } else { format!("Caricati: {}", dn.iter().map(|d| d.0.as_str()).collect::<Vec<_>>().join(", ")) };
+        let act = crate::options::show(ctx, &mut u, &cfg, &dicts, crate::dwg::oda_available());
+        let mut keep = true;
+        match act {
+            Some(Action::Ok) => {
+                self.apply_options(ctx, &u);
+                self.eng.st.msg("Opzioni salvate.");
+                keep = false;
+            }
+            Some(Action::Apply) => self.apply_options(ctx, &u),
+            Some(Action::Cancel) => keep = false,
+            Some(Action::Defaults) => {
+                let mut m = gbcad_cmd::Modes::default();
+                m.grid_spacing = u.modes.grid_spacing;
+                m.snap_spacing = u.modes.snap_spacing;
+                u.prefs = crate::prefs::Prefs::default();
+                u.polar_text = format!("{}", m.polar_inc);
+                u.modes = m;
+            }
+            Some(Action::Patterns) => self.show_patterns = Some(String::new()),
+            Some(Action::Dicts) => {
+                if let Some(p) = rfd::FileDialog::new().set_title("Dizionario Hunspell (.dic con il suo .aff) o elenco di parole").add_filter("Dizionari", &["dic", "DIC", "txt", "TXT"]).pick_file() {
+                    match gbcad_core::spell::load_dict_file(&p) {
+                        Some(n) => {
+                            crate::settings::remember_dict_path(&p);
+                            self.eng.st.msg(format!("Dizionario «{n}» caricato."));
+                        }
+                        None => self.eng.st.msg(format!("«{}» non contiene parole.", p.display())),
+                    }
+                }
+            }
+            Some(Action::Qat) => self.show_qat = true,
+            Some(Action::Aliases) => self.eng.run("aliasedit"),
+            Some(Action::Toolbars) => self.bars.open_editor(0),
+            Some(Action::OpenFolder) => {
+                if let Some(d) = crate::settings::config_dir() {
+                    let _ = std::fs::create_dir_all(&d);
+                    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    if std::process::Command::new(opener).arg(&d).spawn().is_err() {
+                        self.eng.st.msg(format!("Cartella delle impostazioni: {}", d.display()));
+                    }
+                }
+            }
+            Some(Action::Export) => {
+                self.apply_options(ctx, &u);
+                if let Some(p) = rfd::FileDialog::new().add_filter("Configurazione GB-CAD", &["txt"]).set_file_name("GB-CAD-configurazione.txt").save_file() {
+                    match std::fs::write(&p, crate::prefs::export_config()) {
+                        Ok(_) => self.eng.st.msg(format!("Configurazione esportata in {}.", p.display())),
+                        Err(e) => self.eng.st.msg(format!("Esportazione non riuscita: {e}")),
+                    }
+                }
+            }
+            Some(Action::Import) => {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Configurazione GB-CAD", &["txt"]).pick_file() {
+                    match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| crate::prefs::import_config(&t)) {
+                        Ok(n) => {
+                            self.prefs = crate::prefs::Prefs::load(&mut self.eng.st.modes);
+                            self.saved_modes = self.eng.st.modes.clone();
+                            self.eng.st.user_aliases = crate::settings::load_aliases();
+                            self.save_dwg = crate::settings::load_dwg_version();
+                            crate::settings::load_saved_patterns();
+                            self.apply_prefs(ctx);
+                            self.eng.st.msg(format!("Configurazione importata ({n} file). Barre e barra di accesso rapido valgono dal prossimo avvio."));
+                            self.open_options();
+                            return;
+                        }
+                        Err(e) => self.eng.st.msg(format!("Importazione non riuscita: {e}")),
+                    }
+                }
+            }
+            None => {}
+        }
+        if keep {
+            self.options = Some(u);
+        }
     }
 
     /// Lo spazio che si vede: con MSPAZIO attivo è il layout, anche se si lavora nel modello.
@@ -728,6 +895,7 @@ impl App {
                     }
                 }
                 "osnap" => self.show_osnap = true,
+                "options" => self.open_options(),
                 "help" => self.show_help = true,
                 _ => {}
             }
@@ -996,6 +1164,10 @@ impl App {
                     }
                 });
                 ui.menu_button("Strumenti", |ui| {
+                    if ui.button("Opzioni…").clicked() {
+                        go = Some("options");
+                        ui.close_menu();
+                    }
                     if ui.button("Impostazioni snap ad oggetto…").clicked() {
                         self.show_osnap = true;
                         ui.close_menu();
@@ -2622,7 +2794,7 @@ impl App {
             let raw = hover.map(to_world).unwrap_or(self.cursor_world);
             let want = self.eng.want();
             let aperture = 9.0 / px;
-            let picktol = 5.0 / px;
+            let picktol = (self.prefs.pickbox as f64 / 2.0) / px;
             let (eff, hit) = if self.grip.is_some() {
                 // con un grip attivo lo snap ad oggetto vale come in un comando
                 if let Some(h) = gbcad_core::snap::find_snap(doc, &self.near(raw, aperture), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
@@ -2715,7 +2887,7 @@ impl App {
             if self.eng.st.vars.show_constraints && !doc.constraints.is_empty() {
                 render::draw_constraint_bars(&painter, doc, &m);
             }
-            render::draw_ucs_icon(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
+            render::draw_ucs_icon_at(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world(), Some(render::pos(&m, self.eng.st.ucs.origin)));
             if let Some(bd) = &self.eng.st.doc.bedit {
                 // il punto base del blocco, sempre sopra il disegno
                 let q = render::pos(&m, bd.base);
@@ -2759,13 +2931,24 @@ impl App {
             // mirino
             if let (true, Some(h)) = (inside, hover) {
                 ctx.set_cursor_icon(CursorIcon::None);
-                let cc = if paper { Color32::from_gray(30) } else { Color32::from_gray(235) };
-                let sp = if hit.is_some() || want == Want::Point || want == Want::Value { render::pos(&m, eff) } else { h };
-                let arm = (rect.height().min(rect.width()) * 0.05).max(20.0);
-                painter.line_segment([sp - egui::vec2(arm, 0.0), sp + egui::vec2(arm, 0.0)], Stroke::new(1.0_f32, cc));
-                painter.line_segment([sp - egui::vec2(0.0, arm), sp + egui::vec2(0.0, arm)], Stroke::new(1.0_f32, cc));
-                if matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() {
-                    painter.rect_stroke(Rect::from_center_size(h, egui::vec2(10.0, 10.0)), 0.0, Stroke::new(1.0_f32, cc));
+                let pf = &self.prefs;
+                let cc = pf.cursor_rgb(paper);
+                let pointing = hit.is_some() || want == Want::Point || want == Want::Value;
+                let sp = if pointing { render::pos(&m, eff) } else { h };
+                let idle = want == Want::Idle && self.grip.is_none();
+                // CURSORSIZE: percentuale dello schermo (100 = a tutto schermo)
+                let (ax, ay) = (pf.cursor_size / 100.0 * rect.width(), pf.cursor_size / 100.0 * rect.height());
+                let (ax, ay) = if pf.cursor_size >= 100.0 { (rect.width() * 2.0, rect.height() * 2.0) } else { (ax.max(8.0), ay.max(8.0)) };
+                if !(idle && pf.idle == crate::prefs::IdleCursor::Box) {
+                    let clip = painter.with_clip_rect(rect);
+                    clip.line_segment([sp - egui::vec2(ax, 0.0), sp + egui::vec2(ax, 0.0)], Stroke::new(1.0_f32, cc));
+                    clip.line_segment([sp - egui::vec2(0.0, ay), sp + egui::vec2(0.0, ay)], Stroke::new(1.0_f32, cc));
+                }
+                let selecting = matches!(want, Want::Selection | Want::Entity) || (idle && pf.idle != crate::prefs::IdleCursor::Cross);
+                if selecting && self.grip.is_none() {
+                    painter.rect_stroke(Rect::from_center_size(h, egui::vec2(pf.pickbox, pf.pickbox)), 0.0, Stroke::new(1.0_f32, cc));
+                } else if pointing && pf.aperture > 0.0 {
+                    painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(pf.aperture, pf.aperture)), 0.0, Stroke::new(1.0_f32, cc));
                 }
                 if let Some(sh) = hit {
                     let at = render::pos(&m, sh.p);
@@ -2901,10 +3084,83 @@ impl App {
                 if self.grip.is_some() {
                     self.grip = None;
                 } else {
-                    self.eng.enter();
+                    use crate::prefs::RcAct;
+                    let a = if !self.eng.is_idle() { self.prefs.rc_cmd } else if self.eng.st.sel.is_empty() { self.prefs.rc_none } else { self.prefs.rc_sel };
+                    match a {
+                        RcAct::Menu => self.rc_menu = hover,
+                        RcAct::Last | RcAct::Enter => self.eng.enter(),
+                        RcAct::Props => self.show_props = true,
+                        RcAct::Esc => {
+                            self.box_start = None;
+                            self.eng.cancel();
+                        }
+                        RcAct::Nothing => {}
+                    }
                 }
             }
         });
+    }
+
+    /// Menu di scelta rapida del tasto destro, come in AutoCAD.
+    fn rc_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.rc_menu else { return };
+        let mut go: Option<&str> = None;
+        let mut close = false;
+        let idle = self.eng.is_idle();
+        let has_sel = !self.eng.st.sel.is_empty();
+        let last = self.eng.last_cmd;
+        let area = egui::Area::new(egui::Id::new("rc_menu")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(190.0);
+                let mut b = |ui: &mut egui::Ui, l: &str, c: &'static str| {
+                    if ui.button(l).clicked() {
+                        go = Some(c);
+                    }
+                };
+                if !idle {
+                    b(ui, "Invio", "__enter");
+                    b(ui, "Annulla", "__esc");
+                    ui.separator();
+                } else if let Some(l) = last {
+                    let lab = format!("Ripeti {}", alias::COMMANDS.iter().find(|c| c.0 == l).map(|c| c.2[0]).unwrap_or(l));
+                    b(ui, &lab, l);
+                    ui.separator();
+                }
+                if idle && has_sel {
+                    for (l, c) in [("Cancella", "erase"), ("Sposta", "move"), ("Copia selezione", "copy"), ("Scala", "scale"), ("Ruota", "rotate"), ("Specchio", "mirror")] {
+                        b(ui, l, c);
+                    }
+                    let pl = self.eng.st.sel.iter().filter_map(|i| self.eng.st.doc.get(*i)).any(|e| matches!(e.geom, Geom::Polyline { .. }));
+                    if pl {
+                        b(ui, "Modifica polilinea", "pedit");
+                    }
+                    ui.separator();
+                    b(ui, "Deseleziona tutto", "__desel");
+                    b(ui, "Proprietà", "properties");
+                    ui.separator();
+                }
+                b(ui, "Annulla ultima azione", "undo");
+                b(ui, "Zoom estensioni", "zoomext");
+                b(ui, "Selezione rapida…", "qselect");
+                ui.separator();
+                b(ui, "Opzioni…", "options");
+            });
+        });
+        if area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if let Some(c) = go {
+            close = true;
+            match c {
+                "__enter" => self.eng.enter(),
+                "__esc" => self.eng.cancel(),
+                "__desel" => self.eng.st.sel.clear(),
+                c => self.eng.run(c),
+            }
+        }
+        if close {
+            self.rc_menu = None;
+        }
     }
 
     fn finish_box(&mut self, a: P2, b: P2, crossing: bool) {
@@ -3014,6 +3270,11 @@ impl eframe::App for App {
         self.qat_window(ctx);
         self.patterns_window(ctx);
         self.spell_window(ctx);
+        self.options_window(ctx);
+        self.rc_menu_ui(ctx);
+        if self.eng.st.modes != self.saved_modes {
+            self.save_prefs();
+        }
         self.alias_window(ctx);
         self.bars.editor_window(ctx, &mut self.eng);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);

@@ -15,7 +15,7 @@ Disegno di prova costruito solo con la riga di comando:
 
     cargo run -p gbcad-app --example demo -- demo.dxf
 
-Prove (134 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
+Prove (136 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
 
     cargo test --workspace
 
@@ -72,7 +72,12 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 - `motivi/` e `cartelle-motivi.txt`: motivi di tratteggio .pat caricati all'avvio (MOTIVI, CARICAMOTIVI);
 - `dizionari/`, `dizionari.txt` e `dizionario-utente.txt`: dizionari per ORTOGRAFIA (Hunspell `.dic`
   con il suo `.aff`, oppure elenchi di parole) e parole aggiunte dall'utente;
-- `formato-dwg.txt`: la versione DWG scelta per il salvataggio.
+- `formato-dwg.txt`: la versione DWG scelta per il salvataggio;
+- `opzioni.txt`: le impostazioni della finestra OPZIONI (puntatore, mirino, tasto destro, icona UCS,
+  scala dell'interfaccia, snap e modi di disegno). Dalla scheda File si esporta e si importa tutta la
+  configurazione in un solo file.
+
+![Finestra Opzioni](docs/schermata-opzioni.png)
 
 `GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 

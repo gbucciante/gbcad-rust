@@ -160,6 +160,7 @@ impl Command for Instant {
         match self.which {
             "layer" => st.panel_request = Some("layers"),
             "osnap" => st.panel_request = Some("osnap"),
+            "options" => st.panel_request = Some("options"),
             "help" => st.panel_request = Some("help"),
             "properties" => st.panel_request = Some("props"),
             "mspace" => st.panel_request = Some("mspace"),

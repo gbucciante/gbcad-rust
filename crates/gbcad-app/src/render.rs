@@ -275,33 +275,86 @@ pub fn draw_grid(p: &Painter, rect: Rect, view: &View, spacing: f64, dark: bool,
     let minor = if dark { Color32::from_rgb(46, 54, 66) } else { Color32::from_rgb(225, 225, 225) };
     let major = if dark { Color32::from_rgb(60, 70, 86) } else { Color32::from_rgb(200, 200, 200) };
     let clip = p.with_clip_rect(rect);
+    let ui = UCS_ICON.with(|c| c.get());
+    let (ax_y, ax_x) = if ui.axes { (ui.y, ui.x) } else { (Color32::from_rgb(70, 110, 70), Color32::from_rgb(120, 70, 70)) };
     for i in x0..=x1 {
         let a = pos(&m, to_w(P2::new(i as f64 * s, bb.min.y)));
         let b = pos(&m, to_w(P2::new(i as f64 * s, bb.max.y)));
-        clip.line_segment([a, b], Stroke::new(1.0_f32, if i == 0 { Color32::from_rgb(70, 110, 70) } else if i % 5 == 0 { major } else { minor }));
+        clip.line_segment([a, b], Stroke::new(1.0_f32, if i == 0 { ax_y } else if i % 5 == 0 { major } else { minor }));
     }
     for j in y0..=y1 {
         let a = pos(&m, to_w(P2::new(bb.min.x, j as f64 * s)));
         let b = pos(&m, to_w(P2::new(bb.max.x, j as f64 * s)));
-        clip.line_segment([a, b], Stroke::new(1.0_f32, if j == 0 { Color32::from_rgb(120, 70, 70) } else if j % 5 == 0 { major } else { minor }));
+        clip.line_segment([a, b], Stroke::new(1.0_f32, if j == 0 { ax_x } else if j % 5 == 0 { major } else { minor }));
     }
 }
 
-/// Icona dell'UCS nell'angolo in basso a sinistra, ruotata come l'UCS; il quadratino
-/// all'origine degli assi indica che è attivo l'UCS globale (WCS), come in AutoCAD.
+thread_local! {
+    /// Come disegnare l'icona e gli assi dell'UCS (dalle Opzioni).
+    pub static UCS_ICON: std::cell::Cell<crate::prefs::UcsIcon> = std::cell::Cell::new(crate::prefs::UcsIcon::default());
+}
+
+/// Icona dell'UCS, ruotata come l'UCS; il quadratino all'origine degli assi indica che è attivo
+/// l'UCS globale (WCS), come in AutoCAD. `origin`: posizione sullo schermo dell'origine dell'UCS.
 pub fn draw_ucs_icon(p: &Painter, rect: Rect, angle: f64, world: bool) {
-    let o = Pos2::new(rect.left() + 40.0, rect.bottom() - 40.0);
-    let red = Color32::from_rgb(220, 60, 60);
-    let green = Color32::from_rgb(60, 200, 90);
+    draw_ucs_icon_at(p, rect, angle, world, None);
+}
+
+pub fn draw_ucs_icon_at(p: &Painter, rect: Rect, angle: f64, world: bool, origin: Option<Pos2>) {
+    let st = UCS_ICON.with(|c| c.get());
+    draw_ucs_icon_with(p, rect, angle, world, &st, origin);
+}
+
+pub fn draw_ucs_icon_with(p: &Painter, rect: Rect, angle: f64, world: bool, st: &crate::prefs::UcsIcon, origin: Option<Pos2>) {
+    use crate::prefs::{UcsShow, UcsStyle};
+    if st.show == UcsShow::Never || (st.show == UcsShow::NotWorld && world) {
+        return;
+    }
+    let len = st.size;
+    let off = (len * 0.6 + 18.0).max(40.0);
+    let corner = Pos2::new(rect.left() + off, rect.bottom() - off);
+    let margin = len * 0.4;
+    let o = match origin {
+        Some(o) if st.at_origin && rect.shrink(margin + len).contains(o) => o,
+        _ => if rect.width() < 200.0 { rect.center() - egui::vec2(len * 0.4, -len * 0.4) } else { corner },
+    };
+    let (red, green) = (st.x, st.y);
     let (s, c) = (angle as f32).sin_cos();
-    let vx = egui::vec2(c, -s) * 36.0;
-    let vy = egui::vec2(-s, -c) * 36.0;
-    p.arrow(o, vx, Stroke::new(2.0_f32, red));
-    p.arrow(o, vy, Stroke::new(2.0_f32, green));
-    p.text(o + vx * 1.22, egui::Align2::CENTER_CENTER, "X", FontId::proportional(12.0), red);
-    p.text(o + vy * 1.22, egui::Align2::CENTER_CENTER, "Y", FontId::proportional(12.0), green);
-    if world {
-        p.rect_stroke(Rect::from_center_size(o + (vx + vy) * 0.12, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.5_f32, Color32::from_gray(200)));
+    let vx = egui::vec2(c, -s) * len;
+    let vy = egui::vec2(-s, -c) * len;
+    let w = (len / 18.0).clamp(1.0, 3.0);
+    match st.style {
+        UcsStyle::Arrows => {
+            p.arrow(o, vx, Stroke::new(w, red));
+            p.arrow(o, vy, Stroke::new(w, green));
+        }
+        UcsStyle::Simple => {
+            p.line_segment([o, o + vx], Stroke::new(w, red));
+            p.line_segment([o, o + vy], Stroke::new(w, green));
+        }
+        UcsStyle::Classic => {
+            // squadra: due bracci con la punta a freccia aperta e il riquadro all'angolo
+            let g = Color32::from_gray(210);
+            p.line_segment([o, o + vx], Stroke::new(w, red));
+            p.line_segment([o, o + vy], Stroke::new(w, green));
+            for (v, col) in [(vx, red), (vy, green)] {
+                let n = egui::vec2(-v.y, v.x) * 0.12;
+                let tip = o + v;
+                p.line_segment([tip, tip - v * 0.22 + n], Stroke::new(w, col));
+                p.line_segment([tip, tip - v * 0.22 - n], Stroke::new(w, col));
+            }
+            let k = 0.28;
+            p.add(Shape::closed_line(vec![o, o + vx * k, o + (vx + vy) * k, o + vy * k], Stroke::new(1.0_f32, g)));
+        }
+    }
+    if st.labels {
+        let fs = (len / 3.0).clamp(9.0, 22.0);
+        p.text(o + vx * 1.22, egui::Align2::CENTER_CENTER, "X", FontId::proportional(fs), red);
+        p.text(o + vy * 1.22, egui::Align2::CENTER_CENTER, "Y", FontId::proportional(fs), green);
+    }
+    if world && st.style != UcsStyle::Classic {
+        let q = (len * 0.22).max(6.0);
+        p.rect_stroke(Rect::from_center_size(o + (vx + vy) * 0.12, egui::vec2(q, q)), 0.0, Stroke::new(1.5_f32, Color32::from_gray(200)));
     }
 }
 
@@ -351,6 +404,20 @@ pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
         SnapKind::Insertion => {
             p.rect_stroke(Rect::from_min_size(at + egui::vec2(-r, -r), egui::vec2(r, r)), 0.0, s);
             p.rect_stroke(Rect::from_min_size(at, egui::vec2(r, r)), 0.0, s);
+        }
+        SnapKind::GeoCenter => {
+            let pts: Vec<Pos2> = (0..5).map(|k| at + egui::Vec2::angled(-std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / 5.0) * r).collect();
+            p.add(Shape::closed_line(pts, s));
+            p.circle_filled(at, 1.5, c);
+        }
+        SnapKind::Extension => {
+            for k in [-1.0_f32, 0.0, 1.0] {
+                p.circle_filled(at + egui::vec2(k * r * 0.8, 0.0), 1.6, c);
+            }
+        }
+        SnapKind::Parallel => {
+            p.line_segment([at + egui::vec2(-r, r * 0.6), at + egui::vec2(-r * 0.2, -r)], s);
+            p.line_segment([at + egui::vec2(r * 0.2, r), at + egui::vec2(r, -r * 0.6)], s);
         }
     }
 }

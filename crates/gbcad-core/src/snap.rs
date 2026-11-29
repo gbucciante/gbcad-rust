@@ -19,6 +19,12 @@ pub enum SnapKind {
     Nearest,
     Node,
     Insertion,
+    /// centro geometrico di una polilinea chiusa (GCE)
+    GeoCenter,
+    /// sul prolungamento di una linea (EST)
+    Extension,
+    /// parallelo a una linea indicata passandoci sopra (PAR)
+    Parallel,
 }
 
 impl SnapKind {
@@ -34,6 +40,9 @@ impl SnapKind {
             SnapKind::Nearest => "Vicino",
             SnapKind::Node => "Nodo",
             SnapKind::Insertion => "Inserimento",
+            SnapKind::GeoCenter => "Centro geometrico",
+            SnapKind::Extension => "Estensione",
+            SnapKind::Parallel => "Parallelo",
         }
     }
     /// Abbreviazioni da riga di comando (inglesi e italiane), come gli override di AutoCAD.
@@ -49,6 +58,9 @@ impl SnapKind {
             "NEA" | "VIC" => SnapKind::Nearest,
             "NOD" => SnapKind::Node,
             "INS" => SnapKind::Insertion,
+            "GCE" | "CGE" => SnapKind::GeoCenter,
+            "EXT" | "EST" => SnapKind::Extension,
+            "PAR" => SnapKind::Parallel,
             _ => return None,
         })
     }
@@ -66,18 +78,21 @@ pub struct SnapModes {
     pub nea: bool,
     pub nod: bool,
     pub ins: bool,
+    pub gce: bool,
+    pub ext: bool,
+    pub par: bool,
 }
 
 impl Default for SnapModes {
     fn default() -> Self {
         // come GB-CAD: finale, medio, centro, quadrante, intersezione
-        SnapModes { end: true, mid: true, cen: true, qua: true, int: true, per: false, tan: false, nea: false, nod: true, ins: true }
+        SnapModes { end: true, mid: true, cen: true, qua: true, int: true, per: false, tan: false, nea: false, nod: true, ins: true, gce: false, ext: false, par: false }
     }
 }
 
 impl SnapModes {
     pub fn only(k: SnapKind) -> Self {
-        let mut m = SnapModes { end: false, mid: false, cen: false, qua: false, int: false, per: false, tan: false, nea: false, nod: false, ins: false };
+        let mut m = SnapModes { end: false, mid: false, cen: false, qua: false, int: false, per: false, tan: false, nea: false, nod: false, ins: false, gce: false, ext: false, par: false };
         m.set(k, true);
         m
     }
@@ -93,6 +108,9 @@ impl SnapModes {
             SnapKind::Nearest => self.nea,
             SnapKind::Node => self.nod,
             SnapKind::Insertion => self.ins,
+            SnapKind::GeoCenter => self.gce,
+            SnapKind::Extension => self.ext,
+            SnapKind::Parallel => self.par,
         }
     }
     pub fn set(&mut self, k: SnapKind, v: bool) {
@@ -107,9 +125,12 @@ impl SnapModes {
             SnapKind::Nearest => self.nea = v,
             SnapKind::Node => self.nod = v,
             SnapKind::Insertion => self.ins = v,
+            SnapKind::GeoCenter => self.gce = v,
+            SnapKind::Extension => self.ext = v,
+            SnapKind::Parallel => self.par = v,
         }
     }
-    pub const ALL: [SnapKind; 10] = [
+    pub const ALL: [SnapKind; 13] = [
         SnapKind::End,
         SnapKind::Mid,
         SnapKind::Center,
@@ -120,6 +141,9 @@ impl SnapModes {
         SnapKind::Nearest,
         SnapKind::Node,
         SnapKind::Insertion,
+        SnapKind::GeoCenter,
+        SnapKind::Extension,
+        SnapKind::Parallel,
     ];
 }
 
@@ -196,6 +220,11 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
         Geom::Polyline { verts, closed, .. } => {
             for v in verts {
                 push(SnapKind::End, v.p);
+            }
+            if *closed && verts.len() >= 3 {
+                if let Some(c) = poly_centroid(&verts.iter().map(|v| v.p).collect::<Vec<_>>()) {
+                    push(SnapKind::GeoCenter, c);
+                }
             }
             for (a, b, bu) in Geom::poly_segments(verts, *closed) {
                 match bulge_arc(a, b, bu) {
@@ -345,6 +374,28 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
             best = Some((d, h));
         }
     }
+    // prolungamento delle linee vicine, oltre i loro estremi
+    if best.is_none() && modes.ext {
+        for e in &flat {
+            for pr in intersect::prims(&e.geom) {
+                let Prim::Seg(a, b) = pr else { continue };
+                let l = a.dist(b);
+                if l < 1e-12 {
+                    continue;
+                }
+                let d = (b - a) * (1.0 / l);
+                let t = (cursor - a).dot(d);
+                if t > -1e-9 && t < l + 1e-9 {
+                    continue;
+                }
+                let q = a + d * t;
+                let dd = q.dist(cursor);
+                if dd <= aperture && best.map(|(bd, _)| dd < bd).unwrap_or(true) {
+                    best = Some((dd, SnapHit { p: q, kind: SnapKind::Extension }));
+                }
+            }
+        }
+    }
     if best.is_none() && modes.nea {
         for e in &flat {
             for pr in intersect::prims(&e.geom) {
@@ -449,4 +500,48 @@ pub fn select_box(doc: &Document, ents: &[Entity], bb: &BBox, crossing: bool) ->
         }
     }
     out
+}
+
+/// Baricentro (d'area) di un poligono chiuso.
+pub fn poly_centroid(p: &[P2]) -> Option<P2> {
+    let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
+    for i in 0..p.len() {
+        let (u, v) = (p[i], p[(i + 1) % p.len()]);
+        let c = u.x * v.y - v.x * u.y;
+        a += c;
+        cx += (u.x + v.x) * c;
+        cy += (u.y + v.y) * c;
+    }
+    (a.abs() > 1e-12).then(|| p2(cx / (3.0 * a), cy / (3.0 * a)))
+}
+
+/// La direzione del segmento retto più vicino al cursore (entro `aperture`): per lo snap Parallelo
+/// la si «acquisisce» passando sopra a una linea, come in AutoCAD.
+pub fn segment_dir_near(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64) -> Option<P2> {
+    let mut best: Option<(f64, P2)> = None;
+    for e in ents {
+        if !doc.is_visible(e) {
+            continue;
+        }
+        let mut sub = Vec::new();
+        doc.flatten(e, &mut sub, 0);
+        for f in &sub {
+            for pr in intersect::prims(&f.geom) {
+                if let Prim::Seg(a, b) = pr {
+                    let d = seg_dist(cursor, a, b);
+                    if a.dist(b) > 1e-12 && d <= aperture && best.map(|x| d < x.0).unwrap_or(true) {
+                        best = Some((d, (b - a).norm()));
+                    }
+                }
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// Punto sulla retta da `from` parallela a `dir`, se il cursore le è vicino.
+pub fn parallel_snap(from: P2, dir: P2, cursor: P2, aperture: f64) -> Option<SnapHit> {
+    let t = (cursor - from).dot(dir);
+    let q = from + dir * t;
+    (q.dist(cursor) <= aperture && t.abs() > aperture * 2.0).then_some(SnapHit { p: q, kind: SnapKind::Parallel })
 }

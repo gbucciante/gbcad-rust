@@ -130,6 +130,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("pan", "Pan", &["P", "PAN"]),
     ("regen", "Rigenera", &["RE", "REGEN", "RIGENERA"]),
     // impostazioni
+    ("options", "Opzioni: puntatore, tasto destro, snap, UCS, interfaccia, file", &["OP", "OPTIONS", "OPZIONI", "IMPOSTAZIONI", "PREFERENCES", "CONFIG"]),
     ("osnap", "Impostazioni snap ad oggetto", &["OS", "OSNAP", "AGGANCI", "OSMODE"]),
     ("ortho", "Modo orto", &["ORTHO", "ORTO"]),
     ("grid", "Griglia", &["GRID", "GRIGLIA"]),

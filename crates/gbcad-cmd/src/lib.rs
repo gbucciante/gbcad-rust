@@ -262,6 +262,8 @@ pub struct State {
     pub text_target: Option<(&'static str, Vec<String>)>,
     /// MODELLO/LAYOUT: spazio da aprire (lo fa l'interfaccia, che tiene le viste)
     pub space_request: Option<Space>,
+    /// direzione acquisita per lo snap Parallelo
+    pub par_dir: std::cell::Cell<Option<P2>>,
     /// alias personali (come acad.pgp): ALIAS → comando o alias
     pub user_aliases: Vec<(String, String)>,
 }
@@ -364,6 +366,7 @@ impl Engine {
                 chain: None,
                 text_target: None,
                 space_request: None,
+                par_dir: std::cell::Cell::new(None),
                 user_aliases: Vec::new(),
             },
             active: None,
@@ -669,8 +672,20 @@ impl Engine {
                 None => None,
             };
             if let Some(m) = modes {
-                if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, self.st.prompt.base.or(self.st.last_point)) {
+                let from = self.st.prompt.base.or(self.st.last_point);
+                if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, from) {
                     return (h.p, Some(h));
+                }
+                // Parallelo: la direzione si prende passando sopra a una linea, poi vale lontano da lei
+                if m.par {
+                    if let Some(d) = snap::segment_dir_near(&self.st.doc, ents, raw, aperture) {
+                        self.st.par_dir.set(Some(d));
+                    }
+                    if let (Some(f), Some(d)) = (from, self.st.par_dir.get()) {
+                        if let Some(h) = snap::parallel_snap(f, d, raw, aperture) {
+                            return (h.p, Some(h));
+                        }
+                    }
                 }
             }
         }
