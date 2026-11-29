@@ -579,10 +579,10 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             ln((0.72, 0.4), (0.72, 0.6), W);
             ln((0.66, 0.6), (0.84, 0.6), W);
         }
-        "box" | "slice" | "section" | "massprop" | "movez" | "rotate3d" | "stlout" | "stlin" => {
+        "box" | "slice" | "section" | "massprop" | "movez" | "rotate3d" | "stlout" | "stlin" | "filletedge" | "chamferedge" => {
             // cubo ombreggiato, come le icone dei solidi
             let (fr, tp, rt) = (Color32::from_rgb(70, 120, 190), Color32::from_rgb(130, 175, 230), Color32::from_rgb(45, 85, 140));
-            let sh = if matches!(id, "box" | "slice" | "section") { 0.0 } else { 0.12 };
+            let sh = if matches!(id, "box" | "slice" | "section" | "filletedge" | "chamferedge") { 0.0 } else { 0.12 };
             let qq = |x: f32, y: f32| (x - sh, y + sh * 0.6);
             let f = [qq(0.18, 0.42), qq(0.58, 0.42), qq(0.58, 0.85), qq(0.18, 0.85)];
             let t = [qq(0.18, 0.42), qq(0.4, 0.22), qq(0.8, 0.22), qq(0.58, 0.42)];
@@ -609,6 +609,18 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 "rotate3d" => {
                     arc(0.62, 0.3, 0.3, -0.3, 2.6, Y);
                     arrow((0.38, 0.12), (0.3, 0.2), Y);
+                }
+                "filletedge" => {
+                    // lo spigolo in alto davanti arrotondato
+                    fill(&[(0.48, 0.42), (0.58, 0.42), (0.58, 0.52)], BG);
+                    arc(0.48, 0.52, 0.1, 0.0, std::f32::consts::FRAC_PI_2, Y);
+                    ln((0.38, 0.42), (0.48, 0.42), Y);
+                    ln((0.58, 0.52), (0.58, 0.62), Y);
+                }
+                "chamferedge" => {
+                    fill(&[(0.44, 0.42), (0.58, 0.42), (0.58, 0.56)], BG);
+                    ln((0.44, 0.42), (0.58, 0.56), Y);
+                    ln((0.66, 0.35), (0.8, 0.22), Y);
                 }
                 "stlout" => arrow((0.62, 0.55), (0.96, 0.2), GR),
                 "stlin" => arrow((0.96, 0.2), (0.66, 0.5), GR),

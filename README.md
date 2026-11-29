@@ -85,11 +85,22 @@ MULTIFUNZIONE/CHIUDIMULTIFUNZIONE e BARRAMENU come RIBBON, RIBBONCLOSE e MENUBAR
 
 Solidi 3D (scheda **Solido**): PARALLELEPIPEDO, CILINDRO, CONO, SFERA, CUNEO, TORO, PIRAMIDE,
 ESTRUDI (anche regioni con fori), RIVOLUZIONE, UNIONE/SOTTRAI/INTERSEZIONE, SEZIONA, SEZIONE, SPOSTAZ,
-RUOTA3D, PROPFIS. Nel DXF si salvano come mesh polifaccia (AutoCAD le apre e le converte in solidi con
+RUOTA3D, PROPFIS, RACCORDOSPIGOLO/FILLETEDGE (anche con Catena, per il bordo di un foro) e
+SMUSSOSPIGOLO/CHAMFEREDGE: gli spigoli si scelgono in pianta, quelli vivi perdono materiale e le gole
+lo guadagnano; dove due raccordi si incontrano gli spigoli si incrociano (gli angoli non sono le sfere
+di un vero modellatore B-rep). Nel DXF si salvano come mesh polifaccia (AutoCAD le apre e le converte in solidi con
 CONVTOSOLID); ESPORTASTL e IMPORTASTL per la stampa 3D. In pianta si vedono gli spigoli, con 3DORBITA
 ombreggiati e con le linee nascoste. Esempio in `esempi/solidi-3d.dxf`.
 
+Finestre affiancate nel modello: FINESTRE/-VPORTS (Singola, 2, 3, 4, con le disposizioni di AutoCAD),
+anche da Visualizza > Finestre e dalla scheda **Vista**; un clic in una finestra la rende corrente e ogni
+finestra ha il suo zoom. La disposizione si salva nel DXF (tabella VPORT). Le immagini raster si
+salvano come IMAGE con IMAGEDEF (le apre AutoCAD), i vincoli nei dati estesi. I comandi a domande
+(cerchio per 2 e 3 punti, TABELLA, TESTOADATTA) mostrano l'anteprima mentre si muove il cursore.
+
 ![Area di lavoro classica](docs/schermata-area-classica.png)
+![Finestre affiancate](docs/schermata-finestre-affiancate.png)
+![Raccordi e smussi sui solidi](docs/schermata-raccordi-solidi.png)
 ![Solidi 3D](docs/schermata-solidi-3d.png)
 ![Terreno in 3D](docs/schermata-3d.png)
 ![Terreno e strade](docs/schermata-terreno-strade.png)

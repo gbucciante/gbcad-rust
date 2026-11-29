@@ -1558,6 +1558,10 @@ impl App {
                                     sm(ui, &mut g4, "movez", "Sposta Z", "Sposta i solidi lungo Z (SPOSTAZ)");
                                     sm(ui, &mut g4, "rotate3d", "Ruota 3D", "Ruota attorno a X, Y o Z (3R, RUOTA3D)");
                                 });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "filletedge", "Raccordo spigolo", "Raccorda gli spigoli dei solidi (RACCORDOSPIGOLO, FILLETEDGE)");
+                                    sm(ui, &mut g4, "chamferedge", "Smusso spigolo", "Smussa gli spigoli dei solidi (SMUSSOSPIGOLO, CHAMFEREDGE)");
+                                });
                             });
                             rb::panel(ui, "Analisi e scambio", |ui| {
                                 b(ui, "massprop", "Proprietà\nfisiche", "Volume, area e baricentro (PROPFIS, MASSPROP)");

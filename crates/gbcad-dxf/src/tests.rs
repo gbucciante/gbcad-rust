@@ -500,3 +500,27 @@ fn finestre_affiancate_nel_dxf() {
     assert_eq!((d2.tiles[0].c, d2.tiles[0].h, d2.tiles[0].ur), (p2(20.0, 5.0), 42.0, p2(0.5, 0.5)));
     assert_eq!(d2.tiles[1].ll, p2(0.5, 0.0));
 }
+
+#[test]
+fn booleane_e_raccordi_sui_solidi_di_esempio() {
+    // i solidi del file di esempio (nati da booleane e riletti dal DXF) hanno facce concave e schegge:
+    // prima mandavano in ricorsione infinita l'albero BSP
+    use gbcad_core::solid::{self, Op};
+    let txt = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../esempi/solidi-3d.dxf")).unwrap();
+    let (d, _) = read_dxf(&txt).unwrap();
+    let mut n = 0;
+    for e in &d.model {
+        let Geom::Solid3d { mesh } = &e.geom else { continue };
+        let (lo, hi) = mesh.bbox();
+        let cut = solid::make_box([lo[0] - 1.0, lo[1] - 1.0, hi[2] - 2.0], [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, hi[2] + 1.0]);
+        let r = solid::boolean(mesh, &cut, Op::Subtract);
+        assert!(r.is_closed() && r.volume() < mesh.volume(), "solido {n}");
+        let edges: Vec<_> = mesh.sharp_edges().into_iter().filter(|e| e.a[2] >= hi[2] - 1e-6 && e.b[2] >= hi[2] - 1e-6 && !e.concave() && solid::len(solid::sub(e.b, e.a)) > 5.0).collect();
+        if !edges.is_empty() {
+            let f = solid::fillet_edges(mesh, &edges, 1.0).unwrap();
+            assert!(f.is_closed() && f.volume() < mesh.volume(), "raccordo solido {n}");
+        }
+        n += 1;
+    }
+    assert!(n >= 6);
+}

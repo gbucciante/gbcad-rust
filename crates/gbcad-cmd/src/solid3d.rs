@@ -41,6 +41,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         ),
         "revolve" => Box::new(Revolve::default()),
         "slice" => Box::new(Slice::default()),
+        "filletedge" => Box::new(EdgeOp::new(false)),
+        "chamferedge" => Box::new(EdgeOp::new(true)),
         "section" => form(
             "section",
             vec![Step::Sel("Selezionare i solidi da sezionare:", is_solid), Step::Num("Quota Z del piano di sezione orizzontale".into(), 0.0)],
@@ -912,4 +914,198 @@ pub fn solid_boolean(st: &mut State, a: &[EntityId], b: &[EntityId], op: Op, lab
         st.msg(format!("{label}: volume risultante {}", dim::fmt_len(v, 3)));
     }
     used
+}
+
+/* --------- RACCORDOSPIGOLO (FILLETEDGE) e SMUSSOSPIGOLO (CHAMFEREDGE) --------- */
+
+thread_local! {
+    static EDGE_R: Cell<f64> = const { Cell::new(1.0) };
+    static EDGE_D: Cell<(f64, f64)> = const { Cell::new((1.0, 1.0)) };
+}
+
+#[derive(Default)]
+pub(crate) struct EdgeOp {
+    chamfer: bool,
+    picks: Vec<(EntityId, solid::SolidEdge)>,
+    /// 0 = scelta degli spigoli, 1 = conferma, 2 = raggio o prima distanza, 3 = seconda distanza
+    stage: u8,
+    back: u8,
+    /// Catena: un clic prende tutti gli spigoli tangenti (il bordo di un foro)
+    chain: bool,
+}
+
+impl EdgeOp {
+    pub(crate) fn new(chamfer: bool) -> Self {
+        EdgeOp { chamfer, ..Default::default() }
+    }
+    fn ask_edge(&self, st: &mut State) {
+        if self.chamfer {
+            st.ask(Want::Entity, "Selezionare uno spigolo o [Distanza]:");
+            st.kw(&[("D", "Distanza")]);
+        } else {
+            st.ask(Want::Entity, if self.chain { "Selezionare una catena di spigoli o [Spigolo/Raggio]:" } else { "Selezionare uno spigolo o [Catena/Raggio]:" });
+            if self.chain {
+                st.kw(&[("S", "Spigolo"), ("R", "Raggio")]);
+            } else {
+                st.kw(&[("C", "Catena"), ("R", "Raggio")]);
+            }
+        }
+    }
+    fn ask_confirm(&self, st: &mut State) {
+        let n = self.picks.len();
+        if self.chamfer {
+            st.ask(Want::Value, &format!("{n} spigoli selezionati per lo smusso. Premere INVIO per accettare lo smusso o [Distanza]:"));
+            st.kw(&[("D", "Distanza")]);
+        } else {
+            st.ask(Want::Value, &format!("{n} spigoli selezionati per il raccordo. Premere INVIO per accettare il raccordo o [Raggio]:"));
+            st.kw(&[("R", "Raggio")]);
+        }
+    }
+    fn ask_size(&mut self, st: &mut State) {
+        self.back = self.stage;
+        self.stage = 2;
+        if self.chamfer {
+            st.ask(Want::Value, &format!("Specificare distanza 1 <{}>:", fmt(EDGE_D.get().0)));
+        } else {
+            st.ask(Want::Value, &format!("Immettere raggio del raccordo <{}>:", fmt(EDGE_R.get())));
+        }
+    }
+    fn resume(&mut self, st: &mut State) -> Flow {
+        self.stage = self.back;
+        if self.stage == 1 {
+            self.ask_confirm(st);
+        } else {
+            self.ask_edge(st);
+        }
+        Flow::Continue
+    }
+    fn apply(&self, st: &mut State) {
+        let mut ids: Vec<EntityId> = self.picks.iter().map(|p| p.0).collect();
+        ids.dedup();
+        let mut done: Vec<(EntityId, Mesh3)> = vec![];
+        for id in ids {
+            let Some(Geom::Solid3d { mesh }) = st.doc.get(id).map(|e| &e.geom) else { continue };
+            let edges: Vec<solid::SolidEdge> = self.picks.iter().filter(|p| p.0 == id).map(|p| p.1).collect();
+            let r = if self.chamfer {
+                let (d1, d2) = EDGE_D.get();
+                solid::chamfer_edges(mesh, &edges, d1, d2)
+            } else {
+                solid::fillet_edges(mesh, &edges, EDGE_R.get())
+            };
+            match r {
+                Ok(m) => done.push((id, m)),
+                Err(e) => st.msg(e),
+            }
+        }
+        if done.is_empty() {
+            return;
+        }
+        st.checkpoint(if self.chamfer { "Smusso spigoli" } else { "Raccordo spigoli" });
+        for (id, m) in done {
+            if let Some(e) = st.doc.get_mut(id) {
+                e.geom = Geom::Solid3d { mesh: m };
+            }
+        }
+        let n = self.picks.len();
+        st.msg(if self.chamfer { format!("{n} spigoli smussati.") } else { format!("{n} spigoli raccordati.") });
+    }
+}
+
+impl Command for EdgeOp {
+    fn name(&self) -> &'static str {
+        if self.chamfer {
+            "chamferedge"
+        } else {
+            "filletedge"
+        }
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        st.sel.clear();
+        if self.chamfer {
+            let (d1, d2) = EDGE_D.get();
+            st.msg(format!("Distanza1 = {}, Distanza2 = {}", fmt(d1), fmt(d2)));
+        } else {
+            st.msg(format!("Raggio = {}", fmt(EDGE_R.get())));
+        }
+        self.ask_edge(st);
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match (self.stage, inp) {
+            (0, Input::Keyword(k)) if k == "C" || k == "S" => {
+                self.chain = k == "C";
+                self.ask_edge(st);
+                Flow::Continue
+            }
+            (0 | 1, Input::Keyword(_)) => {
+                self.ask_size(st);
+                Flow::Continue
+            }
+            (0, Input::Pick(id, p)) => {
+                let Some(Geom::Solid3d { mesh }) = st.doc.get(id).map(|e| &e.geom) else {
+                    st.msg("L'oggetto non è un solido 3D.");
+                    return Flow::Continue;
+                };
+                let (a, b) = mesh.bbox();
+                let tol = (b[0] - a[0]).hypot(b[1] - a[1]) * 0.05 + 1e-9;
+                match mesh.pick_edge(p, tol) {
+                    Some(e) if !self.picks.iter().any(|q| q.0 == id && q.1 == e) => {
+                        let list = if self.chain { mesh.edge_chain(&e) } else { vec![e] };
+                        for e in list {
+                            if !self.picks.iter().any(|q| q.0 == id && q.1 == e) {
+                                self.picks.push((id, e));
+                            }
+                        }
+                        st.msg(format!("{} spigoli selezionati.", self.picks.len()));
+                    }
+                    Some(_) => st.msg("Spigolo già selezionato."),
+                    None => st.msg("Nessuno spigolo vicino al punto indicato."),
+                }
+                self.ask_edge(st);
+                Flow::Continue
+            }
+            (0, Input::Enter) if !self.picks.is_empty() => {
+                self.stage = 1;
+                self.ask_confirm(st);
+                Flow::Continue
+            }
+            (0, Input::Enter) => Flow::Done,
+            (1, Input::Enter) => {
+                self.apply(st);
+                Flow::Done
+            }
+            (2, Input::Value(v)) if v > 0.0 => {
+                if self.chamfer {
+                    EDGE_D.set((v, EDGE_D.get().1));
+                    self.stage = 3;
+                    st.ask(Want::Value, &format!("Specificare distanza 2 <{}>:", fmt(EDGE_D.get().1)));
+                    Flow::Continue
+                } else {
+                    EDGE_R.set(v);
+                    self.resume(st)
+                }
+            }
+            (2, Input::Enter) if self.chamfer => {
+                self.stage = 3;
+                st.ask(Want::Value, &format!("Specificare distanza 2 <{}>:", fmt(EDGE_D.get().1)));
+                Flow::Continue
+            }
+            (2, Input::Enter) => self.resume(st),
+            (3, Input::Value(v)) if v > 0.0 => {
+                EDGE_D.set((EDGE_D.get().0, v));
+                self.resume(st)
+            }
+            (3, Input::Enter) => self.resume(st),
+            (_, Input::Value(_)) => {
+                st.msg("Il valore deve essere maggiore di zero.");
+                Flow::Continue
+            }
+            _ => Flow::Continue,
+        }
+    }
+    fn preview(&self, st: &State, _cursor: P2) -> Vec<Geom> {
+        let _ = st;
+        // gli spigoli scelti, in pianta
+        self.picks.iter().map(|(_, e)| Geom::Line { a: P2::new(e.a[0], e.a[1]), b: P2::new(e.b[0], e.b[1]) }).collect()
+    }
 }

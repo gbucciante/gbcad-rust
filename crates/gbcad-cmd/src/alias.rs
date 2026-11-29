@@ -276,6 +276,8 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("extrude", "Estrudi un profilo chiuso", &["EXTRUDE", "EXT", "ESTRUDI", "ESTR"]),
     ("revolve", "Rivoluzione di un profilo attorno a un asse", &["REVOLVE", "REV", "RIVOLUZIONE", "RIVOL"]),
     ("slice", "Taglia i solidi con un piano", &["SLICE", "SL", "SEZIONA", "TAGLIASOLIDO"]),
+    ("filletedge", "Raccorda gli spigoli di un solido 3D", &["FILLETEDGE", "RACCORDOSPIGOLO"]),
+    ("chamferedge", "Smussa gli spigoli di un solido 3D", &["CHAMFEREDGE", "SMUSSOSPIGOLO"]),
     ("section", "Sezione orizzontale dei solidi (regioni)", &["SECTION", "SEZIONE", "SEC"]),
     ("massprop", "Proprietà fisiche dei solidi", &["MASSPROP", "PROPFIS", "VOLUME"]),
     ("movez", "Sposta i solidi lungo Z", &["SPOSTAZ", "MOVEZ"]),

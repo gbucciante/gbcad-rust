@@ -1427,3 +1427,35 @@ fn finestre_affiancate_del_modello() {
     type_all(&mut e, &["VPORTS", "SI"]);
     assert!(e.st.doc.tiles.len() <= 1);
 }
+
+#[test]
+fn raccordo_e_smusso_degli_spigoli_dei_solidi() {
+    let mut e = Engine::new();
+    let id = e.st.doc.add(Geom::Solid3d { mesh: gbcad_core::solid::make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]) });
+    e.submit("RACCORDOSPIGOLO");
+    e.submit("R");
+    e.submit("2");
+    e.feed(Input::Pick(id, P2::new(5.0, 0.1)));
+    e.feed(Input::Pick(id, P2::new(9.9, 5.0)));
+    assert_eq!(e.preview(P2::ZERO).len(), 2);
+    e.submit("");
+    e.submit("");
+    let vol = |e: &Engine| match &e.st.doc.get(id).unwrap().geom {
+        Geom::Solid3d { mesh } => mesh.volume(),
+        _ => 0.0,
+    };
+    let v1 = vol(&e);
+    assert!(v1 < 1000.0 - 14.0 && v1 > 1000.0 - 17.5, "{v1}");
+    e.submit("SMUSSOSPIGOLO");
+    e.submit("D");
+    e.submit("1");
+    e.submit("1");
+    e.feed(Input::Pick(id, P2::new(0.1, 5.0)));
+    e.submit("");
+    e.submit("");
+    let tolto = v1 - vol(&e);
+    // mezzo per 10 di lunghezza, meno il tratto già tolto dal raccordo davanti
+    assert!(tolto > 4.0 && tolto < 5.0, "{tolto}");
+    e.submit("U");
+    assert!((vol(&e) - v1).abs() < 1e-9);
+}

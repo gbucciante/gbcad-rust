@@ -250,6 +250,11 @@ impl Mesh3 {
                 out.push([f[0], f[1], f[2]]);
                 continue;
             }
+            let v: Vec<V3> = f.iter().map(|&i| self.pts[i as usize]).collect();
+            if let Some(tris) = concave_tris(&v) {
+                out.extend(tris.into_iter().map(|t| [f[t[0]], f[t[1]], f[t[2]]]));
+                continue;
+            }
             // si parte da un vertice che non sta in mezzo a un lato, così nessun triangolo è nullo
             let n = f.len();
             let p = |i: usize| self.pts[f[i % n] as usize];
@@ -361,6 +366,10 @@ impl Mesh3 {
     pub fn fix_t_junctions(&mut self) {
         self.topo = Default::default();
         let eps = self.diag() * 1e-7;
+        // le schegge (facce più sottili della tolleranza) si tolgono: i loro vertici finiscono nei
+        // lati delle vicine qui sotto, e la superficie resta chiusa
+        let pts = &self.pts;
+        self.faces.retain(|f| !sliver(&f.iter().map(|&i| pts[i as usize]).collect::<Vec<V3>>(), eps));
         let mut order: Vec<u32> = (0..self.pts.len() as u32).collect();
         order.sort_by(|a, b| self.pts[*a as usize][0].total_cmp(&self.pts[*b as usize][0]));
         let xs: Vec<f64> = order.iter().map(|&i| self.pts[i as usize][0]).collect();
@@ -1092,9 +1101,20 @@ impl Node {
         if polys.is_empty() {
             return;
         }
-        let pl = *self.plane.get_or_insert(polys[0].plane);
+        let mut polys = polys;
         let (mut f, mut b) = (vec![], vec![]);
         let (mut cf, mut cb) = (vec![], vec![]);
+        let pl = match self.plane {
+            Some(pl) => pl,
+            None => {
+                // il poligono che dà il piano al nodo resta nel nodo anche se gli arrotondamenti
+                // lo vedrebbero appena fuori dal suo piano: così l'albero finisce sempre
+                let first = polys.remove(0);
+                self.plane = Some(first.plane);
+                cf.push(first);
+                self.plane.unwrap()
+            }
+        };
         for p in polys {
             split(&pl, p, eps, &mut cf, &mut cb, &mut f, &mut b);
         }
@@ -1109,13 +1129,65 @@ impl Node {
     }
 }
 
-fn to_polys(m: &Mesh3, o: V3) -> Vec<Poly> {
-    (0..m.faces.len())
-        .filter_map(|f| {
-            let v: Vec<V3> = m.face_pts(f).into_iter().map(|p| sub(p, o)).collect();
-            Plane::from_poly(&v).map(|plane| Poly { v, plane })
-        })
-        .collect()
+/// Le facce come poligoni convessi e piani (l'albero BSP taglia bene solo quelli): le facce
+/// concave, come le basi forate delle estrusioni, e quelle appena storte (vertici aggiunti dalle
+/// giunzioni a T) si dividono in triangoli, ognuno col suo piano.
+fn to_polys(m: &Mesh3, o: V3, eps: f64) -> Vec<Poly> {
+    let mut out = vec![];
+    for f in 0..m.faces.len() {
+        let v: Vec<V3> = m.face_pts(f).into_iter().map(|p| sub(p, o)).collect();
+        // le schegge senza spessore non contano e il loro piano sarebbe solo rumore
+        if sliver(&v, eps * 100.0) {
+            continue;
+        }
+        let Some(plane) = Plane::from_poly(&v) else { continue };
+        let flat = v.iter().all(|p| (dot(plane.n, *p) - plane.w).abs() <= eps * 0.25);
+        let tris = match concave_tris(&v) {
+            Some(t) => t,
+            None if !flat => (1..v.len() - 1).map(|k| [0, k, k + 1]).collect(),
+            None => {
+                out.push(Poly { v, plane });
+                continue;
+            }
+        };
+        for t in tris {
+            let tv = vec![v[t[0]], v[t[1]], v[t[2]]];
+            if sliver(&tv, eps * 100.0) {
+                continue;
+            }
+            if let Some(pl) = Plane::from_poly(&tv) {
+                out.push(Poly { v: tv, plane: if flat { plane } else { pl } });
+            }
+        }
+    }
+    out
+}
+
+/// Faccia più sottile di `eps` (doppia area diviso il lato più lungo).
+fn sliver(v: &[V3], eps: f64) -> bool {
+    let lmax = (0..v.len()).map(|k| len(sub(v[(k + 1) % v.len()], v[k]))).fold(0.0, f64::max);
+    lmax <= 0.0 || len(newell(v)) / lmax <= eps
+}
+
+/// Triangoli di una faccia concava (indici nella faccia, nello stesso verso); None se è convessa.
+fn concave_tris(v: &[V3]) -> Option<Vec<[usize; 3]>> {
+    let n = v.len();
+    if n <= 3 {
+        return None;
+    }
+    let nn = norm(newell(v));
+    let convex = (0..n).all(|i| {
+        let (a, b, c) = (v[(i + n - 1) % n], v[i], v[(i + 1) % n]);
+        let (e1, e2) = (sub(b, a), sub(c, b));
+        dot(cross(e1, e2), nn) >= -1e-9 * len(e1) * len(e2)
+    });
+    if convex {
+        return None;
+    }
+    let u = norm(if nn[2].abs() < 0.9 { cross(nn, [0.0, 0.0, 1.0]) } else { cross(nn, [1.0, 0.0, 0.0]) });
+    let w = cross(nn, u);
+    let p: Vec<P2> = v.iter().map(|q| p2(dot(*q, u), dot(*q, w))).collect();
+    Some(earcut(&p))
 }
 
 fn csg(a: &Mesh3, b: &Mesh3, op: Op) -> Mesh3 {
@@ -1127,7 +1199,7 @@ fn csg(a: &Mesh3, b: &Mesh3, op: Op) -> Mesh3 {
     let o = mul(add(mn, mx), 0.5);
     let diag = len(sub(mx, mn)).max(1e-9);
     let eps = diag * 1e-9;
-    let (pa, pb) = (to_polys(a, o), to_polys(b, o));
+    let (pa, pb) = (to_polys(a, o, eps), to_polys(b, o, eps));
     let mut na = Node::new(pa, eps);
     let mut nb = Node::new(pb, eps);
     match op {
@@ -1333,5 +1405,560 @@ mod tests {
         assert!(close(m.volume(), 6000.0, 1e-6));
         let ascii = "solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid x\n";
         assert_eq!(Mesh3::from_stl(ascii.as_bytes()).unwrap().faces.len(), 1);
+    }
+}
+
+/* ---------------- raccordi e smussi sugli spigoli (RACCORDOSPIGOLO, SMUSSOSPIGOLO) ---------------- */
+
+/// Uno spigolo vivo rettilineo fra due zone piane del solido.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolidEdge {
+    pub a: V3,
+    pub b: V3,
+    /// normali esterne delle due facce: la prima è la faccia "di base" (la più rivolta verso l'alto)
+    pub n1: V3,
+    pub n2: V3,
+    /// direzioni nelle due facce, perpendicolari allo spigolo, che si allontanano da esso
+    pub t1: V3,
+    pub t2: V3,
+}
+
+impl SolidEdge {
+    /// Spigolo concavo (le facce formano una gola): il raccordo aggiunge materiale.
+    pub fn concave(&self) -> bool {
+        dot(self.t1, self.n2) > 1e-9
+    }
+}
+
+impl Mesh3 {
+    /// Gli spigoli vivi fra due facce piane, interi (i tratti allineati con le stesse facce si uniscono).
+    pub fn sharp_edges(&self) -> Vec<SolidEdge> {
+        let t = self.topo();
+        let eps = self.diag() * 1e-7;
+        // tratti con le due normali
+        let mut segs: Vec<(V3, V3, V3, V3, usize, usize)> = vec![];
+        for ((a, b), fs) in &t.edges {
+            if fs.len() != 2 {
+                continue;
+            }
+            let (n1, n2) = (t.normals[fs[0]], t.normals[fs[1]]);
+            if dot(n1, n2) >= SHARP_COS {
+                continue;
+            }
+            segs.push((self.pts[*a as usize], self.pts[*b as usize], n1, n2, fs[0], fs[1]));
+        }
+        let same = |u: V3, v: V3| dot(u, v) > 1.0 - 1e-9;
+        let mut used = vec![false; segs.len()];
+        let mut out = vec![];
+        for i in 0..segs.len() {
+            if used[i] {
+                continue;
+            }
+            used[i] = true;
+            let (mut a, mut b, n1, n2, f1, f2) = segs[i];
+            let e = norm(sub(b, a));
+            // allunga finché c'è un tratto allineato con le stesse facce attaccato a un estremo
+            loop {
+                let mut grown = false;
+                for j in 0..segs.len() {
+                    if used[j] {
+                        continue;
+                    }
+                    let (c, d, m1, m2, _, _) = segs[j];
+                    let pair = (same(m1, n1) && same(m2, n2)) || (same(m1, n2) && same(m2, n1));
+                    if !pair || len(cross(norm(sub(d, c)), e)) > 1e-7 {
+                        continue;
+                    }
+                    for (p, q) in [(c, d), (d, c)] {
+                        let hit = if len(sub(p, b)) <= eps && dot(sub(q, b), e) > 0.0 {
+                            b = q;
+                            true
+                        } else if len(sub(p, a)) <= eps && dot(sub(q, a), e) < 0.0 {
+                            a = q;
+                            true
+                        } else {
+                            false
+                        };
+                        if hit {
+                            used[j] = true;
+                            grown = true;
+                            break;
+                        }
+                    }
+                }
+                if !grown {
+                    break;
+                }
+            }
+            // direzione nella faccia: verso il baricentro della faccia, perpendicolare allo spigolo
+            let dir_in = |n: V3, f: usize| -> V3 {
+                let t = norm(cross(n, e));
+                let c = self.face_pts(f).iter().fold([0.0; 3], |s, p| add(s, *p));
+                let c = mul(c, 1.0 / self.faces[f].len() as f64);
+                if dot(t, sub(c, a)) >= 0.0 { t } else { mul(t, -1.0) }
+            };
+            let (t1, t2) = (dir_in(n1, f1), dir_in(n2, f2));
+            let mut se = SolidEdge { a, b, n1, n2, t1, t2 };
+            if n2[2] > n1[2] + 1e-9 {
+                se = SolidEdge { a, b, n1: n2, n2: n1, t1: t2, t2: t1 };
+            }
+            out.push(se);
+        }
+        out
+    }
+
+    /// La catena di spigoli che proseguono quasi tangenti a `e` sulla stessa faccia di base
+    /// (per esempio tutto il bordo di un foro), come l'opzione Catena di AutoCAD.
+    pub fn edge_chain(&self, e: &SolidEdge) -> Vec<SolidEdge> {
+        let all = self.sharp_edges();
+        let eps = self.diag() * 1e-7;
+        let mut out = vec![*e];
+        let mut ends = vec![(e.a, mul(norm(sub(e.a, e.b)), 1.0)), (e.b, norm(sub(e.b, e.a)))];
+        while let Some((p, dir)) = ends.pop() {
+            for o in &all {
+                if out.iter().any(|x| x == o) {
+                    continue;
+                }
+                // stessa faccia piana di base (il piano), concavità uguale
+                if dot(o.n1, e.n1) < 1.0 - 1e-9 || (dot(o.n1, e.a) - dot(e.n1, e.a)).abs() > eps * 10.0 || o.concave() != e.concave() {
+                    continue;
+                }
+                let (start, far) = if len(sub(o.a, p)) <= eps {
+                    (o.a, o.b)
+                } else if len(sub(o.b, p)) <= eps {
+                    (o.b, o.a)
+                } else {
+                    continue;
+                };
+                let od = norm(sub(far, start));
+                if dot(od, dir) < 0.94 {
+                    continue;
+                }
+                out.push(*o);
+                ends.push((far, od));
+                break;
+            }
+        }
+        out
+    }
+
+    /// Lo spigolo vivo più vicino al punto in pianta (entro `tol`); a parità, il più alto.
+    pub fn pick_edge(&self, p: P2, tol: f64) -> Option<SolidEdge> {
+        let mut best: Option<(f64, f64, SolidEdge)> = None;
+        for e in self.sharp_edges() {
+            let (a, b) = (p2(e.a[0], e.a[1]), p2(e.b[0], e.b[1]));
+            let d = crate::geom::seg_dist(p, a, b);
+            if d > tol {
+                continue;
+            }
+            let z = (e.a[2] + e.b[2]) / 2.0;
+            let better = match &best {
+                None => true,
+                Some((bd, bz, _)) => d < bd - tol * 0.2 || (d <= bd + tol * 0.2 && z > *bz),
+            };
+            if better {
+                best = Some((d, z, e));
+            }
+        }
+        best.map(|x| x.2)
+    }
+}
+
+/// Il prisma lungo lo spigolo con la sezione `sec` (punti come offset dal punto dello spigolo),
+/// allungato di `ea` prima di `a` e di `eb` dopo `b`.
+/// `sec[0]` è il vertice da cui la sezione si vede tutta: le basi si fanno a ventaglio da lì.
+fn edge_prism(e: &SolidEdge, sec: &[V3], ea: f64, eb: f64) -> Mesh3 {
+    let dir = norm(sub(e.b, e.a));
+    let a = sub(e.a, mul(dir, ea));
+    let b = add(e.b, mul(dir, eb));
+    let s0: Vec<V3> = sec.iter().map(|o| add(a, *o)).collect();
+    let s1: Vec<V3> = sec.iter().map(|o| add(b, *o)).collect();
+    let n = sec.len();
+    let mut polys: Vec<Vec<V3>> = vec![];
+    for i in 1..n - 1 {
+        polys.push(vec![s0[0], s0[i + 1], s0[i]]);
+        polys.push(vec![s1[0], s1[i], s1[i + 1]]);
+    }
+    for i in 0..n {
+        let j = (i + 1) % n;
+        polys.push(vec![s0[i], s0[j], s1[j], s1[i]]);
+    }
+    finish(polys)
+}
+
+/// La sezione del raccordo di raggio `r` e la sua lunghezza sulle facce.
+fn fillet_section(e: &SolidEdge, r: f64) -> Result<(Vec<V3>, f64), String> {
+    let phi = dot(e.t1, e.t2).clamp(-1.0, 1.0).acos();
+    if r <= 0.0 || phi < 1e-3 || phi > std::f64::consts::PI - 1e-3 {
+        return Err("Spigolo o raggio non validi.".into());
+    }
+    let s = r / (phi / 2.0).tan();
+    let bis = norm(add(e.t1, e.t2));
+    let c = mul(bis, r / (phi / 2.0).sin());
+    let (ca, cb) = (sub(mul(e.t1, s), c), sub(mul(e.t2, s), c));
+    let om = (std::f64::consts::PI - phi).max(1e-6);
+    let n = ((om / std::f64::consts::TAU * segs_for(r) as f64 - 1e-6).ceil() as usize).max(2);
+    let mut sec = vec![mul(bis, -0.5 * s)];
+    for i in 0..=n {
+        let u = i as f64 / n as f64;
+        let (w1, w2) = (((1.0 - u) * om).sin() / om.sin(), (u * om).sin() / om.sin());
+        sec.push(add(c, add(mul(ca, w1), mul(cb, w2))));
+    }
+    Ok((sec, s))
+}
+
+/// Raccordo di raggio `r` su uno spigolo: toglie (spigolo vivo) o aggiunge (gola) il materiale
+/// fra le due facce e l'arco tangente.
+pub fn fillet_edge(m: &Mesh3, e: &SolidEdge, r: f64) -> Result<Mesh3, String> {
+    fillet_edges(m, std::slice::from_ref(e), r)
+}
+
+/// Raccordo su più spigoli insieme: dove due spigoli scelti si incontrano i raccordi si raccordano fra loro.
+pub fn fillet_edges(m: &Mesh3, edges: &[SolidEdge], r: f64) -> Result<Mesh3, String> {
+    let mut secs = vec![];
+    for e in edges {
+        let (sec, s) = fillet_section(e, r)?;
+        let lmax = face_reach(m, e);
+        if s > lmax + 1e-9 {
+            return Err(format!("Raggio troppo grande per uno degli spigoli (massimo circa {:.4}).", r * lmax / s));
+        }
+        secs.push((sec, s));
+    }
+    edge_ops(m, edges, &secs)
+}
+
+/// Smusso su uno spigolo: `d1` sulla faccia di base, `d2` sull'altra.
+pub fn chamfer_edge(m: &Mesh3, e: &SolidEdge, d1: f64, d2: f64) -> Result<Mesh3, String> {
+    chamfer_edges(m, std::slice::from_ref(e), d1, d2)
+}
+
+pub fn chamfer_edges(m: &Mesh3, edges: &[SolidEdge], d1: f64, d2: f64) -> Result<Mesh3, String> {
+    if d1 <= 0.0 || d2 <= 0.0 {
+        return Err("Le distanze devono essere maggiori di zero.".into());
+    }
+    let mut secs = vec![];
+    for e in edges {
+        let lmax = face_reach(m, e);
+        if d1.max(d2) > lmax + 1e-9 {
+            return Err(format!("Distanza troppo grande per uno degli spigoli (massimo circa {lmax:.4})."));
+        }
+        let bis = norm(add(e.t1, e.t2));
+        secs.push((vec![mul(bis, -0.5 * d1.max(d2)), mul(e.t1, d1), mul(e.t2, d2)], d1.max(d2)));
+    }
+    edge_ops(m, edges, &secs)
+}
+
+/// Toglie i prismi degli spigoli vivi e aggiunge quelli delle gole.
+fn edge_ops(m: &Mesh3, edges: &[SolidEdge], secs: &[(Vec<V3>, f64)]) -> Result<Mesh3, String> {
+    let eps = m.diag() * 1e-7;
+    let at = |p: V3, q: V3| len(sub(p, q)) <= eps;
+    // spigoli che proseguono quasi tangenti sulla stessa faccia di base (il bordo di un foro):
+    // si uniscono in catene e si raccordano con un solo solido spazzato, con i giunti a 45°
+    let link = |i: usize, j: usize| -> bool {
+        let (a, b) = (&edges[i], &edges[j]);
+        if a.concave() != b.concave() || dot(a.n1, b.n1) < 1.0 - 1e-9 || (secs[i].1 - secs[j].1).abs() > eps || secs[i].0.len() != secs[j].0.len() {
+            return false;
+        }
+        let (da, db) = (norm(sub(a.b, a.a)), norm(sub(b.b, b.a)));
+        let c = if at(a.b, b.a) || at(a.a, b.b) {
+            dot(da, db)
+        } else if at(a.a, b.a) || at(a.b, b.b) {
+            -dot(da, db)
+        } else {
+            return false;
+        };
+        c > 0.75
+    };
+    let n = edges.len();
+    let mut nb: Vec<Vec<usize>> = vec![vec![]; n];
+    for i in 0..n {
+        for j in i + 1..n {
+            if link(i, j) {
+                nb[i].push(j);
+                nb[j].push(i);
+            }
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut chains: Vec<(Vec<usize>, bool)> = vec![];
+    for i in 0..n {
+        if seen[i] || nb[i].len() > 2 {
+            continue;
+        }
+        // si parte da un capo (o da uno qualunque se la catena è chiusa)
+        let mut start = i;
+        let mut prev = usize::MAX;
+        let mut steps = 0;
+        while nb[start].len() == 2 && steps <= n {
+            let next = if nb[start][0] != prev { nb[start][0] } else { nb[start][1] };
+            prev = start;
+            start = next;
+            steps += 1;
+            if start == i {
+                break;
+            }
+        }
+        let closed = nb[start].len() == 2 && start == i && steps > 0;
+        let mut ch = vec![start];
+        seen[start] = true;
+        let mut cur = start;
+        loop {
+            let Some(&next) = nb[cur].iter().find(|j| !seen[**j]) else { break };
+            ch.push(next);
+            seen[next] = true;
+            cur = next;
+        }
+        chains.push((ch, closed && n > 2));
+    }
+    for i in 0..n {
+        if !seen[i] {
+            chains.push((vec![i], false));
+        }
+    }
+    let in_chain: Vec<bool> = {
+        let mut v = vec![false; n];
+        for (ch, _) in &chains {
+            if ch.len() > 1 {
+                for &i in ch {
+                    v[i] = true;
+                }
+            }
+        }
+        v
+    };
+    // angolo di cui gira la catena di spigoli scelti in un vertice (0 se lo spigolo vi finisce da solo)
+    let turn = |p: V3, me: usize, dir: V3| -> f64 {
+        edges
+            .iter()
+            .enumerate()
+            .filter(|(j, o)| *j != me && !in_chain[*j] && (at(o.a, p) || at(o.b, p)))
+            .map(|(_, o)| {
+                let od = norm(sub(o.b, o.a));
+                let od = if at(o.a, p) { od } else { mul(od, -1.0) };
+                dot(dir, od).clamp(-1.0, 1.0).acos()
+            })
+            .fold(0.0, f64::max)
+    };
+    let (mut cuts, mut fills) = (vec![], vec![]);
+    for (ch, closed) in &chains {
+        let e0 = &edges[ch[0]];
+        let concave = e0.concave();
+        let solid = if ch.len() == 1 {
+            let i = ch[0];
+            let (e, (sec, s)) = (&edges[i], &secs[i]);
+            let dir = norm(sub(e.b, e.a));
+            // sullo spigolo vivo il prisma esce un poco dalle facce di testa; dove la catena di spigoli
+            // scelti gira prosegue quanto basta a coprire l'angolo (così i raccordi si incrociano);
+            // nella gola resta a filo
+            let small = len(sub(e.b, e.a)) * 1e-3 + m.diag() * 1e-6;
+            let ext = |d: f64| if concave { 0.0 } else { small + s * (d / 2.0).min(1.25).tan() };
+            edge_prism(e, sec, ext(turn(e.a, i, mul(dir, -1.0))), ext(turn(e.b, i, dir)))
+        } else {
+            sweep_chain(edges, secs, ch, *closed, if concave { 0.0 } else { m.diag() * 1e-6 })
+        };
+        if concave {
+            fills.push(solid);
+        } else {
+            cuts.push(solid);
+        }
+    }
+    let mut out = m.clone();
+    if let Some(cut) = union_all(cuts) {
+        out = boolean(&out, &cut, Op::Subtract);
+    }
+    if let Some(fill) = union_all(fills) {
+        out = boolean(&out, &fill, Op::Union);
+    }
+    if out.is_empty() {
+        return Err("Il raccordo non è riuscito su questi spigoli.".into());
+    }
+    Ok(out)
+}
+
+/// Il solido spazzato lungo una catena di spigoli: una sezione per vertice, sul piano a metà
+/// angolo fra i due spigoli (giunto a 45°), e le basi a ventaglio ai capi di una catena aperta.
+fn sweep_chain(edges: &[SolidEdge], secs: &[(Vec<V3>, f64)], ch: &[usize], closed: bool, ext: f64) -> Mesh3 {
+    // gli spigoli in fila, tutti nello stesso verso
+    let mut seg: Vec<(V3, V3, usize)> = vec![];
+    for &i in ch {
+        let e = &edges[i];
+        let (mut a, mut b) = (e.a, e.b);
+        let flip = match seg.last() {
+            Some(&(_, pb, _)) => len(sub(a, pb)) > len(sub(b, pb)),
+            None => {
+                // il primo va orientato verso il secondo
+                ch.get(1).is_some_and(|&j| {
+                    let o = &edges[j];
+                    len(sub(a, o.a)).min(len(sub(a, o.b))) < len(sub(b, o.a)).min(len(sub(b, o.b)))
+                })
+            }
+        };
+        if flip {
+            std::mem::swap(&mut a, &mut b);
+        }
+        seg.push((a, b, i));
+    }
+    let ns = seg.len();
+    let dirs: Vec<V3> = seg.iter().map(|s| norm(sub(s.1, s.0))).collect();
+    let nsec = secs[ch[0]].0.len();
+    // anello al vertice fra il tratto i-1 e il tratto i (punto = inizio del tratto i)
+    let ring = |i: usize| -> Vec<V3> {
+        let (p, _, ei) = seg[i % ns];
+        let d = dirs[i % ns];
+        let dp = dirs[(i + ns - 1) % ns];
+        let nbis = norm(add(dp, d));
+        secs[ei].0.iter().map(|o| {
+            let t = -dot(nbis, *o) / dot(nbis, d);
+            add(p, add(*o, mul(d, t)))
+        }).collect()
+    };
+    let mut rings: Vec<Vec<V3>> = vec![];
+    if closed {
+        for i in 0..ns {
+            rings.push(ring(i));
+        }
+    } else {
+        let (a0, _, e0) = seg[0];
+        rings.push(secs[e0].0.iter().map(|o| add(sub(a0, mul(dirs[0], ext)), *o)).collect());
+        for i in 1..ns {
+            rings.push(ring(i));
+        }
+        let (_, bl, el) = seg[ns - 1];
+        rings.push(secs[el].0.iter().map(|o| add(add(bl, mul(dirs[ns - 1], ext)), *o)).collect());
+    }
+    let nr = rings.len();
+    let mut polys: Vec<Vec<V3>> = vec![];
+    let last = if closed { nr } else { nr - 1 };
+    for r in 0..last {
+        let (r0, r1) = (&rings[r], &rings[(r + 1) % nr]);
+        for k in 0..nsec {
+            let j = (k + 1) % nsec;
+            polys.push(vec![r0[k], r0[j], r1[j], r1[k]]);
+        }
+    }
+    if !closed {
+        let (s0, s1) = (&rings[0], &rings[nr - 1]);
+        for i in 1..nsec - 1 {
+            polys.push(vec![s0[0], s0[i + 1], s0[i]]);
+            polys.push(vec![s1[0], s1[i], s1[i + 1]]);
+        }
+    }
+    finish(polys)
+}
+
+/// Unione di molti solidi a coppie (molto più svelta che uno alla volta).
+fn union_all(mut v: Vec<Mesh3>) -> Option<Mesh3> {
+    while v.len() > 1 {
+        let mut next = Vec::with_capacity(v.len().div_ceil(2));
+        let mut it = v.into_iter();
+        while let Some(a) = it.next() {
+            next.push(match it.next() {
+                Some(b) => boolean(&a, &b, Op::Union),
+                None => a,
+            });
+        }
+        v = next;
+    }
+    v.pop()
+}
+
+/// Quanto si può entrare nelle due facce partendo dallo spigolo (la larghezza più stretta).
+fn face_reach(m: &Mesh3, e: &SolidEdge) -> f64 {
+    let t = m.topo();
+    let mut best = f64::INFINITY;
+    for (n, dir) in [(e.n1, e.t1), (e.n2, e.t2)] {
+        let w = dot(n, e.a);
+        let mut far = 0.0f64;
+        for (f, fnorm) in t.normals.iter().enumerate() {
+            if dot(*fnorm, n) < 1.0 - 1e-9 {
+                continue;
+            }
+            for p in m.face_pts(f) {
+                if (dot(n, p) - w).abs() <= m.diag() * 1e-7 {
+                    far = far.max(dot(sub(p, e.a), dir));
+                }
+            }
+        }
+        best = best.min(far);
+    }
+    best
+}
+
+#[cfg(test)]
+mod tests_raccordi {
+    use super::*;
+
+    #[test]
+    fn raccordo_e_smusso_su_uno_spigolo_vivo() {
+        let b = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        assert_eq!(b.sharp_edges().len(), 12);
+        // in pianta lo spigolo in alto davanti copre quello in basso: si prende il più alto
+        let e = b.pick_edge(p2(5.0, 0.2), 1.0).unwrap();
+        assert!((e.a[2] - 10.0).abs() < 1e-9 && (e.b[2] - 10.0).abs() < 1e-9 && e.a[1].abs() < 1e-9);
+        assert!(!e.concave());
+        let f = fillet_edge(&b, &e, 2.0).unwrap();
+        let ideal = 1000.0 - (4.0 - std::f64::consts::PI) * 10.0;
+        assert!((f.volume() - ideal).abs() < 0.15, "{}", f.volume());
+        assert!(f.is_closed());
+        let c = chamfer_edge(&b, &e, 2.0, 3.0).unwrap();
+        assert!((c.volume() - (1000.0 - 3.0 * 10.0)).abs() < 1e-6, "{}", c.volume());
+        // la faccia di base è quella in alto: 2 sul piano Z=10, 3 sulla faccia davanti
+        assert!(c.pts.iter().any(|p| (p[2] - 10.0).abs() < 1e-9 && (p[1] - 2.0).abs() < 1e-9));
+        assert!(c.pts.iter().any(|p| p[1].abs() < 1e-9 && (p[2] - 7.0).abs() < 1e-9));
+        assert!(fillet_edge(&b, &e, 20.0).is_err());
+        // un secondo raccordo su uno spigolo che si incontra col primo
+        let f2 = fillet_edge(&f, &f.pick_edge(p2(10.0, 5.0), 0.5).unwrap(), 2.0).unwrap();
+        let e2 = f.pick_edge(p2(10.0, 5.0), 0.5).unwrap();
+        assert!(f2.volume() < f.volume() - 6.0 && f2.is_closed(), "{} {} {:?}", f2.volume(), f.volume(), e2);
+    }
+
+    #[test]
+    fn raccordi_che_si_incontrano_in_un_angolo() {
+        let b = make_box([0.0, 0.0, 0.0], [10.0, 10.0, 10.0]);
+        let top: Vec<SolidEdge> = b.sharp_edges().into_iter().filter(|e| e.a[2] > 9.0 && e.b[2] > 9.0).collect();
+        assert_eq!(top.len(), 4);
+        let f = fillet_edges(&b, &top, 2.0).unwrap();
+        assert!(f.is_closed());
+        // i quattro raccordi tolgono ciascuno (4 - π)·r² per la lunghezza, meno le sovrapposizioni agli angoli
+        let v = 1000.0 - f.volume();
+        assert!(v > 4.0 * (4.0 - std::f64::consts::PI) * 6.0 && v < 4.0 * (4.0 - std::f64::consts::PI) * 10.0, "{v}");
+        // nessun punto del solido resta nell'angolo vivo in alto
+        assert!(f.pts.iter().all(|p| !(p[0] > 9.5 && p[1] > 9.5 && p[2] > 9.5)));
+    }
+
+    #[test]
+    fn catena_lungo_il_bordo_di_un_foro() {
+        let b = make_box([0.0, 0.0, 0.0], [40.0, 40.0, 10.0]);
+        let foro = make_cone([20.0, 20.0, -1.0], 8.0, 8.0, 12.0, 0);
+        let m = boolean(&b, &foro, Op::Subtract);
+        let e = m.pick_edge(p2(12.0, 20.0), 1.0).unwrap();
+        assert!((e.a[2] - 10.0).abs() < 1e-9);
+        let ch = m.edge_chain(&e);
+        assert_eq!(ch.len(), segs_for(8.0));
+        // il bordo esterno non fa parte della catena
+        assert_eq!(m.edge_chain(&m.pick_edge(p2(20.0, 0.1), 1.0).unwrap()).len(), 1);
+        let f = fillet_edges(&m, &ch, 1.0).unwrap();
+        assert!(f.is_closed());
+        // Pappo: sezione (1 - π/4)·r², il baricentro gira a 8 + 0.223·r dall'asse del foro
+        let ideal = (1.0 - std::f64::consts::FRAC_PI_4) * std::f64::consts::TAU * (8.0 + 0.2234);
+        let tolto = m.volume() - f.volume();
+        assert!((tolto - ideal).abs() < 0.4, "{tolto} {ideal}");
+        // nessuno spigolo vivo finto fra i tratti del raccordo: restano i due bordi del raccordo
+        // (in alto e nel foro), il foro in basso e i 12 spigoli del blocco
+        assert!(f.sharp_edges().len() <= 3 * segs_for(8.0) + 12, "{}", f.sharp_edges().len());
+    }
+
+    #[test]
+    fn raccordo_in_una_gola() {
+        // una L: la gola fra la base e il muro si riempie
+        let base = make_box([0.0, 0.0, 0.0], [20.0, 10.0, 5.0]);
+        let muro = make_box([0.0, 0.0, 5.0], [5.0, 10.0, 15.0]);
+        let l = boolean(&base, &muro, Op::Union);
+        let v0 = l.volume();
+        let e = l.sharp_edges().into_iter().find(|e| e.concave()).expect("gola");
+        assert!((e.a[0] - 5.0).abs() < 1e-9 && (e.a[2] - 5.0).abs() < 1e-9);
+        let f = fillet_edge(&l, &e, 2.0).unwrap();
+        let add = (4.0 - std::f64::consts::PI) * 10.0;
+        assert!((f.volume() - v0 - add).abs() < 0.15, "{} {}", f.volume(), v0 + add);
     }
 }
