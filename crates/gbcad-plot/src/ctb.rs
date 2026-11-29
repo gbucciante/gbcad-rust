@@ -33,21 +33,11 @@ pub struct PenTable {
 }
 
 /// Spessori standard, nell'ordine in cui le tabelle li numerano.
-pub const LW_STD: [f64; 26] = [
-    0.0, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.53, 0.60, 0.65,
-    0.70, 0.80, 0.90, 1.00, 1.06, 1.20, 1.40, 1.58, 2.00, 2.11,
-];
+pub const LW_STD: [f64; 26] = [0.0, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.53, 0.60, 0.65, 0.70, 0.80, 0.90, 1.00, 1.06, 1.20, 1.40, 1.58, 2.00, 2.11];
 
 impl PenTable {
     fn empty(name: &str) -> Self {
-        PenTable {
-            name: name.into(),
-            desc: String::new(),
-            named: false,
-            pens: vec![None; 256],
-            style_names: vec![],
-            screened: 0,
-        }
+        PenTable { name: name.into(), desc: String::new(), named: false, pens: vec![None; 256], style_names: vec![], screened: 0 }
     }
 
     /// monochrome.ctb: tutto nero.
@@ -55,10 +45,7 @@ impl PenTable {
         let mut t = Self::empty("monochrome.ctb");
         t.desc = "Tutti i colori in nero".into();
         for p in t.pens.iter_mut().skip(1) {
-            *p = Some(Pen {
-                rgb: Some([0, 0, 0]),
-                ..Default::default()
-            });
+            *p = Some(Pen { rgb: Some([0, 0, 0]), ..Default::default() });
         }
         t
     }
@@ -68,10 +55,7 @@ impl PenTable {
         let mut t = Self::empty("grayscale.ctb");
         t.desc = "Colori convertiti in scala di grigi".into();
         for p in t.pens.iter_mut().skip(1) {
-            *p = Some(Pen {
-                gray: true,
-                ..Default::default()
-            });
+            *p = Some(Pen { gray: true, ..Default::default() });
         }
         t
     }
@@ -90,9 +74,7 @@ impl PenTable {
 
     /// Colore di stampa di un oggetto di colore `rgb` (indice ACI `aci`, se lo ha).
     pub fn apply_rgb(&self, aci: Option<u8>, rgb: [u8; 3]) -> [u8; 3] {
-        let Some(p) = aci.and_then(|a| self.pen(a)) else {
-            return rgb;
-        };
+        let Some(p) = aci.and_then(|a| self.pen(a)) else { return rgb };
         let c = p.rgb.unwrap_or(rgb);
         if p.gray {
             let l = (0.299 * c[0] as f64 + 0.587 * c[1] as f64 + 0.114 * c[2] as f64).round() as u8;
@@ -103,17 +85,14 @@ impl PenTable {
     }
 
     pub fn apply_width(&self, aci: Option<u8>, w: f64) -> f64 {
-        aci.and_then(|a| self.pen(a))
-            .and_then(|p| p.width)
-            .unwrap_or(w)
+        aci.and_then(|a| self.pen(a)).and_then(|p| p.width).unwrap_or(w)
     }
 
     /// Legge un file .ctb, .stb o .pcp/.pc2 (testo).
     pub fn read(bytes: &[u8], name: &str) -> Result<PenTable, String> {
         let head = String::from_utf8_lossy(&bytes[..bytes.len().min(80)]).to_uppercase();
         if head.contains("PIAFILEVERSION") {
-            let text =
-                inflate_pia(bytes).ok_or_else(|| "dati compressi non leggibili".to_string())?;
+            let text = inflate_pia(bytes).ok_or_else(|| "dati compressi non leggibili".to_string())?;
             let mut t = Self::from_tree(&text, name);
             if head.contains("STBVER") {
                 t.named = true;
@@ -124,11 +103,7 @@ impl PenTable {
         if text.contains("plot_style") {
             return Ok(Self::from_tree(&text, name));
         }
-        if text
-            .chars()
-            .take(4000)
-            .any(|c| (c as u32) < 9 || (14..32).contains(&(c as u32)))
-        {
+        if text.chars().take(4000).any(|c| (c as u32) < 9 || (14..32).contains(&(c as u32))) {
             return Err("file binario non riconosciuto".into());
         }
         let t = Self::from_pcp(&text, name);
@@ -141,18 +116,11 @@ impl PenTable {
     fn from_tree(text: &str, name: &str) -> PenTable {
         let root = tree(text);
         let mut t = Self::empty(name);
-        t.desc = root
-            .get("description")
-            .and_then(Node::val)
-            .unwrap_or_default()
-            .to_string();
+        t.desc = root.get("description").and_then(Node::val).unwrap_or_default().to_string();
         let mut lw: Vec<f64> = vec![];
         if let Some(Node::Obj(tab)) = root.get("custom_lineweight_table") {
             for (k, v) in tab {
-                if let (Ok(i), Some(x)) = (
-                    k.parse::<usize>(),
-                    v.val().and_then(|s| s.parse::<f64>().ok()),
-                ) {
+                if let (Ok(i), Some(x)) = (k.parse::<usize>(), v.val().and_then(|s| s.parse::<f64>().ok())) {
                     if lw.len() <= i {
                         lw.resize(i + 1, 0.0);
                     }
@@ -161,20 +129,11 @@ impl PenTable {
             }
         }
         let table: &[f64] = if lw.is_empty() { &LW_STD } else { &lw };
-        let Some(Node::Obj(ps)) = root.get("plot_style") else {
-            return t;
-        };
+        let Some(Node::Obj(ps)) = root.get("plot_style") else { return t };
         let mut all_color_names = true;
         for (k, s) in ps {
-            let (Ok(num), Node::Obj(_)) = (k.parse::<usize>(), s) else {
-                continue;
-            };
-            let get = |key: &str| {
-                s.get(key)
-                    .and_then(Node::val)
-                    .unwrap_or_default()
-                    .to_string()
-            };
+            let (Ok(num), Node::Obj(_)) = (k.parse::<usize>(), s) else { continue };
+            let get = |key: &str| s.get(key).and_then(Node::val).unwrap_or_default().to_string();
             let sname = {
                 let n = get("name");
                 if n.is_empty() {
@@ -183,30 +142,19 @@ impl PenTable {
                     n
                 }
             };
-            let color_name = sname
-                .to_ascii_lowercase()
-                .strip_prefix("color")
-                .map(|r| r.trim_start_matches(['_', ' ']).parse::<usize>().ok())
-                .flatten();
+            let color_name = sname.to_ascii_lowercase().strip_prefix("color").map(|r| r.trim_start_matches(['_', ' ']).parse::<usize>().ok()).flatten();
             if color_name.is_none() {
                 all_color_names = false;
             }
             t.style_names.push(sname.clone());
             let aci = color_name.unwrap_or(num + 1);
             let pol: i64 = get("color_policy").parse().unwrap_or(0);
-            let mut pen = Pen {
-                gray: pol & 2 != 0,
-                ..Default::default()
-            };
+            let mut pen = Pen { gray: pol & 2 != 0, ..Default::default() };
             if let Ok(c) = get("color").parse::<i64>() {
                 let u = c as u32;
                 // -1 e 0xC3FFFFFF = "usa il colore dell'oggetto"
                 if c != -1 && u != 0xC3FF_FFFF {
-                    pen.rgb = Some(if u >> 24 == 0xC2 {
-                        aci_rgb((u & 0xFF) as u8)
-                    } else {
-                        [(u >> 16) as u8, (u >> 8) as u8, u as u8]
-                    });
+                    pen.rgb = Some(if u >> 24 == 0xC2 { aci_rgb((u & 0xFF) as u8) } else { [(u >> 16) as u8, (u >> 8) as u8, u as u8] });
                 }
             }
             let li: usize = get("lineweight").parse().unwrap_or(0);
@@ -233,37 +181,27 @@ impl PenTable {
         let mut t = Self::empty(name);
         let inch = text.lines().any(|l| {
             let u = l.to_uppercase();
-            (u.starts_with("UNITS") || u.starts_with("PLOTUNITS"))
-                && (u.contains("INCH") || u.split(['=', ' ']).any(|w| w == "I" || w == "IN"))
+            (u.starts_with("UNITS") || u.starts_with("PLOTUNITS")) && (u.contains("INCH") || u.split(['=', ' ']).any(|w| w == "I" || w == "IN"))
         });
         let uf = if inch { 25.4 } else { 1.0 };
         for l in text.lines() {
             let u = l.to_uppercase();
-            if !(u.contains("COLOR") || u.contains("COLOUR"))
-                || !(u.contains("PEN") || u.contains("WIDTH"))
-            {
+            if !(u.contains("COLOR") || u.contains("COLOUR")) || !(u.contains("PEN") || u.contains("WIDTH")) {
                 continue;
             }
             let field = |k: &str| -> Option<f64> {
                 let i = u.find(k)? + k.len();
                 let rest = u[i..].trim_start_matches(|c: char| c == ' ' || c == '=' || c == ':');
-                let end = rest
-                    .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
-                    .unwrap_or(rest.len());
+                let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-')).unwrap_or(rest.len());
                 rest[..end].parse().ok()
             };
-            let Some(c) = field("COLOUR").or_else(|| field("COLOR")) else {
-                continue;
-            };
+            let Some(c) = field("COLOUR").or_else(|| field("COLOR")) else { continue };
             if !(1.0..=255.0).contains(&c) {
                 continue;
             }
             let w = field("WIDTH").filter(|w| *w > 0.0).map(|w| w * uf);
             if w.is_some() {
-                t.pens[c as usize] = Some(Pen {
-                    width: w,
-                    ..Default::default()
-                });
+                t.pens[c as usize] = Some(Pen { width: w, ..Default::default() });
             }
         }
         t.desc = "Configurazione di penna (PCP)".into();
@@ -278,13 +216,7 @@ impl PenTable {
         }
         if self.named {
             out.push("Tabella con stili denominati (STB): gli oggetti di GB-CAD non hanno uno stile di stampa assegnato, quindi non si applica.".into());
-            let mut s: Vec<&str> = self
-                .style_names
-                .iter()
-                .map(String::as_str)
-                .filter(|s| !s.is_empty())
-                .take(12)
-                .collect();
+            let mut s: Vec<&str> = self.style_names.iter().map(String::as_str).filter(|s| !s.is_empty()).take(12).collect();
             if self.style_names.len() > 12 {
                 s.push("…");
             }
@@ -296,29 +228,15 @@ impl PenTable {
         let nc = pens.iter().filter(|p| p.rgb.is_some()).count();
         let nb = pens.iter().filter(|p| p.rgb == Some([0, 0, 0])).count();
         let ng = pens.iter().filter(|p| p.gray).count();
-        out.push(if nw > 0 {
-            format!("Spessori di stampa assegnati: {nw} colori")
-        } else {
-            "Ogni oggetto tiene il suo spessore".into()
-        });
+        out.push(if nw > 0 { format!("Spessori di stampa assegnati: {nw} colori") } else { "Ogni oggetto tiene il suo spessore".into() });
         if nc > 0 {
-            out.push(format!(
-                "Colori di stampa assegnati: {nc}{}",
-                if nb > 0 {
-                    format!(", di cui {nb} in nero")
-                } else {
-                    String::new()
-                }
-            ));
+            out.push(format!("Colori di stampa assegnati: {nc}{}", if nb > 0 { format!(", di cui {nb} in nero") } else { String::new() }));
         }
         if ng > 0 {
             out.push(format!("Colori convertiti in grigio: {ng}"));
         }
         if self.screened > 0 {
-            out.push(format!(
-                "Nota: {} stili usano una retinatura sotto il 100%, che GB-CAD non applica.",
-                self.screened
-            ));
+            out.push(format!("Nota: {} stili usano una retinatura sotto il 100%, che GB-CAD non applica.", self.screened));
         }
         out
     }
@@ -332,10 +250,7 @@ fn inflate_pia(b: &[u8]) -> Option<String> {
         }
         if let Ok(out) = miniz_oxide::inflate::decompress_to_vec_zlib(&b[i..]) {
             let t: String = out.iter().map(|&c| c as char).collect();
-            if t.contains("plot_style")
-                || t.contains("custom_lineweight_table")
-                || t.contains("description")
-            {
+            if t.contains("plot_style") || t.contains("custom_lineweight_table") || t.contains("description") {
                 return Some(t);
             }
         }
@@ -347,11 +262,7 @@ fn inflate_pia(b: &[u8]) -> Option<String> {
 pub fn pia_file(kind: &str, text: &str) -> Vec<u8> {
     let data: Vec<u8> = text.chars().map(|c| c as u32 as u8).collect();
     let z = miniz_oxide::deflate::compress_to_vec_zlib(&data, 6);
-    let mut out = format!(
-        "PIAFILEVERSION_2.0,{}VER1,compress\r\npmzlibcodec",
-        kind.to_uppercase()
-    )
-    .into_bytes();
+    let mut out = format!("PIAFILEVERSION_2.0,{}VER1,compress\r\npmzlibcodec", kind.to_uppercase()).into_bytes();
     out.resize(60, 0);
     out.extend_from_slice(&z);
     out
@@ -401,11 +312,7 @@ fn tree(text: &str) -> Node {
             let v = v.trim();
             let v = v.strip_prefix('"').unwrap_or(v);
             let v = v.strip_suffix('"').unwrap_or(v);
-            stack
-                .last_mut()
-                .unwrap()
-                .1
-                .push((k.trim().to_string(), Node::Val(v.to_string())));
+            stack.last_mut().unwrap().1.push((k.trim().to_string(), Node::Val(v.to_string())));
         }
     }
     while stack.len() > 1 {
@@ -428,23 +335,9 @@ mod tests {
         assert!(!t.named);
         assert_eq!(t.desc, "Prova");
         // colore 1: nero, spessore della voce 8 dell'elenco (0.20)
-        assert_eq!(
-            t.pens[1],
-            Some(Pen {
-                rgb: Some([0, 0, 0]),
-                gray: false,
-                width: Some(0.20)
-            })
-        );
+        assert_eq!(t.pens[1], Some(Pen { rgb: Some([0, 0, 0]), gray: false, width: Some(0.20) }));
         // colore 2: colore dell'oggetto in grigio
-        assert_eq!(
-            t.pens[2],
-            Some(Pen {
-                rgb: None,
-                gray: true,
-                width: None
-            })
-        );
+        assert_eq!(t.pens[2], Some(Pen { rgb: None, gray: true, width: None }));
         // colore 3: tutto come l'oggetto
         assert_eq!(t.pens[3], None);
         assert_eq!(t.screened, 1);

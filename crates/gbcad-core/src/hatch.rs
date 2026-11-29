@@ -34,10 +34,7 @@ pub fn pattern_names() -> Vec<&'static str> {
 }
 
 pub fn pattern_description(name: &str) -> Option<&'static str> {
-    PATTERNS
-        .iter()
-        .find(|p| p.0.eq_ignore_ascii_case(name))
-        .map(|p| p.1)
+    PATTERNS.iter().find(|p| p.0.eq_ignore_ascii_case(name)).map(|p| p.1)
 }
 
 /// Le righe del motivo `name` con scala e angolo (radianti) applicati. `None` se il motivo non c'è.
@@ -50,10 +47,7 @@ pub fn pattern_lines(name: &str, scale: f64, angle: f64) -> Option<Vec<PatLine>>
 pub fn parse_pat(def: &str, scale: f64, angle: f64) -> Vec<PatLine> {
     let mut out = Vec::new();
     for line in def.lines() {
-        let v: Vec<f64> = line
-            .split(',')
-            .filter_map(|t| t.trim().parse().ok())
-            .collect();
+        let v: Vec<f64> = line.split(',').filter_map(|t| t.trim().parse().ok()).collect();
         if v.len() < 5 {
             continue;
         }
@@ -61,12 +55,7 @@ pub fn parse_pat(def: &str, scale: f64, angle: f64) -> Vec<PatLine> {
         let rot = Affine::rotate(angle);
         let base = rot.apply_vec(p2(v[1], v[2]) * scale);
         let offset = rot.apply_vec(Affine::rotate(a).apply_vec(p2(v[3], v[4])) * scale);
-        out.push(PatLine {
-            angle: norm_ang(a + angle),
-            base,
-            offset,
-            dashes: v[5..].iter().map(|d| d * scale).collect(),
-        });
+        out.push(PatLine { angle: norm_ang(a + angle), base, offset, dashes: v[5..].iter().map(|d| d * scale).collect() });
     }
     out
 }
@@ -76,12 +65,7 @@ pub fn transform_lines(lines: &[PatLine], m: &Affine) -> Vec<PatLine> {
     let k = m.scale_factor();
     lines
         .iter()
-        .map(|l| PatLine {
-            angle: m.apply_vec(P2::polar(1.0, l.angle)).angle(),
-            base: m.apply(l.base),
-            offset: m.apply_vec(l.offset),
-            dashes: l.dashes.iter().map(|d| d * k).collect(),
-        })
+        .map(|l| PatLine { angle: m.apply_vec(P2::polar(1.0, l.angle)).angle(), base: m.apply(l.base), offset: m.apply_vec(l.offset), dashes: l.dashes.iter().map(|d| d * k).collect() })
         .collect()
 }
 
@@ -91,15 +75,8 @@ pub fn loop_polys(loops: &[Vec<Vertex>], tol: f64) -> Vec<Vec<P2>> {
         .iter()
         .filter(|l| l.len() >= 2)
         .map(|l| {
-            let g = Geom::Polyline {
-                verts: l.clone(),
-                closed: true,
-                width: 0.0,
-            };
-            let mut pts = tess::tessellate(&g, tol)
-                .into_iter()
-                .next()
-                .unwrap_or_default();
+            let g = Geom::Polyline { verts: l.clone(), closed: true, width: 0.0 };
+            let mut pts = tess::tessellate(&g, tol).into_iter().next().unwrap_or_default();
             if pts.len() > 1 && pts[0].approx_eq(*pts.last().unwrap(), 1e-12) {
                 pts.pop();
             }
@@ -128,11 +105,7 @@ pub fn hatch_area(loops: &[Vec<Vertex>]) -> f64 {
     let mut total = 0.0;
     for (i, l) in polys.iter().enumerate() {
         // profondità: in quanti altri contorni è contenuto
-        let depth = polys
-            .iter()
-            .enumerate()
-            .filter(|(j, o)| *j != i && point_in_poly(l[0], o))
-            .count();
+        let depth = polys.iter().enumerate().filter(|(j, o)| *j != i && point_in_poly(l[0], o)).count();
         let a = poly_area(l).abs();
         total += if depth % 2 == 0 { a } else { -a };
     }
@@ -141,26 +114,13 @@ pub fn hatch_area(loops: &[Vec<Vertex>]) -> f64 {
 
 /// I segmenti del tratteggio. `None` se il motivo è troppo fitto (più di `max_lines` linee),
 /// come il messaggio "tratteggio troppo fitto" di AutoCAD.
-pub fn hatch_segments(
-    polys: &[Vec<P2>],
-    lines: &[PatLine],
-    dot: f64,
-    max_lines: usize,
-) -> Option<Vec<(P2, P2)>> {
+pub fn hatch_segments(polys: &[Vec<P2>], lines: &[PatLine], dot: f64, max_lines: usize) -> Option<Vec<(P2, P2)>> {
     let bb = loops_bbox(polys);
     if bb.is_empty() {
         return Some(vec![]);
     }
-    let corners = [
-        bb.min,
-        p2(bb.max.x, bb.min.y),
-        bb.max,
-        p2(bb.min.x, bb.max.y),
-    ];
-    let edges: Vec<(P2, P2)> = polys
-        .iter()
-        .flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()])))
-        .collect();
+    let corners = [bb.min, p2(bb.max.x, bb.min.y), bb.max, p2(bb.min.x, bb.max.y)];
+    let edges: Vec<(P2, P2)> = polys.iter().flat_map(|l| (0..l.len()).map(move |i| (l[i], l[(i + 1) % l.len()]))).collect();
     let mut out = Vec::new();
     let mut count = 0usize;
     for pl in lines {
@@ -244,39 +204,16 @@ pub fn hatch_segments(
 /// Un tratteggio nuovo col motivo dato (SOLID = pieno).
 pub fn make_hatch(loops: Vec<Vec<Vertex>>, pattern: &str, scale: f64, angle: f64) -> Geom {
     let solid = pattern.eq_ignore_ascii_case("SOLID");
-    let lines = if solid {
-        vec![]
-    } else {
-        pattern_lines(pattern, scale, angle)
-            .unwrap_or_else(|| pattern_lines("ANSI31", scale, angle).unwrap())
-    };
-    Geom::Hatch {
-        loops,
-        pattern: pattern.to_ascii_uppercase(),
-        scale,
-        angle,
-        solid,
-        lines,
-        grad: None,
-    }
+    let lines = if solid { vec![] } else { pattern_lines(pattern, scale, angle).unwrap_or_else(|| pattern_lines("ANSI31", scale, angle).unwrap()) };
+    Geom::Hatch { loops, pattern: pattern.to_ascii_uppercase(), scale, angle, solid, lines, grad: None }
 }
 
 /// Contorno chiuso di un'entità, se ne ha uno (cerchio, polilinea chiusa, ellisse, spline chiusa).
 pub fn closed_loop(g: &Geom) -> Option<Vec<Vertex>> {
     match g {
-        Geom::Circle { c, r } => Some(vec![
-            Vertex {
-                p: *c + p2(-*r, 0.0),
-                bulge: 1.0,
-            },
-            Vertex {
-                p: *c + p2(*r, 0.0),
-                bulge: 1.0,
-            },
-        ]),
+        Geom::Circle { c, r } => Some(vec![Vertex { p: *c + p2(-*r, 0.0), bulge: 1.0 }, Vertex { p: *c + p2(*r, 0.0), bulge: 1.0 }]),
         Geom::Polyline { verts, closed, .. } => {
-            let closed_geom =
-                *closed || (verts.len() > 2 && verts[0].p.approx_eq(verts.last().unwrap().p, 1e-9));
+            let closed_geom = *closed || (verts.len() > 2 && verts[0].p.approx_eq(verts.last().unwrap().p, 1e-9));
             if closed_geom {
                 let mut v = verts.clone();
                 if !*closed {
@@ -287,18 +224,9 @@ pub fn closed_loop(g: &Geom) -> Option<Vec<Vertex>> {
                 None
             }
         }
-        Geom::Ellipse { t0, t1, .. }
-            if (t1 - t0 - std::f64::consts::TAU).abs() < 1e-9 || (t1 - t0).abs() < 1e-9 =>
-        {
-            poly_loop(g)
-        }
+        Geom::Ellipse { t0, t1, .. } if (t1 - t0 - std::f64::consts::TAU).abs() < 1e-9 || (t1 - t0).abs() < 1e-9 => poly_loop(g),
         Geom::Spline { closed: true, .. } => poly_loop(g),
-        Geom::Solid { pts } => Some(
-            [pts[0], pts[1], pts[3], pts[2]]
-                .iter()
-                .map(|&p| Vertex { p, bulge: 0.0 })
-                .collect(),
-        ),
+        Geom::Solid { pts } => Some([pts[0], pts[1], pts[3], pts[2]].iter().map(|&p| Vertex { p, bulge: 0.0 }).collect()),
         _ => None,
     }
 }
@@ -332,11 +260,7 @@ pub fn find_boundary(segs: &[(P2, P2)], p: P2, tol: f64) -> Option<Vec<Vec<P2>>>
     let mut loops = vec![outer.pts.clone()];
     // isole: contorni esterni (area < 0) di altre componenti, dentro la regione
     for f in &faces {
-        if f.area < 0.0
-            && f.comp != outer.comp
-            && f.pts.iter().all(|q| point_in_poly(*q, &outer.pts))
-            && !point_in_poly(p, &f.pts)
-        {
+        if f.area < 0.0 && f.comp != outer.comp && f.pts.iter().all(|q| point_in_poly(*q, &outer.pts)) && !point_in_poly(p, &f.pts) {
             loops.push(f.pts.iter().rev().copied().collect());
         }
     }
@@ -369,12 +293,7 @@ impl PlanarGraph {
         }
         let n = segs.len().max(1);
         let cell = ((bb.width().max(bb.height())) / (n as f64).sqrt().max(1.0)).max(tol * 10.0);
-        let key = |p: P2| {
-            (
-                ((p.x - bb.min.x) / cell).floor() as i64,
-                ((p.y - bb.min.y) / cell).floor() as i64,
-            )
-        };
+        let key = |p: P2| (((p.x - bb.min.x) / cell).floor() as i64, ((p.y - bb.min.y) / cell).floor() as i64);
         let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
         for (i, (a, b)) in segs.iter().enumerate() {
             let (ka, kb) = (key(*a), key(*b));
@@ -493,12 +412,7 @@ impl PlanarGraph {
             }
             c += 1;
         }
-        PlanarGraph {
-            verts,
-            half,
-            out,
-            comp,
-        }
+        PlanarGraph { verts, half, out, comp }
     }
 
     fn twin(h: usize) -> usize {
@@ -570,43 +484,25 @@ mod tests {
 
     #[test]
     fn hatch_lines_clip_to_island() {
-        let outer: Vec<Vertex> = [p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 10.0), p2(0.0, 10.0)]
-            .iter()
-            .map(|&p| Vertex { p, bulge: 0.0 })
-            .collect();
-        let hole: Vec<Vertex> = [p2(4.0, 4.0), p2(6.0, 4.0), p2(6.0, 6.0), p2(4.0, 6.0)]
-            .iter()
-            .map(|&p| Vertex { p, bulge: 0.0 })
-            .collect();
+        let outer: Vec<Vertex> = [p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 10.0), p2(0.0, 10.0)].iter().map(|&p| Vertex { p, bulge: 0.0 }).collect();
+        let hole: Vec<Vertex> = [p2(4.0, 4.0), p2(6.0, 4.0), p2(6.0, 6.0), p2(4.0, 6.0)].iter().map(|&p| Vertex { p, bulge: 0.0 }).collect();
         let loops = vec![outer, hole];
         assert!((hatch_area(&loops) - 96.0).abs() < 1e-9);
         let lines = parse_pat("0, 0,0, 0,1", 1.0, 0.0);
         let polys = loop_polys(&loops, 0.01);
         let segs = hatch_segments(&polys, &lines, 0.01, 10000).unwrap();
         // la linea y=5 è interrotta dall'isola: due tratti
-        let at5: Vec<_> = segs
-            .iter()
-            .filter(|(a, _)| (a.y - 5.0).abs() < 1e-9)
-            .collect();
+        let at5: Vec<_> = segs.iter().filter(|(a, _)| (a.y - 5.0).abs() < 1e-9).collect();
         assert_eq!(at5.len(), 2);
         let total: f64 = segs.iter().map(|(a, b)| a.dist(*b)).sum();
         assert!((total - (10.0 * 10.0 - 2.0 * 2.0)).abs() < 1e-6, "{total}");
         // troppo fitto
-        assert!(hatch_segments(
-            &polys,
-            &parse_pat("0, 0,0, 0,0.0001", 1.0, 0.0),
-            0.01,
-            10000
-        )
-        .is_none());
+        assert!(hatch_segments(&polys, &parse_pat("0, 0,0, 0,0.0001", 1.0, 0.0), 0.01, 10000).is_none());
     }
 
     #[test]
     fn ansi31_offset_is_rotated() {
         let l = pattern_lines("ANSI31", 1.0, 0.0).unwrap();
-        assert!(
-            (l[0].offset.x + 2.2450640303).abs() < 1e-6
-                && (l[0].offset.y - 2.2450640303).abs() < 1e-6
-        );
+        assert!((l[0].offset.x + 2.2450640303).abs() < 1e-6 && (l[0].offset.y - 2.2450640303).abs() < 1e-6);
     }
 }

@@ -39,10 +39,7 @@ impl LineWeight {
         }
     }
     /// Valori standard di AutoCAD.
-    pub const STANDARD: [i16; 24] = [
-        0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158,
-        200, 211,
-    ];
+    pub const STANDARD: [i16; 24] = [0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211];
     pub fn mm(&self, layer: LineWeight) -> f64 {
         match *self {
             LineWeight::Hundredths(v) => v as f64 / 100.0,
@@ -75,16 +72,7 @@ pub struct Props {
 
 impl Default for Props {
     fn default() -> Self {
-        Props {
-            layer: "0".into(),
-            color: Color::ByLayer,
-            linetype: None,
-            lineweight: LineWeight::ByLayer,
-            ltscale: 1.0,
-            annotative: false,
-            elev: 0.0,
-            zs: Vec::new(),
-        }
+        Props { layer: "0".into(), color: Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
     }
 }
 
@@ -130,166 +118,47 @@ pub struct Vertex {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Geom {
-    Line {
-        a: P2,
-        b: P2,
-    },
-    Circle {
-        c: P2,
-        r: f64,
-    },
+    Line { a: P2, b: P2 },
+    Circle { c: P2, r: f64 },
     /// Arco antiorario da a0 ad a1 (radianti).
-    Arc {
-        c: P2,
-        r: f64,
-        a0: f64,
-        a1: f64,
-    },
-    Polyline {
-        verts: Vec<Vertex>,
-        closed: bool,
-        width: f64,
-    },
+    Arc { c: P2, r: f64, a0: f64, a1: f64 },
+    Polyline { verts: Vec<Vertex>, closed: bool, width: f64 },
     /// Ellisse: centro, semiasse maggiore (vettore), rapporto minore/maggiore, parametri iniziale e finale.
-    Ellipse {
-        c: P2,
-        major: P2,
-        ratio: f64,
-        t0: f64,
-        t1: f64,
-    },
+    Ellipse { c: P2, major: P2, ratio: f64, t0: f64, t1: f64 },
     /// Spline B (NURBS non razionale): grado, punti di controllo, nodi. Se i nodi mancano, uniformi agganciati.
-    Spline {
-        degree: u32,
-        ctrl: Vec<P2>,
-        knots: Vec<f64>,
-        fit: Vec<P2>,
-        closed: bool,
-    },
+    Spline { degree: u32, ctrl: Vec<P2>, knots: Vec<f64>, fit: Vec<P2>, closed: bool },
     /// Punto, con la sua quota (Z) per i rilievi e le superfici.
-    Point {
-        p: P2,
-        z: f64,
-    },
-    Text {
-        p: P2,
-        align_pt: Option<P2>,
-        height: f64,
-        rot: f64,
-        value: String,
-        style: String,
-        h: HAlign,
-        v: VAlign,
-        width_factor: f64,
-    },
-    MText {
-        p: P2,
-        height: f64,
-        width: f64,
-        rot: f64,
-        value: String,
-        style: String,
-        attach: u8,
-    },
+    Point { p: P2, z: f64 },
+    Text { p: P2, align_pt: Option<P2>, height: f64, rot: f64, value: String, style: String, h: HAlign, v: VAlign, width_factor: f64 },
+    MText { p: P2, height: f64, width: f64, rot: f64, value: String, style: String, attach: u8 },
     /// Blocco inserito; `attrs` sono i valori degli attributi (etichetta, valore).
-    Insert {
-        name: String,
-        p: P2,
-        sx: f64,
-        sy: f64,
-        rot: f64,
-        attrs: Vec<(String, String)>,
-        dynv: Option<Box<crate::dynblock::DynInst>>,
-    },
+    Insert { name: String, p: P2, sx: f64, sy: f64, rot: f64, attrs: Vec<(String, String)>, dynv: Option<Box<crate::dynblock::DynInst>> },
     /// Pieno a 3 o 4 vertici (SOLID), nell'ordine DXF 1-2-4-3.
-    Solid {
-        pts: [P2; 4],
-    },
+    Solid { pts: [P2; 4] },
     /// Quota lineare/allineata: punti misurati, posizione della linea di quota, testo (vuoto = misura).
-    Dim {
-        kind: DimKind,
-        p1: P2,
-        p2: P2,
-        dim_pt: P2,
-        text: String,
-        height: f64,
-        style: String,
-    },
+    Dim { kind: DimKind, p1: P2, p2: P2, dim_pt: P2, text: String, height: f64, style: String },
     /// Tratteggio: contorni chiusi (con bulge), motivo con le linee già scalate e ruotate, oppure pieno.
-    Hatch {
-        loops: Vec<Vec<Vertex>>,
-        pattern: String,
-        scale: f64,
-        angle: f64,
-        solid: bool,
-        lines: Vec<PatLine>,
-        grad: Option<Gradient>,
-    },
+    Hatch { loops: Vec<Vec<Vertex>>, pattern: String, scale: f64, angle: f64, solid: bool, lines: Vec<PatLine>, grad: Option<Gradient> },
     /// Direttrice multipla (MLEADER): freccia sul primo punto, tratti fino all'ultimo, piccolo
     /// tratto orizzontale d'appoggio e testo multilinea.
-    Leader {
-        pts: Vec<P2>,
-        text: String,
-        height: f64,
-        style: String,
-        arrow: f64,
-    },
+    Leader { pts: Vec<P2>, text: String, height: f64, style: String, arrow: f64 },
     /// Tabella: angolo in alto a sinistra, larghezze delle colonne, altezze delle righe,
     /// celle riga per riga (la prima riga è il titolo, a tutta larghezza se le altre celle sono vuote).
-    Table {
-        p: P2,
-        cols: Vec<f64>,
-        rows: Vec<f64>,
-        cells: Vec<String>,
-        height: f64,
-        style: String,
-    },
+    Table { p: P2, cols: Vec<f64>, rows: Vec<f64>, cells: Vec<String>, height: f64, style: String },
     /// Copertura (WIPEOUT): un poligono che nasconde ciò che sta sotto, con o senza cornice.
-    Wipeout {
-        pts: Vec<P2>,
-        frame: bool,
-    },
+    Wipeout { pts: Vec<P2>, frame: bool },
     /// Finestra di layout (paper space) che mostra lo spazio modello.
-    Viewport {
-        c: P2,
-        w: f64,
-        h: f64,
-        view_c: P2,
-        view_h: f64,
-        on: bool,
-    },
+    Viewport { c: P2, w: f64, h: f64, view_c: P2, view_h: f64, on: bool },
     /// Regione (REGIONE): contorni chiusi; quelli interni sono fori (regola pari-dispari).
-    Region {
-        loops: Vec<Vec<Vertex>>,
-    },
+    Region { loops: Vec<Vec<Vertex>> },
     /// Superficie TIN: punti (x, y, z) e triangoli (indici dei punti).
-    Surface {
-        name: String,
-        pts: Vec<[f64; 3]>,
-        tris: Vec<[u32; 3]>,
-    },
+    Surface { name: String, pts: Vec<[f64; 3]>, tris: Vec<[u32; 3]> },
     /// Definizione di attributo (ATTDEF): nei blocchi diventa il valore dell'inserimento.
-    AttDef {
-        p: P2,
-        height: f64,
-        rot: f64,
-        tag: String,
-        prompt: String,
-        value: String,
-        style: String,
-    },
+    AttDef { p: P2, height: f64, rot: f64, tag: String, prompt: String, value: String, style: String },
     /// Immagine raster collegata (IMMAGINE): file, angolo in basso a sinistra, larghezza, altezza, rotazione.
-    Image {
-        path: String,
-        p: P2,
-        w: f64,
-        h: f64,
-        rot: f64,
-    },
+    Image { path: String, p: P2, w: f64, h: f64, rot: f64 },
     /// Solido 3D: poliedro chiuso (nel DXF una mesh polifaccia, che AutoCAD converte con CONVTOSOLID).
-    Solid3d {
-        mesh: crate::solid::Mesh3,
-    },
+    Solid3d { mesh: crate::solid::Mesh3 },
 }
 
 /// Riempimento sfumato di un tratteggio: il primo colore è quello dell'oggetto, il secondo è `c2`
@@ -328,17 +197,9 @@ impl Gradient {
         let t = self.weight(q, min, max);
         let c2 = self.c2.unwrap_or_else(|| {
             let k = self.tint.clamp(0.0, 1.0);
-            [
-                (c1[0] as f64 + (255.0 - c1[0] as f64) * k) as u8,
-                (c1[1] as f64 + (255.0 - c1[1] as f64) * k) as u8,
-                (c1[2] as f64 + (255.0 - c1[2] as f64) * k) as u8,
-            ]
+            [(c1[0] as f64 + (255.0 - c1[0] as f64) * k) as u8, (c1[1] as f64 + (255.0 - c1[1] as f64) * k) as u8, (c1[2] as f64 + (255.0 - c1[2] as f64) * k) as u8]
         });
-        let mix = |a: u8, b: u8| {
-            (a as f64 + (b as f64 - a as f64) * t)
-                .round()
-                .clamp(0.0, 255.0) as u8
-        };
+        let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round().clamp(0.0, 255.0) as u8;
         [mix(c1[0], c2[0]), mix(c1[1], c2[1]), mix(c1[2], c2[2])]
     }
 }
@@ -376,11 +237,7 @@ pub struct Entity {
 
 impl Entity {
     pub fn new(geom: Geom) -> Self {
-        Entity {
-            id: 0,
-            props: Props::default(),
-            geom,
-        }
+        Entity { id: 0, props: Props::default(), geom }
     }
     pub fn with_props(geom: Geom, props: Props) -> Self {
         Entity { id: 0, props, geom }
@@ -447,23 +304,7 @@ impl Geom {
     /// Il testo che mostra una definizione di attributo (l'etichetta, o il valore dentro un blocco).
     pub fn attdef_text(&self, value: &str) -> Option<Geom> {
         match self {
-            Geom::AttDef {
-                p,
-                height,
-                rot,
-                style,
-                ..
-            } => Some(Geom::Text {
-                p: *p,
-                align_pt: None,
-                height: *height,
-                rot: *rot,
-                value: value.to_string(),
-                style: style.clone(),
-                h: HAlign::Left,
-                v: VAlign::Baseline,
-                width_factor: 1.0,
-            }),
+            Geom::AttDef { p, height, rot, style, .. } => Some(Geom::Text { p: *p, align_pt: None, height: *height, rot: *rot, value: value.to_string(), style: style.clone(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 }),
             _ => None,
         }
     }
@@ -472,24 +313,10 @@ impl Geom {
         Geom::Line { a, b }
     }
     pub fn polyline(pts: &[P2], closed: bool) -> Geom {
-        Geom::Polyline {
-            verts: pts.iter().map(|&p| Vertex { p, bulge: 0.0 }).collect(),
-            closed,
-            width: 0.0,
-        }
+        Geom::Polyline { verts: pts.iter().map(|&p| Vertex { p, bulge: 0.0 }).collect(), closed, width: 0.0 }
     }
     pub fn text(p: P2, height: f64, value: &str) -> Geom {
-        Geom::Text {
-            p,
-            align_pt: None,
-            height,
-            rot: 0.0,
-            value: value.into(),
-            style: "Standard".into(),
-            h: HAlign::Left,
-            v: VAlign::Baseline,
-            width_factor: 1.0,
-        }
+        Geom::Text { p, align_pt: None, height, rot: 0.0, value: value.into(), style: "Standard".into(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 }
     }
 
     /// Segmenti di una polilinea: (p_i, p_{i+1}, bulge_i).
@@ -523,9 +350,7 @@ impl Geom {
                 .sum(),
             g @ (Geom::Ellipse { .. } | Geom::Spline { .. }) => {
                 let pts = crate::tess::tessellate(g, 0.001);
-                pts.iter()
-                    .flat_map(|pl| pl.windows(2).map(|w| w[0].dist(w[1])))
-                    .sum()
+                pts.iter().flat_map(|pl| pl.windows(2).map(|w| w[0].dist(w[1]))).sum()
             }
             _ => 0.0,
         }
@@ -535,11 +360,7 @@ impl Geom {
     pub fn area(&self) -> Option<f64> {
         match self {
             Geom::Circle { r, .. } => Some(std::f64::consts::PI * r * r),
-            Geom::Polyline {
-                verts,
-                closed: true,
-                ..
-            } => {
+            Geom::Polyline { verts, closed: true, .. } => {
                 let pts: Vec<P2> = verts.iter().map(|v| v.p).collect();
                 let mut a = poly_area(&pts);
                 // correzione dei segmenti circolari
@@ -552,13 +373,7 @@ impl Geom {
                 }
                 Some(a.abs())
             }
-            Geom::Ellipse {
-                major,
-                ratio,
-                t0,
-                t1,
-                ..
-            } if (sweep_ccw(*t0, *t1) - std::f64::consts::TAU).abs() < 1e-9 => {
+            Geom::Ellipse { major, ratio, t0, t1, .. } if (sweep_ccw(*t0, *t1) - std::f64::consts::TAU).abs() < 1e-9 => {
                 Some(std::f64::consts::PI * major.len() * major.len() * ratio)
             }
             _ => None,

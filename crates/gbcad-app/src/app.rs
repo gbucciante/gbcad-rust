@@ -2,9 +2,7 @@
 
 use crate::panels;
 use crate::render::{self, View};
-use eframe::egui::{
-    self, Color32, CursorIcon, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke,
-};
+use eframe::egui::{self, Color32, CursorIcon, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Sense, Stroke};
 use gbcad_cmd::{alias, Engine, FileRequest, ViewRequest, Want};
 use gbcad_core::snap::SnapHit;
 use gbcad_core::*;
@@ -20,18 +18,7 @@ enum Pending {
 }
 
 /// Le configurazioni di FINESTRE nel menu Visualizza e nella barra multifunzione.
-const VP_CONFIGS: [(&str, &str); 10] = [
-    ("Singola", "vp_1"),
-    ("Due: verticale", "vp_2v"),
-    ("Due: orizzontale", "vp_2h"),
-    ("Tre: destra", "vp_3d"),
-    ("Tre: sinistra", "vp_3s"),
-    ("Tre: sopra", "vp_3a"),
-    ("Tre: sotto", "vp_3b"),
-    ("Tre: verticale", "vp_3v"),
-    ("Tre: orizzontale", "vp_3h"),
-    ("Quattro: uguale", "vp_4"),
-];
+const VP_CONFIGS: [(&str, &str); 10] = [("Singola", "vp_1"), ("Due: verticale", "vp_2v"), ("Due: orizzontale", "vp_2h"), ("Tre: destra", "vp_3d"), ("Tre: sinistra", "vp_3s"), ("Tre: sopra", "vp_3a"), ("Tre: sotto", "vp_3b"), ("Tre: verticale", "vp_3v"), ("Tre: orizzontale", "vp_3h"), ("Quattro: uguale", "vp_4")];
 
 pub struct App {
     pub eng: Engine,
@@ -203,34 +190,10 @@ impl App {
     /// Matrice modello → carta della finestra attiva e il suo rettangolo sul foglio.
     fn vp_affine(&self) -> Option<(Affine, P2, P2)> {
         let (i, id) = self.mspace?;
-        let e = self
-            .eng
-            .st
-            .doc
-            .layouts
-            .get(i)?
-            .entities
-            .iter()
-            .find(|e| e.id == id)?;
-        let Geom::Viewport {
-            c,
-            w,
-            h,
-            view_c,
-            view_h,
-            ..
-        } = &e.geom
-        else {
-            return None;
-        };
+        let e = self.eng.st.doc.layouts.get(i)?.entities.iter().find(|e| e.id == id)?;
+        let Geom::Viewport { c, w, h, view_c, view_h, .. } = &e.geom else { return None };
         let k = h / view_h.max(1e-12);
-        Some((
-            Affine::translate(*c)
-                .then_pre(Affine::scale(k, k))
-                .then_pre(Affine::translate(-*view_c)),
-            *c - P2::new(w / 2.0, h / 2.0),
-            *c + P2::new(w / 2.0, h / 2.0),
-        ))
+        Some((Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c)), *c - P2::new(w / 2.0, h / 2.0), *c + P2::new(w / 2.0, h / 2.0)))
     }
 
     fn enter_mspace(&mut self, layout: usize, vp: EntityId) {
@@ -252,19 +215,8 @@ impl App {
     /// Zoom (fattore > 1 = avvicina) e pan della finestra attiva, in coordinate di carta.
     fn vp_zoom_pan(&mut self, at_paper: Option<P2>, factor: f64, pan_paper: P2) {
         let Some((i, id)) = self.mspace else { return };
-        if let Some(e) = self.eng.st.doc.layouts[i]
-            .entities
-            .iter_mut()
-            .find(|e| e.id == id)
-        {
-            if let Geom::Viewport {
-                c,
-                h,
-                view_c,
-                view_h,
-                ..
-            } = &mut e.geom
-            {
+        if let Some(e) = self.eng.st.doc.layouts[i].entities.iter_mut().find(|e| e.id == id) {
+            if let Geom::Viewport { c, h, view_c, view_h, .. } = &mut e.geom {
                 let k = *h / view_h.max(1e-12);
                 if let Some(p) = at_paper {
                     let q = *view_c + (p - *c) / k;
@@ -280,10 +232,7 @@ impl App {
 
     /// Finestre affiancate attive nello spazio modello (FINESTRE).
     fn tiled(&self) -> bool {
-        self.mspace.is_none()
-            && self.eng.st.doc.space == Space::Model
-            && self.eng.st.doc.tiles.len() > 1
-            && self.orbit.is_none()
+        self.mspace.is_none() && self.eng.st.doc.space == Space::Model && self.eng.st.doc.tiles.len() > 1 && self.orbit.is_none()
     }
 
     /// Rettangolo sullo schermo della finestra affiancata `i`.
@@ -291,55 +240,32 @@ impl App {
         let f = self.canvas_full;
         let t = &self.eng.st.doc.tiles[i];
         let (w, h) = (f.width(), f.height());
-        Rect::from_min_max(
-            egui::pos2(f.left() + t.ll.x as f32 * w, f.bottom() - t.ur.y as f32 * h),
-            egui::pos2(f.left() + t.ur.x as f32 * w, f.bottom() - t.ll.y as f32 * h),
-        )
+        Rect::from_min_max(egui::pos2(f.left() + t.ll.x as f32 * w, f.bottom() - t.ur.y as f32 * h), egui::pos2(f.left() + t.ur.x as f32 * w, f.bottom() - t.ll.y as f32 * h))
     }
 
     fn tile_view(&self, i: usize) -> View {
         let t = &self.eng.st.doc.tiles[i];
         let ph = self.tile_rect(i).height().max(1.0) as f64;
-        View {
-            c: t.c,
-            s: if t.h > 0.0 { ph / t.h } else { 2.0 },
-        }
+        View { c: t.c, s: if t.h > 0.0 { ph / t.h } else { 2.0 } }
     }
 
     fn view(&self) -> View {
         if self.tiled() {
-            return self.tile_view(
-                self.eng
-                    .st
-                    .doc
-                    .tile_active
-                    .min(self.eng.st.doc.tiles.len() - 1),
-            );
+            return self.tile_view(self.eng.st.doc.tile_active.min(self.eng.st.doc.tiles.len() - 1));
         }
         let s = self.space();
         self.views.get(&s).copied().unwrap_or_else(|| match s {
-            Space::Model => View {
-                c: P2::new(210.0, 148.5),
-                s: 2.0,
-            },
+            Space::Model => View { c: P2::new(210.0, 148.5), s: 2.0 },
             Space::Layout(i) => {
                 let l = &self.eng.st.doc.layouts[i.min(self.eng.st.doc.layouts.len() - 1)];
-                View {
-                    c: P2::new(l.paper_w / 2.0, l.paper_h / 2.0),
-                    s: 2.0,
-                }
+                View { c: P2::new(l.paper_w / 2.0, l.paper_h / 2.0), s: 2.0 }
             }
         })
     }
 
     fn set_view(&mut self, v: View) {
         if self.tiled() {
-            let i = self
-                .eng
-                .st
-                .doc
-                .tile_active
-                .min(self.eng.st.doc.tiles.len() - 1);
+            let i = self.eng.st.doc.tile_active.min(self.eng.st.doc.tiles.len() - 1);
             let ph = self.tile_rect(i).height().max(1.0) as f64;
             let t = &mut self.eng.st.doc.tiles[i];
             t.c = v.c;
@@ -361,22 +287,8 @@ impl App {
     fn zoom_extents(&mut self) {
         if let Some((i, id)) = self.mspace {
             let bb = self.eng.st.doc.extents(Space::Model);
-            if let Some(e) = self.eng.st.doc.layouts[i]
-                .entities
-                .iter_mut()
-                .find(|e| e.id == id)
-            {
-                if let (
-                    Geom::Viewport {
-                        w,
-                        h,
-                        view_c,
-                        view_h,
-                        ..
-                    },
-                    false,
-                ) = (&mut e.geom, bb.is_empty())
-                {
+            if let Some(e) = self.eng.st.doc.layouts[i].entities.iter_mut().find(|e| e.id == id) {
+                if let (Geom::Viewport { w, h, view_c, view_h, .. }, false) = (&mut e.geom, bb.is_empty()) {
                     *view_c = bb.center();
                     *view_h = (bb.height().max(bb.width() * *h / w.max(1e-9)) * 1.05).max(1e-6);
                 }
@@ -397,27 +309,14 @@ impl App {
         if bb.is_empty() {
             return;
         }
-        let bb = if bb.width() < 1e-9 && bb.height() < 1e-9 {
-            bb.inflate(10.0)
-        } else {
-            bb
-        };
+        let bb = if bb.width() < 1e-9 && bb.height() < 1e-9 { bb.inflate(10.0) } else { bb };
         v.fit(&bb, self.canvas);
         self.set_view(v);
     }
 
     fn title(&self) -> String {
-        let name = self
-            .file
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "Disegno1.dxf".into());
-        format!(
-            "GB-CAD — {}{}",
-            name,
-            if self.eng.st.modified { " *" } else { "" }
-        )
+        let name = self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into());
+        format!("GB-CAD — {}{}", name, if self.eng.st.modified { " *" } else { "" })
     }
 
     /* ---------------- file ---------------- */
@@ -425,31 +324,18 @@ impl App {
     fn load_lisp(&mut self, path: &std::path::Path) {
         match std::fs::read(path) {
             Ok(b) => {
-                let text = String::from_utf8(b.clone())
-                    .unwrap_or_else(|_| b.iter().map(|&c| c as char).collect());
-                let name = path
-                    .file_name()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_default();
+                let text = String::from_utf8(b.clone()).unwrap_or_else(|_| b.iter().map(|&c| c as char).collect());
+                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 self.eng.lisp_load(&name, &text);
             }
-            Err(e) => self
-                .eng
-                .st
-                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
         }
     }
 
     fn load(&mut self, path: PathBuf) {
-        let is_dwg = path
-            .extension()
-            .map(|e| e.eq_ignore_ascii_case("dwg"))
-            .unwrap_or(false);
+        let is_dwg = path.extension().map(|e| e.eq_ignore_ascii_case("dwg")).unwrap_or(false);
         let data = if is_dwg {
-            self.eng.st.msg(format!(
-                "Conversione DWG con {}…",
-                crate::dwg::available().unwrap_or_else(|| "convertitore esterno".into())
-            ));
+            self.eng.st.msg(format!("Conversione DWG con {}…", crate::dwg::available().unwrap_or_else(|| "convertitore esterno".into())));
             crate::dwg::dwg_to_dxf(&path).map_err(|e| std::io::Error::other(e))
         } else {
             std::fs::read(&path)
@@ -459,25 +345,10 @@ impl App {
                 Ok((doc, rep)) => {
                     let n = rep.entities;
                     self.eng.set_document(doc);
-                    self.eng.st.msg(format!(
-                        "Aperto {} ({}): {} oggetti.",
-                        path.display(),
-                        if rep.version.is_empty() {
-                            "DXF".into()
-                        } else {
-                            rep.version.clone()
-                        },
-                        n
-                    ));
+                    self.eng.st.msg(format!("Aperto {} ({}): {} oggetti.", path.display(), if rep.version.is_empty() { "DXF".into() } else { rep.version.clone() }, n));
                     if !rep.skipped.is_empty() {
-                        let s: Vec<String> = rep
-                            .skipped
-                            .iter()
-                            .map(|(k, v)| format!("{k} ×{v}"))
-                            .collect();
-                        self.eng
-                            .st
-                            .msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
+                        let s: Vec<String> = rep.skipped.iter().map(|(k, v)| format!("{k} ×{v}")).collect();
+                        self.eng.st.msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
                     }
                     self.file = Some(path);
                     self.reload_xrefs();
@@ -488,10 +359,7 @@ impl App {
                 }
                 Err(e) => self.eng.st.msg(format!("Impossibile aprire il file: {e}")),
             },
-            Err(e) => self
-                .eng
-                .st
-                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
         }
     }
 
@@ -514,28 +382,14 @@ impl App {
     }
 
     fn reload_xrefs(&mut self) {
-        let dir_res: Vec<(String, PathBuf)> = self
-            .eng
-            .st
-            .doc
-            .blocks
-            .values()
-            .filter_map(|b| b.xref.clone())
-            .map(|p| (p.clone(), self.resolve(&p)))
-            .collect();
+        let dir_res: Vec<(String, PathBuf)> = self.eng.st.doc.blocks.values().filter_map(|b| b.xref.clone()).map(|p| (p.clone(), self.resolve(&p))).collect();
         if dir_res.is_empty() {
             return;
         }
         self.eng.reload_xrefs(|p| {
-            let real = dir_res
-                .iter()
-                .find(|(a, _)| a == p)
-                .map(|(_, r)| r.clone())
-                .unwrap_or_else(|| PathBuf::from(p));
+            let real = dir_res.iter().find(|(a, _)| a == p).map(|(_, r)| r.clone()).unwrap_or_else(|| PathBuf::from(p));
             let b = std::fs::read(&real).map_err(|e| e.to_string())?;
-            gbcad_dxf::read_dxf_bytes(&b)
-                .map(|(d, _)| d)
-                .map_err(|e| e.to_string())
+            gbcad_dxf::read_dxf_bytes(&b).map(|(d, _)| d).map_err(|e| e.to_string())
         });
     }
 
@@ -547,24 +401,10 @@ impl App {
         let real = self.resolve(path);
         let tex = image::open(&real).ok().map(|img| {
             // le immagini molto grandi si riducono per la memoria video
-            let img = if img.width().max(img.height()) > 4096 {
-                img.thumbnail(4096, 4096)
-            } else {
-                img
-            };
+            let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
             let rgba = img.to_rgba8();
-            let ci = egui::ColorImage::from_rgba_unmultiplied(
-                [rgba.width() as usize, rgba.height() as usize],
-                rgba.as_raw(),
-            );
-            ctx.load_texture(
-                path,
-                ci,
-                egui::TextureOptions {
-                    mipmap_mode: Some(egui::TextureFilter::Linear),
-                    ..egui::TextureOptions::LINEAR
-                },
-            )
+            let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+            ctx.load_texture(path, ci, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR })
         });
         if tex.is_none() {
             self.eng.st.msg(format!("Immagine non trovata: {path}"));
@@ -574,38 +414,15 @@ impl App {
     }
 
     fn save_to(&mut self, path: PathBuf) {
-        let path = if path.extension().is_none() {
-            path.with_extension("dxf")
-        } else {
-            path
-        };
-        let ext = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+        let path = if path.extension().is_none() { path.with_extension("dxf") } else { path };
+        let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let r12 = self.save_r12;
-        let s = if r12 {
-            gbcad_dxf::write_dxf_r12(&self.eng.st.doc)
-        } else {
-            gbcad_dxf::write_dxf_2000(&self.eng.st.doc)
-        };
-        let res = if ext == "dwg" {
-            crate::dwg::dxf_to_dwg(&s, &path).map_err(std::io::Error::other)
-        } else {
-            std::fs::write(&path, s)
-        };
-        let fmt = if ext == "dwg" {
-            "DWG"
-        } else if r12 {
-            "DXF R12"
-        } else {
-            "DXF 2000"
-        };
+        let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
+        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
+        let fmt = if ext == "dwg" { "DWG" } else if r12 { "DXF R12" } else { "DXF 2000" };
         match res {
             Ok(_) => {
-                self.eng
-                    .st
-                    .msg(format!("Salvato {} ({fmt}).", path.display()));
+                self.eng.st.msg(format!("Salvato {} ({fmt}).", path.display()));
                 self.eng.st.modified = false;
                 self.file = Some(path);
             }
@@ -615,17 +432,7 @@ impl App {
 
     fn save(&mut self, force_ask: bool) -> bool {
         let target = if force_ask || self.file.is_none() {
-            rfd::FileDialog::new()
-                .add_filter("DXF", &["dxf"])
-                .add_filter("DWG (LibreDWG)", &["dwg"])
-                .set_file_name(
-                    self.file
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "Disegno1.dxf".into()),
-                )
-                .save_file()
+            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (LibreDWG)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
         } else {
             self.file.clone()
         };
@@ -650,10 +457,7 @@ impl App {
                 self.eng.st.msg("Nuovo disegno.");
             }
             Pending::Open => {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Disegni", &["dxf", "DXF", "dwg", "DWG"])
-                    .pick_file()
-                {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Disegni", &["dxf", "DXF", "dwg", "DWG"]).pick_file() {
                     self.load(path);
                 }
             }
@@ -695,25 +499,12 @@ impl App {
                     self.plot_dlg = Some(d);
                 }
                 FileRequest::AppLoad => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("AutoLISP", &["lsp", "LSP"])
-                        .add_filter("Tutti i file", &["*"])
-                        .set_title("Carica applicazioni")
-                        .pick_file()
-                    {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).add_filter("Tutti i file", &["*"]).set_title("Carica applicazioni").pick_file() {
                         self.load_lisp(&path);
                     }
                 }
                 FileRequest::ImageAttach => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Immagini",
-                            &["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"],
-                        )
-                        .add_filter("Tutti i file", &["*"])
-                        .set_title("Seleziona file immagine")
-                        .pick_file()
-                    {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Immagini", &["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file immagine").pick_file() {
                         match image::image_dimensions(&path) {
                             Ok((w, h)) => self.eng.attach_image(&path.to_string_lossy(), w, h),
                             Err(e) => self.eng.st.msg(format!("Immagine non leggibile: {e}")),
@@ -721,43 +512,19 @@ impl App {
                     }
                 }
                 FileRequest::XrefAttach => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Disegno DXF", &["dxf", "DXF"])
-                        .set_title("Seleziona file di riferimento")
-                        .pick_file()
-                    {
-                        match std::fs::read(&path)
-                            .map_err(|e| e.to_string())
-                            .and_then(|b| gbcad_dxf::read_dxf_bytes(&b).map_err(|e| e.to_string()))
-                        {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Disegno DXF", &["dxf", "DXF"]).set_title("Seleziona file di riferimento").pick_file() {
+                        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| gbcad_dxf::read_dxf_bytes(&b).map_err(|e| e.to_string())) {
                             Ok((x, _)) => self.eng.attach_xref(&path.to_string_lossy(), &x),
-                            Err(e) => self
-                                .eng
-                                .st
-                                .msg(format!("Impossibile caricare il riferimento: {e}")),
+                            Err(e) => self.eng.st.msg(format!("Impossibile caricare il riferimento: {e}")),
                         }
                     }
                 }
                 FileRequest::XrefReload => self.reload_xrefs(),
                 FileRequest::ExportText => {
                     let bin = self.eng.st.export_bin.take();
-                    if let Some((name, text)) = bin.or_else(|| {
-                        self.eng
-                            .st
-                            .export_text
-                            .take()
-                            .map(|(n, t)| (n, t.into_bytes()))
-                    }) {
-                        let ext = std::path::Path::new(&name)
-                            .extension()
-                            .map(|e| e.to_string_lossy().to_string())
-                            .unwrap_or_else(|| "txt".into());
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name(&name)
-                            .add_filter(ext.to_uppercase(), &[ext.as_str()])
-                            .set_title("Salva")
-                            .save_file()
-                        {
+                    if let Some((name, text)) = bin.or_else(|| self.eng.st.export_text.take().map(|(n, t)| (n, t.into_bytes()))) {
+                        let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "txt".into());
+                        if let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext.as_str()]).set_title("Salva").save_file() {
                             match std::fs::write(&path, &text) {
                                 Ok(_) => self.eng.st.msg(format!("Salvato {}", path.display())),
                                 Err(e) => self.eng.st.msg(format!("Impossibile salvare: {e}")),
@@ -766,53 +533,28 @@ impl App {
                     }
                 }
                 FileRequest::StlImport => {
-                    if let Some(path) = crate::pick_file(
-                        rfd::FileDialog::new()
-                            .add_filter("STL", &["stl", "STL"])
-                            .set_title("Importa STL"),
-                    ) {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("STL", &["stl", "STL"]).set_title("Importa STL")) {
                         match std::fs::read(&path) {
                             Ok(b) => {
-                                let name = path
-                                    .file_name()
-                                    .map(|s| s.to_string_lossy().to_string())
-                                    .unwrap_or_default();
+                                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                                 gbcad_cmd::solid3d::stl_import(&mut self.eng.st, &b, &name);
                             }
-                            Err(e) => self
-                                .eng
-                                .st
-                                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
                         }
                     }
                 }
                 FileRequest::DimImport => {
-                    if let Some(path) = crate::pick_file(
-                        rfd::FileDialog::new()
-                            .add_filter("Stili di quota", &["dim", "DIM"])
-                            .set_title("Importa stili di quota"),
-                    ) {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Stili di quota", &["dim", "DIM"]).set_title("Importa stili di quota")) {
                         match std::fs::read(&path) {
                             Ok(b) => {
-                                gbcad_cmd::files::dim_import(
-                                    &mut self.eng.st,
-                                    &b,
-                                    &path.to_string_lossy(),
-                                );
+                                gbcad_cmd::files::dim_import(&mut self.eng.st, &b, &path.to_string_lossy());
                             }
-                            Err(e) => self
-                                .eng
-                                .st
-                                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
                         }
                     }
                 }
                 FileRequest::PdfAttach => {
-                    if let Some(path) = crate::pick_file(
-                        rfd::FileDialog::new()
-                            .add_filter("PDF", &["pdf", "PDF"])
-                            .set_title("Seleziona il file PDF"),
-                    ) {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]).set_title("Seleziona il file PDF")) {
                         match crate::pdfunder::PdfDlg::open(path) {
                             Ok(d) => self.pdf_dlg = Some(d),
                             Err(e) => self.eng.st.alert = Some(format!("PDF non inserito: {e}")),
@@ -820,45 +562,26 @@ impl App {
                     }
                 }
                 FileRequest::TextFile => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter("Testo (txt, csv)", &["txt", "csv", "TXT", "CSV"])
-                        .add_filter("Tutti i file", &["*"])
-                        .set_title("Seleziona file")
-                        .pick_file()
-                    {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Testo (txt, csv)", &["txt", "csv", "TXT", "CSV"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file").pick_file() {
                         match std::fs::read(&path) {
                             Ok(b) => {
                                 let text = String::from_utf8_lossy(&b).into_owned();
                                 gbcad_cmd::terrain::text_file_done(&mut self.eng.st, &text);
                             }
-                            Err(e) => self
-                                .eng
-                                .st
-                                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
                         }
                     } else {
                         self.eng.st.text_target = None;
                     }
                 }
                 FileRequest::ImportPoints => {
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(
-                            "Punti (txt, csv, xyz)",
-                            &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"],
-                        )
-                        .add_filter("Tutti i file", &["*"])
-                        .set_title("Importa punti")
-                        .pick_file()
-                    {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
                         match std::fs::read(&path) {
                             Ok(b) => {
                                 let text = String::from_utf8_lossy(&b).into_owned();
                                 self.eng.import_points(&text);
                             }
-                            Err(e) => self
-                                .eng
-                                .st
-                                .msg(format!("Impossibile leggere {}: {e}", path.display())),
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
                         }
                     }
                 }
@@ -893,21 +616,10 @@ impl App {
         if let Some(p) = self.eng.st.panel_request.take() {
             match p {
                 "cleanscreen" => self.clean = !self.clean,
-                "aliasedit" => {
-                    self.alias_edit = Some((
-                        self.eng.st.user_aliases.clone(),
-                        String::new(),
-                        String::new(),
-                        String::new(),
-                    ))
-                }
+                "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
                 "qatcust" => self.show_qat = true,
-                "ws_ribbon" => self
-                    .bars
-                    .set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
-                "ws_classic" => self
-                    .bars
-                    .set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
+                "ws_ribbon" => self.bars.set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
+                "ws_classic" => self.bars.set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
                 "toolbar" => self.bars.open_editor(0),
                 "ribbon" => {
                     self.bars.ws = crate::toolbars::Workspace::Ribbon;
@@ -927,22 +639,13 @@ impl App {
                 "mspace" => {
                     if let Space::Layout(li) = self.space() {
                         if self.mspace.is_none() {
-                            match self.eng.st.doc.layouts[li]
-                                .entities
-                                .iter()
-                                .find(|e| matches!(e.geom, Geom::Viewport { on: true, .. }))
-                                .map(|e| e.id)
-                            {
+                            match self.eng.st.doc.layouts[li].entities.iter().find(|e| matches!(e.geom, Geom::Viewport { on: true, .. })).map(|e| e.id) {
                                 Some(id) => self.enter_mspace(li, id),
-                                None => {
-                                    self.eng.st.msg("Nessuna finestra attiva in questo layout.")
-                                }
+                                None => self.eng.st.msg("Nessuna finestra attiva in questo layout."),
                             }
                         }
                     } else {
-                        self.eng
-                            .st
-                            .msg("** Comando non consentito nella scheda Modello **");
+                        self.eng.st.msg("** Comando non consentito nella scheda Modello **");
                     }
                 }
                 "pspace" => self.exit_mspace(),
@@ -958,15 +661,11 @@ impl App {
                         (o.shaded, o.persp, o.zscale) = (sh, pe, zs);
                     }
                     self.orbit = Some(o);
-                    self.eng.st.msg(
-                        "Trascinare per ruotare la vista. Esc o PIANTA per tornare alla pianta.",
-                    );
+                    self.eng.st.msg("Trascinare per ruotare la vista. Esc o PIANTA per tornare alla pianta.");
                 }
                 "plan" => self.orbit = None,
                 "vs_shade" | "vs_wire" => {
-                    let o = self
-                        .orbit
-                        .get_or_insert_with(|| crate::view3d::Orbit::fit(&self.eng.st.doc));
+                    let o = self.orbit.get_or_insert_with(|| crate::view3d::Orbit::fit(&self.eng.st.doc));
                     o.shaded = p == "vs_shade";
                 }
                 "persp" => {
@@ -1001,8 +700,7 @@ impl App {
                 enter = i.consume_key(Modifiers::NONE, Key::Enter);
                 if want != Want::Text && !lisp_open && i.consume_key(Modifiers::NONE, Key::Space) {
                     enter = true;
-                    i.events
-                        .retain(|e| !matches!(e, egui::Event::Text(t) if t == " "));
+                    i.events.retain(|e| !matches!(e, egui::Event::Text(t) if t == " "));
                 }
                 up = i.consume_key(Modifiers::NONE, Key::ArrowUp);
                 down = i.consume_key(Modifiers::NONE, Key::ArrowDown);
@@ -1030,10 +728,7 @@ impl App {
             self.eng.submit(&t);
         }
         if up && !self.cmd_hist.is_empty() {
-            let i = self
-                .hist_idx
-                .map(|i| i.saturating_sub(1))
-                .unwrap_or(self.cmd_hist.len() - 1);
+            let i = self.hist_idx.map(|i| i.saturating_sub(1)).unwrap_or(self.cmd_hist.len() - 1);
             self.hist_idx = Some(i);
             self.cmd_input = self.cmd_hist[i].clone();
         }
@@ -1098,11 +793,7 @@ impl App {
         }
         if ctx.input(|i| i.key_pressed(Key::F12)) {
             self.eng.st.modes.dyn_input = !self.eng.st.modes.dyn_input;
-            self.eng.st.msg(if self.eng.st.modes.dyn_input {
-                "<Input dinamico attivato>"
-            } else {
-                "<Input dinamico disattivato>"
-            });
+            self.eng.st.msg(if self.eng.st.modes.dyn_input { "<Input dinamico attivato>" } else { "<Input dinamico disattivato>" });
         }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num0)) {
             self.clean = !self.clean;
@@ -1129,15 +820,7 @@ impl App {
             self.eng.delete_selection();
         }
         if all && ours && self.cmd_input.is_empty() {
-            let ids: Vec<EntityId> = self
-                .eng
-                .st
-                .doc
-                .ents()
-                .iter()
-                .filter(|e| self.eng.st.doc.is_visible(e))
-                .map(|e| e.id)
-                .collect();
+            let ids: Vec<EntityId> = self.eng.st.doc.ents().iter().filter(|e| self.eng.st.doc.is_visible(e)).map(|e| e.id).collect();
             self.eng.add_to_selection(&ids);
         }
     }
@@ -1150,22 +833,8 @@ impl App {
                 let mut go: Option<&str> = None;
                 // pulsante dell'applicazione e barra di accesso rapido
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 22.0), Sense::click());
-                ui.painter().rect_filled(
-                    r,
-                    3.0,
-                    if resp.hovered() {
-                        Color32::from_rgb(70, 130, 200)
-                    } else {
-                        Color32::from_rgb(40, 100, 170)
-                    },
-                );
-                ui.painter().text(
-                    r.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "GB",
-                    FontId::proportional(13.0),
-                    Color32::WHITE,
-                );
+                ui.painter().rect_filled(r, 3.0, if resp.hovered() { Color32::from_rgb(70, 130, 200) } else { Color32::from_rgb(40, 100, 170) });
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "GB", FontId::proportional(13.0), Color32::WHITE);
                 if resp.on_hover_text("GB-CAD").clicked() {
                     go = Some("open");
                 }
@@ -1176,30 +845,14 @@ impl App {
                         "save" => "Salva (Ctrl+S)".to_string(),
                         "undo" => "Annulla (Ctrl+Z)".to_string(),
                         "redo" => "Ripristina (Ctrl+Y)".to_string(),
-                        c => crate::settings::QAT_CHOICES
-                            .iter()
-                            .find(|q| q.0 == c)
-                            .map(|q| q.1.to_string())
-                            .unwrap_or_else(|| {
-                                let d = gbcad_cmd::alias::description(
-                                    gbcad_cmd::alias::lookup(c).unwrap_or(c),
-                                );
-                                if d.is_empty() {
-                                    c.to_uppercase()
-                                } else {
-                                    format!("{d} ({})", c.to_uppercase())
-                                }
-                            }),
+                        c => crate::settings::QAT_CHOICES.iter().find(|q| q.0 == c).map(|q| q.1.to_string()).unwrap_or_else(|| {
+                            let d = gbcad_cmd::alias::description(gbcad_cmd::alias::lookup(c).unwrap_or(c));
+                            if d.is_empty() { c.to_uppercase() } else { format!("{d} ({})", c.to_uppercase()) }
+                        }),
                     };
                     if crate::ribbon::tool(ui, &id, &tip) {
                         // i nomi della barra sono 'static solo se sono comandi noti: gli altri passano dalla riga di comando
-                        match gbcad_cmd::alias::lookup(&id).or([
-                            "new", "open", "save", "saveas", "plot", "undo", "redo", "props",
-                            "zoomext",
-                        ]
-                        .into_iter()
-                        .find(|x| *x == id))
-                        {
+                        match gbcad_cmd::alias::lookup(&id).or(["new", "open", "save", "saveas", "plot", "undo", "redo", "props", "zoomext"].into_iter().find(|x| *x == id)) {
                             Some(c) => go = Some(c),
                             None => self.run(&id),
                         }
@@ -1207,208 +860,163 @@ impl App {
                 }
                 // freccia a tendina in fondo alla barra, come in AutoCAD
                 let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 22.0), Sense::click());
-                let c = if resp.hovered() {
-                    Color32::WHITE
-                } else {
-                    Color32::from_gray(190)
-                };
+                let c = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(190) };
                 let m = r.center();
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.left() + 3.0, r.top() + 6.0),
-                        egui::pos2(r.right() - 3.0, r.top() + 6.0),
-                    ],
-                    Stroke::new(1.0_f32, c),
-                );
-                ui.painter().add(egui::Shape::convex_polygon(
-                    vec![
-                        egui::pos2(m.x - 4.0, m.y - 1.0),
-                        egui::pos2(m.x + 4.0, m.y - 1.0),
-                        egui::pos2(m.x, m.y + 4.0),
-                    ],
-                    c,
-                    Stroke::NONE,
-                ));
-                if resp
-                    .on_hover_text("Personalizza la barra di accesso rapido")
-                    .clicked()
-                {
+                ui.painter().line_segment([egui::pos2(r.left() + 3.0, r.top() + 6.0), egui::pos2(r.right() - 3.0, r.top() + 6.0)], Stroke::new(1.0_f32, c));
+                ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(m.x - 4.0, m.y - 1.0), egui::pos2(m.x + 4.0, m.y - 1.0), egui::pos2(m.x, m.y + 4.0)], c, Stroke::NONE));
+                if resp.on_hover_text("Personalizza la barra di accesso rapido").clicked() {
                     self.show_qat = !self.show_qat;
                 }
                 ui.separator();
                 if self.bars.menubar {
-                    ui.menu_button("File", |ui| {
-                        for (l, c) in [
-                            ("Nuovo   Ctrl+N", "new"),
-                            ("Apri…   Ctrl+O", "open"),
-                            ("Salva   Ctrl+S", "save"),
-                            ("Salva con nome…", "saveas"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                        ui.separator();
-                        ui.label("Formato di salvataggio DXF:");
-                        ui.radio_value(&mut self.save_r12, false, "AutoCAD 2000 (consigliato)");
-                        ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
-                        ui.separator();
-                        if ui.button("Esci").clicked() {
-                            go = Some("quit");
+                ui.menu_button("File", |ui| {
+                    for (l, c) in [("Nuovo   Ctrl+N", "new"), ("Apri…   Ctrl+O", "open"), ("Salva   Ctrl+S", "save"), ("Salva con nome…", "saveas")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
                             ui.close_menu();
                         }
-                    });
-                    ui.menu_button("Edita", |ui| {
-                        for (l, c) in [
-                            ("Annulla   Ctrl+Z", "undo"),
-                            ("Ripristina   Ctrl+Y", "redo"),
-                            ("Cancella   Canc", "erase"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("Visualizza", |ui| {
-                        for (l, c) in [
-                            ("Zoom estensione", "zoomext"),
-                            ("Zoom finestra", "zoom"),
-                            ("Rigenera", "regen"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                        ui.menu_button("Finestre", |ui| {
-                            for (l, c) in VP_CONFIGS {
-                                if ui.button(l).clicked() {
-                                    go = Some(c);
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-                        ui.separator();
-                        ui.checkbox(&mut self.show_layers, "Pannello Livelli");
-                        ui.checkbox(&mut self.show_props, "Pannello Proprietà");
-                    });
-                    ui.menu_button("Inserisci", |ui| {
-                        for (l, c) in [("Blocco…", "insert"), ("Finestra di layout", "mview")] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("Formato", |ui| {
-                        for (l, c) in [
-                            ("Livelli…", "layer"),
-                            ("Colore", "color"),
-                            ("Tipo di linea", "linetype"),
-                            ("Scala tipo di linea", "ltscale"),
-                            ("Spessore di linea", "lweight"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("Strumenti", |ui| {
-                        if ui.button("Impostazioni snap ad oggetto…").clicked() {
-                            self.show_osnap = true;
+                    }
+                    ui.separator();
+                    ui.label("Formato di salvataggio DXF:");
+                    ui.radio_value(&mut self.save_r12, false, "AutoCAD 2000 (consigliato)");
+                    ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
+                    ui.separator();
+                    if ui.button("Esci").clicked() {
+                        go = Some("quit");
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Edita", |ui| {
+                    for (l, c) in [("Annulla   Ctrl+Z", "undo"), ("Ripristina   Ctrl+Y", "redo"), ("Cancella   Canc", "erase")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
                             ui.close_menu();
                         }
-                        for (l, c) in [
-                            ("Distanza", "dist"),
-                            ("Area", "area"),
-                            ("Elenca", "list"),
-                            ("Coordinate (ID)", "id"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                        ui.separator();
-                        ui.menu_button("Aree di lavoro", |ui| self.workspace_menu(ui));
-                        ui.menu_button("Barre degli strumenti", |ui| {
-                            let mut ch = false;
-                            self.bars.context(ui, None, &mut ch);
-                            if ch {
-                                self.bars.save(&mut self.eng);
-                            }
-                        });
-                        if ui.button("Personalizza barra di accesso rapido…").clicked() {
-                            self.show_qat = true;
+                    }
+                });
+                ui.menu_button("Visualizza", |ui| {
+                    for (l, c) in [("Zoom estensione", "zoomext"), ("Zoom finestra", "zoom"), ("Rigenera", "regen")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
                             ui.close_menu();
                         }
-                        if ui.button("Alias dei comandi…").clicked() {
-                            go = Some("aliasedit");
+                    }
+                    ui.menu_button("Finestre", |ui| {
+                        for (l, c) in VP_CONFIGS {
+                            if ui.button(l).clicked() {
+                                go = Some(c);
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.checkbox(&mut self.show_layers, "Pannello Livelli");
+                    ui.checkbox(&mut self.show_props, "Pannello Proprietà");
+                });
+                ui.menu_button("Inserisci", |ui| {
+                    for (l, c) in [("Blocco…", "insert"), ("Finestra di layout", "mview")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
                             ui.close_menu();
                         }
-                    });
-                    ui.menu_button("Disegna", |ui| {
-                        for (l, c) in [
-                            ("Linea", "line"),
-                            ("Polilinea", "pline"),
-                            ("Poligono", "polygon"),
-                            ("Rettangolo", "rect"),
-                            ("Arco", "arc"),
-                            ("Cerchio", "circle"),
-                            ("Spline", "spline"),
-                            ("Ellisse", "ellipse"),
-                            ("Blocco…", "block"),
-                            ("Punto", "point"),
-                            ("Testo", "text"),
-                            ("Testo multilinea", "mtext"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("Quota", |ui| {
-                        for (l, c) in [("Lineare", "dimlinear"), ("Allineata", "dimaligned")] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("Modifica", |ui| {
-                        for (l, c) in [
-                            ("Copia proprietà", "matchprop"),
-                            ("Cancella", "erase"),
-                            ("Copia", "copy"),
-                            ("Specchio", "mirror"),
-                            ("Offset", "offset"),
-                            ("Serie", "array"),
-                            ("Sposta", "move"),
-                            ("Ruota", "rotate"),
-                            ("Scala", "scale"),
-                            ("Taglia", "trim"),
-                            ("Estendi", "extend"),
-                            ("Spezza", "break"),
-                            ("Cima", "chamfer"),
-                            ("Raccordo", "fillet"),
-                            ("Esplodi", "explode"),
-                        ] {
-                            if ui.button(l).clicked() {
-                                go = Some(c);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                    ui.menu_button("?", |ui| {
-                        if ui.button("Elenco dei comandi   F2").clicked() {
-                            self.show_help = true;
+                    }
+                });
+                ui.menu_button("Formato", |ui| {
+                    for (l, c) in [("Livelli…", "layer"), ("Colore", "color"), ("Tipo di linea", "linetype"), ("Scala tipo di linea", "ltscale"), ("Spessore di linea", "lweight")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
                             ui.close_menu();
                         }
+                    }
+                });
+                ui.menu_button("Strumenti", |ui| {
+                    if ui.button("Impostazioni snap ad oggetto…").clicked() {
+                        self.show_osnap = true;
+                        ui.close_menu();
+                    }
+                    for (l, c) in [("Distanza", "dist"), ("Area", "area"), ("Elenca", "list"), ("Coordinate (ID)", "id")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    ui.menu_button("Aree di lavoro", |ui| self.workspace_menu(ui));
+                    ui.menu_button("Barre degli strumenti", |ui| {
+                        let mut ch = false;
+                        self.bars.context(ui, None, &mut ch);
+                        if ch {
+                            self.bars.save(&mut self.eng);
+                        }
                     });
+                    if ui.button("Personalizza barra di accesso rapido…").clicked() {
+                        self.show_qat = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Alias dei comandi…").clicked() {
+                        go = Some("aliasedit");
+                        ui.close_menu();
+                    }
+                });
+                ui.menu_button("Disegna", |ui| {
+                    for (l, c) in [
+                        ("Linea", "line"),
+                        ("Polilinea", "pline"),
+                        ("Poligono", "polygon"),
+                        ("Rettangolo", "rect"),
+                        ("Arco", "arc"),
+                        ("Cerchio", "circle"),
+                        ("Spline", "spline"),
+                        ("Ellisse", "ellipse"),
+                        ("Blocco…", "block"),
+                        ("Punto", "point"),
+                        ("Testo", "text"),
+                        ("Testo multilinea", "mtext"),
+                    ] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Quota", |ui| {
+                    for (l, c) in [("Lineare", "dimlinear"), ("Allineata", "dimaligned")] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("Modifica", |ui| {
+                    for (l, c) in [
+                        ("Copia proprietà", "matchprop"),
+                        ("Cancella", "erase"),
+                        ("Copia", "copy"),
+                        ("Specchio", "mirror"),
+                        ("Offset", "offset"),
+                        ("Serie", "array"),
+                        ("Sposta", "move"),
+                        ("Ruota", "rotate"),
+                        ("Scala", "scale"),
+                        ("Taglia", "trim"),
+                        ("Estendi", "extend"),
+                        ("Spezza", "break"),
+                        ("Cima", "chamfer"),
+                        ("Raccordo", "fillet"),
+                        ("Esplodi", "explode"),
+                    ] {
+                        if ui.button(l).clicked() {
+                            go = Some(c);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                ui.menu_button("?", |ui| {
+                    if ui.button("Elenco dei comandi   F2").clicked() {
+                        self.show_help = true;
+                        ui.close_menu();
+                    }
+                });
                 }
                 if let Some(c) = go {
                     self.ribbon_go(c);
@@ -1420,77 +1028,36 @@ impl App {
     fn toolbar(&mut self, ctx: &egui::Context) {
         use crate::ribbon::{self as rb, Tab};
         // schede della barra multifunzione
-        egui::TopBottomPanel::top("ribbon_tabs")
-            .frame(
-                egui::Frame::none()
-                    .fill(rb::BG_DARK)
-                    .inner_margin(egui::Margin::symmetric(6.0, 0.0)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
-                    let bed = self.eng.st.doc.bedit.is_some();
-                    if bed && !self.bedit_seen {
-                        self.tab = Tab::BlockEditor;
-                    } else if !bed && self.tab == Tab::BlockEditor {
-                        self.tab = Tab::Home;
+        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
+                let bed = self.eng.st.doc.bedit.is_some();
+                if bed && !self.bedit_seen {
+                    self.tab = Tab::BlockEditor;
+                } else if !bed && self.tab == Tab::BlockEditor {
+                    self.tab = Tab::Home;
+                }
+                self.bedit_seen = bed;
+                let tabs: Vec<Tab> = Tab::ALL.into_iter().chain(bed.then_some(Tab::BlockEditor)).collect();
+                for t in tabs {
+                    let sel = self.tab == t;
+                    let w = if t == Tab::BlockEditor { 124.0 } else { 82.0 };
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+                    if t == Tab::BlockEditor {
+                        ui.painter().rect_filled(r.shrink2(egui::vec2(1.0, 0.0)), egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, if sel { Color32::from_rgb(52, 110, 62) } else { Color32::from_rgb(40, 82, 48) });
+                    } else if sel {
+                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 3.0, rb::HOVER);
                     }
-                    self.bedit_seen = bed;
-                    let tabs: Vec<Tab> = Tab::ALL
-                        .into_iter()
-                        .chain(bed.then_some(Tab::BlockEditor))
-                        .collect();
-                    for t in tabs {
-                        let sel = self.tab == t;
-                        let w = if t == Tab::BlockEditor { 124.0 } else { 82.0 };
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
-                        if t == Tab::BlockEditor {
-                            ui.painter().rect_filled(
-                                r.shrink2(egui::vec2(1.0, 0.0)),
-                                egui::Rounding {
-                                    nw: 3.0,
-                                    ne: 3.0,
-                                    sw: 0.0,
-                                    se: 0.0,
-                                },
-                                if sel {
-                                    Color32::from_rgb(52, 110, 62)
-                                } else {
-                                    Color32::from_rgb(40, 82, 48)
-                                },
-                            );
-                        } else if sel {
-                            ui.painter().rect_filled(
-                                r,
-                                egui::Rounding {
-                                    nw: 3.0,
-                                    ne: 3.0,
-                                    sw: 0.0,
-                                    se: 0.0,
-                                },
-                                rb::BG,
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().rect_filled(r, 3.0, rb::HOVER);
-                        }
-                        ui.painter().text(
-                            r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            t.label(),
-                            FontId::proportional(13.0),
-                            if sel {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(185)
-                            },
-                        );
-                        if resp.clicked() {
-                            self.tab = t;
-                        }
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel { Color32::WHITE } else { Color32::from_gray(185) });
+                    if resp.clicked() {
+                        self.tab = t;
                     }
-                });
+                }
             });
+        });
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
             let go: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
             let b = |ui: &mut egui::Ui, id: &'static str, label: &str, tip: &str| {
@@ -2102,18 +1669,12 @@ impl App {
             }
         }
         ui.separator();
-        if ui
-            .checkbox(&mut self.bars.menubar, "Mostra la barra dei menu")
-            .changed()
-        {
+        if ui.checkbox(&mut self.bars.menubar, "Mostra la barra dei menu").changed() {
             self.bars.save(&mut self.eng);
         }
         if self.bars.ws == Workspace::Ribbon {
             let mut open = !self.bars.ribbon_closed;
-            if ui
-                .checkbox(&mut open, "Mostra la barra multifunzione")
-                .changed()
-            {
+            if ui.checkbox(&mut open, "Mostra la barra multifunzione").changed() {
                 self.bars.ribbon_closed = !open;
                 self.bars.save(&mut self.eng);
             }
@@ -2167,11 +1728,7 @@ impl App {
                 ui.separator();
                 let m = &mut self.eng.st.modes;
                 let tog = |ui: &mut egui::Ui, v: &mut bool, label: &str, tip: &str| {
-                    if ui
-                        .selectable_label(*v, egui::RichText::new(label).monospace())
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
+                    if ui.selectable_label(*v, egui::RichText::new(label).monospace()).on_hover_text(tip).clicked() {
                         *v = !*v;
                     }
                 };
@@ -2186,43 +1743,21 @@ impl App {
                 if m.polar && !p0 {
                     m.ortho = false;
                 }
-                tog(
-                    ui,
-                    &mut m.osnap,
-                    "OSNAP",
-                    "Snap ad oggetto (F3) — clic destro per le impostazioni",
-                );
+                tog(ui, &mut m.osnap, "OSNAP", "Snap ad oggetto (F3) — clic destro per le impostazioni");
                 tog(ui, &mut m.lwt, "SPESSORI", "Mostra gli spessori di linea");
                 tog(ui, &mut m.dyn_input, "DIN", "Input dinamico (F12)");
-                if ui
-                    .small_button("⚙")
-                    .on_hover_text("Impostazioni snap ad oggetto")
-                    .clicked()
-                {
+                if ui.small_button("⚙").on_hover_text("Impostazioni snap ad oggetto").clicked() {
                     self.show_osnap = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // l'ingranaggio delle aree di lavoro, come nella barra di stato di AutoCAD
-                    ui.menu_button("⚙ Area di lavoro", |ui| self.workspace_menu(ui))
-                        .response
-                        .on_hover_text(format!(
-                            "Area di lavoro corrente: {}",
-                            self.bars.ws.label()
-                        ));
+                    ui.menu_button("⚙ Area di lavoro", |ui| self.workspace_menu(ui)).response.on_hover_text(format!("Area di lavoro corrente: {}", self.bars.ws.label()));
                     ui.separator();
-                    if ui
-                        .selectable_label(self.clean, "⛶")
-                        .on_hover_text("Schermo pulito (Ctrl+0)")
-                        .clicked()
-                    {
+                    if ui.selectable_label(self.clean, "⛶").on_hover_text("Schermo pulito (Ctrl+0)").clicked() {
                         self.clean = !self.clean;
                     }
                     ui.separator();
-                    ui.label(if self.eng.st.doc.space == Space::Model {
-                        "MODELLO"
-                    } else {
-                        "CARTA"
-                    });
+                    ui.label(if self.eng.st.doc.space == Space::Model { "MODELLO" } else { "CARTA" });
                     ui.separator();
                     ui.label(format!("{} oggetti", self.eng.st.doc.ents().len()));
                 });
@@ -2234,36 +1769,18 @@ impl App {
         egui::TopBottomPanel::bottom("tabs").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let cur = self.space();
-                if ui
-                    .selectable_label(cur == Space::Model, "Modello")
-                    .clicked()
-                    && cur != Space::Model
-                {
+                if ui.selectable_label(cur == Space::Model, "Modello").clicked() && cur != Space::Model {
                     self.switch_space(Space::Model);
                 }
-                let names: Vec<String> = self
-                    .eng
-                    .st
-                    .doc
-                    .layouts
-                    .iter()
-                    .map(|l| l.name.clone())
-                    .collect();
+                let names: Vec<String> = self.eng.st.doc.layouts.iter().map(|l| l.name.clone()).collect();
                 for (i, n) in names.iter().enumerate() {
-                    if ui.selectable_label(cur == Space::Layout(i), n).clicked()
-                        && cur != Space::Layout(i)
-                    {
+                    if ui.selectable_label(cur == Space::Layout(i), n).clicked() && cur != Space::Layout(i) {
                         self.switch_space(Space::Layout(i));
                     }
                 }
                 if ui.small_button("+").on_hover_text("Nuovo layout").clicked() {
                     let n = self.eng.st.doc.layouts.len() + 1;
-                    self.eng.st.doc.layouts.push(Layout {
-                        name: format!("Layout{n}"),
-                        paper_w: 420.0,
-                        paper_h: 297.0,
-                        entities: vec![],
-                    });
+                    self.eng.st.doc.layouts.push(Layout { name: format!("Layout{n}"), paper_w: 420.0, paper_h: 297.0, entities: vec![] });
                     self.switch_space(Space::Layout(n - 1));
                 }
             });
@@ -2277,77 +1794,53 @@ impl App {
         }
         let mut open = true;
         let mut changed = false;
-        egui::Window::new("Personalizza barra di accesso rapido")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_pos(egui::pos2(260.0, 40.0))
-            .show(ctx, |ui| {
-                for (id, label) in crate::settings::QAT_CHOICES {
-                    let mut on = self.qat.iter().any(|q| q == id);
-                    if ui.checkbox(&mut on, label).changed() {
-                        if on {
-                            self.qat.push(id.to_string());
-                        } else {
-                            self.qat.retain(|q| q != id);
-                        }
-                        changed = true;
+        egui::Window::new("Personalizza barra di accesso rapido").open(&mut open).collapsible(false).resizable(false).default_pos(egui::pos2(260.0, 40.0)).show(ctx, |ui| {
+            for (id, label) in crate::settings::QAT_CHOICES {
+                let mut on = self.qat.iter().any(|q| q == id);
+                if ui.checkbox(&mut on, label).changed() {
+                    if on {
+                        self.qat.push(id.to_string());
+                    } else {
+                        self.qat.retain(|q| q != id);
                     }
-                }
-                let extra: Vec<String> = self
-                    .qat
-                    .iter()
-                    .filter(|q| {
-                        !crate::settings::QAT_CHOICES
-                            .iter()
-                            .any(|c| c.0 == q.as_str())
-                    })
-                    .cloned()
-                    .collect();
-                if !extra.is_empty() {
-                    ui.separator();
-                    for q in extra {
-                        ui.horizontal(|ui| {
-                            ui.label(q.to_uppercase());
-                            if ui.small_button("Togli").clicked() {
-                                self.qat.retain(|x| *x != q);
-                                changed = true;
-                            }
-                        });
-                    }
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.label("Altri comandi:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.qat_new)
-                            .desired_width(110.0)
-                            .hint_text("es. OFFSET"),
-                    );
-                    if ui.button("Aggiungi").clicked() {
-                        let c = self.qat_new.trim().to_lowercase();
-                        match gbcad_cmd::alias::lookup(&c) {
-                            Some(name) if !self.qat.iter().any(|q| q == name) => {
-                                self.qat.push(name.to_string());
-                                self.qat_new.clear();
-                                changed = true;
-                            }
-                            Some(_) => self.qat_new.clear(),
-                            None => self
-                                .eng
-                                .st
-                                .msg(format!("Comando sconosciuto \"{}\".", self.qat_new.trim())),
-                        }
-                    }
-                });
-                if ui.button("Ripristina la barra di partenza").clicked() {
-                    self.qat = crate::settings::QAT_DEFAULT
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect();
                     changed = true;
                 }
+            }
+            let extra: Vec<String> = self.qat.iter().filter(|q| !crate::settings::QAT_CHOICES.iter().any(|c| c.0 == q.as_str())).cloned().collect();
+            if !extra.is_empty() {
+                ui.separator();
+                for q in extra {
+                    ui.horizontal(|ui| {
+                        ui.label(q.to_uppercase());
+                        if ui.small_button("Togli").clicked() {
+                            self.qat.retain(|x| *x != q);
+                            changed = true;
+                        }
+                    });
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Altri comandi:");
+                ui.add(egui::TextEdit::singleline(&mut self.qat_new).desired_width(110.0).hint_text("es. OFFSET"));
+                if ui.button("Aggiungi").clicked() {
+                    let c = self.qat_new.trim().to_lowercase();
+                    match gbcad_cmd::alias::lookup(&c) {
+                        Some(name) if !self.qat.iter().any(|q| q == name) => {
+                            self.qat.push(name.to_string());
+                            self.qat_new.clear();
+                            changed = true;
+                        }
+                        Some(_) => self.qat_new.clear(),
+                        None => self.eng.st.msg(format!("Comando sconosciuto \"{}\".", self.qat_new.trim())),
+                    }
+                }
             });
+            if ui.button("Ripristina la barra di partenza").clicked() {
+                self.qat = crate::settings::QAT_DEFAULT.iter().map(|s| s.to_string()).collect();
+                changed = true;
+            }
+        });
         if changed {
             if let Err(e) = crate::settings::save_qat(&self.qat) {
                 self.eng.st.msg(format!("Barra non salvata: {e}"));
@@ -2360,110 +1853,66 @@ impl App {
 
     /// ALIASEDIT: alias personali, salvati in gbcad.pgp.
     fn alias_window(&mut self, ctx: &egui::Context) {
-        let Some((list, na, nc, msg)) = &mut self.alias_edit else {
-            return;
-        };
+        let Some((list, na, nc, msg)) = &mut self.alias_edit else { return };
         let mut open = true;
         let (mut save, mut cancel) = (false, false);
-        egui::Window::new("Alias personali dei comandi")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(420.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new(
-                        "Valgono prima di quelli del programma, come il file acad.pgp di AutoCAD.",
-                    )
-                    .color(Color32::from_gray(190)),
-                );
-                egui::ScrollArea::vertical()
-                    .max_height(260.0)
-                    .show(ui, |ui| {
-                        egui::Grid::new("alg")
-                            .num_columns(3)
-                            .striped(true)
-                            .spacing([14.0, 4.0])
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new("Alias").strong());
-                                ui.label(egui::RichText::new("Comando").strong());
-                                ui.label("");
-                                ui.end_row();
-                                let mut del = None;
-                                for (i, (a, c)) in list.iter().enumerate() {
-                                    ui.label(
-                                        egui::RichText::new(a)
-                                            .monospace()
-                                            .color(Color32::from_gray(230)),
-                                    );
-                                    let ok = gbcad_cmd::alias::lookup(c).is_some();
-                                    ui.label(if ok {
-                                        egui::RichText::new(c.to_uppercase())
-                                            .color(Color32::from_gray(230))
-                                    } else {
-                                        egui::RichText::new(format!(
-                                            "{} (sconosciuto)",
-                                            c.to_uppercase()
-                                        ))
-                                        .color(Color32::from_rgb(240, 150, 110))
-                                    });
-                                    if ui.small_button("Elimina").clicked() {
-                                        del = Some(i);
-                                    }
-                                    ui.end_row();
-                                }
-                                if let Some(i) = del {
-                                    list.remove(i);
-                                }
-                            });
-                    });
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(na)
-                            .desired_width(70.0)
-                            .hint_text("alias"),
-                    );
-                    ui.label("=");
-                    ui.add(
-                        egui::TextEdit::singleline(nc)
-                            .desired_width(140.0)
-                            .hint_text("comando"),
-                    );
-                    if ui.button("Aggiungi").clicked() {
-                        let a = na.trim().to_uppercase();
-                        let c = nc.trim().trim_start_matches('*').to_string();
-                        if a.is_empty() || a.contains(char::is_whitespace) || c.is_empty() {
-                            *msg = "Scrivere un alias senza spazi e il comando.".into();
-                        } else if gbcad_cmd::alias::lookup(&c).is_none() {
-                            *msg = format!("Il comando «{c}» non esiste.");
-                        } else {
-                            list.retain(|(x, _)| *x != a);
-                            list.push((a, c));
-                            na.clear();
-                            nc.clear();
-                            msg.clear();
+        egui::Window::new("Alias personali dei comandi").open(&mut open).collapsible(false).resizable(false).default_width(420.0).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(egui::RichText::new("Valgono prima di quelli del programma, come il file acad.pgp di AutoCAD.").color(Color32::from_gray(190)));
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                egui::Grid::new("alg").num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Alias").strong());
+                    ui.label(egui::RichText::new("Comando").strong());
+                    ui.label("");
+                    ui.end_row();
+                    let mut del = None;
+                    for (i, (a, c)) in list.iter().enumerate() {
+                        ui.label(egui::RichText::new(a).monospace().color(Color32::from_gray(230)));
+                        let ok = gbcad_cmd::alias::lookup(c).is_some();
+                        ui.label(if ok { egui::RichText::new(c.to_uppercase()).color(Color32::from_gray(230)) } else { egui::RichText::new(format!("{} (sconosciuto)", c.to_uppercase())).color(Color32::from_rgb(240, 150, 110)) });
+                        if ui.small_button("Elimina").clicked() {
+                            del = Some(i);
                         }
+                        ui.end_row();
+                    }
+                    if let Some(i) = del {
+                        list.remove(i);
                     }
                 });
-                if !msg.is_empty() {
-                    ui.colored_label(Color32::from_rgb(240, 150, 110), msg.as_str());
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    save = ui.button("  Salva  ").clicked();
-                    cancel = ui.button("Annulla").clicked();
-                });
             });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(na).desired_width(70.0).hint_text("alias"));
+                ui.label("=");
+                ui.add(egui::TextEdit::singleline(nc).desired_width(140.0).hint_text("comando"));
+                if ui.button("Aggiungi").clicked() {
+                    let a = na.trim().to_uppercase();
+                    let c = nc.trim().trim_start_matches('*').to_string();
+                    if a.is_empty() || a.contains(char::is_whitespace) || c.is_empty() {
+                        *msg = "Scrivere un alias senza spazi e il comando.".into();
+                    } else if gbcad_cmd::alias::lookup(&c).is_none() {
+                        *msg = format!("Il comando «{c}» non esiste.");
+                    } else {
+                        list.retain(|(x, _)| *x != a);
+                        list.push((a, c));
+                        na.clear();
+                        nc.clear();
+                        msg.clear();
+                    }
+                }
+            });
+            if !msg.is_empty() {
+                ui.colored_label(Color32::from_rgb(240, 150, 110), msg.as_str());
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                save = ui.button("  Salva  ").clicked();
+                cancel = ui.button("Annulla").clicked();
+            });
+        });
         if save {
             let l = list.clone();
             match crate::settings::save_aliases(&l) {
-                Ok(p) => self.eng.st.msg(format!(
-                    "{} alias personali salvati in {}.",
-                    l.len(),
-                    p.display()
-                )),
+                Ok(p) => self.eng.st.msg(format!("{} alias personali salvati in {}.", l.len(), p.display())),
                 Err(e) => self.eng.st.msg(format!("Alias in uso ma non salvati: {e}")),
             }
             self.eng.st.user_aliases = l;
@@ -2475,9 +1924,7 @@ impl App {
 
     fn switch_space(&mut self, s: Space) {
         if self.eng.st.doc.bedit.is_some() && s != Space::Model {
-            self.eng
-                .st
-                .msg("Editor di blocchi aperto: i layout si aprono dopo CHIUDIBLOCCO.");
+            self.eng.st.msg("Editor di blocchi aperto: i layout si aprono dopo CHIUDIBLOCCO.");
             return;
         }
         self.mspace = None;
@@ -2490,112 +1937,67 @@ impl App {
     }
 
     fn command_line(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("cmdline")
-            .resizable(false)
-            .exact_height(self.cmd_height)
-            .show(ctx, |ui| {
-                let hist_h = (self.cmd_height - 58.0).max(20.0);
-                egui::ScrollArea::vertical()
-                    .max_height(hist_h)
-                    .min_scrolled_height(hist_h)
-                    .auto_shrink([false, false])
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        let start = self.eng.st.log.len().saturating_sub(300);
-                        for l in &self.eng.st.log[start..] {
-                            ui.label(
-                                egui::RichText::new(l)
-                                    .monospace()
-                                    .size(12.5)
-                                    .color(Color32::from_gray(190)),
-                            );
-                        }
-                    });
-                ui.horizontal(|ui| {
-                    let pr = self.eng.st.prompt.clone();
-                    ui.label(
-                        egui::RichText::new(">")
-                            .monospace()
-                            .color(Color32::from_rgb(120, 170, 255)),
-                    );
-                    ui.label(egui::RichText::new(&pr.text).monospace().size(13.0));
-                    let mut kw_click: Option<String> = None;
-                    if !pr.keywords.is_empty() {
-                        ui.label("[");
-                        for (k, label) in &pr.keywords {
-                            if ui
-                                .add(
-                                    egui::Label::new(
-                                        egui::RichText::new(label)
-                                            .monospace()
-                                            .color(Color32::from_rgb(110, 170, 255)),
-                                    )
-                                    .sense(Sense::click()),
-                                )
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .clicked()
-                            {
-                                kw_click = Some(k.clone());
-                            }
-                        }
-                        ui.label("]");
-                    }
-                    let te = egui::TextEdit::singleline(&mut self.cmd_input)
-                        .id(egui::Id::new(CMD_ID))
-                        .font(FontId::monospace(13.5))
-                        .desired_width(f32::INFINITY)
-                        .hint_text(if self.eng.is_idle() {
-                            "Digitare un comando"
-                        } else {
-                            ""
-                        });
-                    let r = ui.add(te);
-                    if ctx.memory(|m| m.focused().is_none()) {
-                        r.request_focus();
-                    }
-                    if let Some(k) = kw_click {
-                        self.eng.submit(&k);
-                    }
-                });
-                // completamento automatico come in AutoCAD
-                if self.eng.is_idle() && !self.cmd_input.trim().is_empty() {
-                    let c = completions(&self.cmd_input);
-                    if !c.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            for a in c.iter().take(10) {
-                                let d = alias::lookup(a).map(alias::description).unwrap_or("");
-                                if ui.small_button(*a).on_hover_text(d).clicked() {
-                                    self.cmd_input.clear();
-                                    self.cmd_hist.push(a.to_string());
-                                    self.eng.submit(a);
-                                }
-                            }
-                        });
-                    }
+        egui::TopBottomPanel::bottom("cmdline").resizable(false).exact_height(self.cmd_height).show(ctx, |ui| {
+            let hist_h = (self.cmd_height - 58.0).max(20.0);
+            egui::ScrollArea::vertical().max_height(hist_h).min_scrolled_height(hist_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                let start = self.eng.st.log.len().saturating_sub(300);
+                for l in &self.eng.st.log[start..] {
+                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(Color32::from_gray(190)));
                 }
             });
+            ui.horizontal(|ui| {
+                let pr = self.eng.st.prompt.clone();
+                ui.label(egui::RichText::new(">").monospace().color(Color32::from_rgb(120, 170, 255)));
+                ui.label(egui::RichText::new(&pr.text).monospace().size(13.0));
+                let mut kw_click: Option<String> = None;
+                if !pr.keywords.is_empty() {
+                    ui.label("[");
+                    for (k, label) in &pr.keywords {
+                        if ui.add(egui::Label::new(egui::RichText::new(label).monospace().color(Color32::from_rgb(110, 170, 255))).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            kw_click = Some(k.clone());
+                        }
+                    }
+                    ui.label("]");
+                }
+                let te = egui::TextEdit::singleline(&mut self.cmd_input).id(egui::Id::new(CMD_ID)).font(FontId::monospace(13.5)).desired_width(f32::INFINITY).hint_text(if self.eng.is_idle() { "Digitare un comando" } else { "" });
+                let r = ui.add(te);
+                if ctx.memory(|m| m.focused().is_none()) {
+                    r.request_focus();
+                }
+                if let Some(k) = kw_click {
+                    self.eng.submit(&k);
+                }
+            });
+            // completamento automatico come in AutoCAD
+            if self.eng.is_idle() && !self.cmd_input.trim().is_empty() {
+                let c = completions(&self.cmd_input);
+                if !c.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for a in c.iter().take(10) {
+                            let d = alias::lookup(a).map(alias::description).unwrap_or("");
+                            if ui.small_button(*a).on_hover_text(d).clicked() {
+                                self.cmd_input.clear();
+                                self.cmd_hist.push(a.to_string());
+                                self.eng.submit(a);
+                            }
+                        }
+                    });
+                }
+            }
+        });
     }
 
     /* ---------------- area di disegno ---------------- */
 
     /// Prepara le finestre affiancate del modello; true se ce ne sono più di una.
     fn prepare_tiles(&mut self, full: Rect) -> bool {
-        let single = self.views.get(&Space::Model).copied().unwrap_or(View {
-            c: P2::new(210.0, 148.5),
-            s: 2.0,
-        });
+        let single = self.views.get(&Space::Model).copied().unwrap_or(View { c: P2::new(210.0, 148.5), s: 2.0 });
         let d = &mut self.eng.st.doc;
         if d.tiles.len() == 1 {
             // SINGOLA: la vista della finestra corrente diventa la vista unica
             let t = d.tiles[0];
             if t.h > 0.0 {
-                self.views.insert(
-                    Space::Model,
-                    View {
-                        c: t.c,
-                        s: full.height().max(1.0) as f64 / t.h,
-                    },
-                );
+                self.views.insert(Space::Model, View { c: t.c, s: full.height().max(1.0) as f64 / t.h });
             }
             d.tiles.clear();
         }
@@ -2614,41 +2016,22 @@ impl App {
     /// Le finestre non correnti: solo il disegno, con la griglia e l'icona UCS.
     fn draw_inactive_tiles(&self, ui: &egui::Ui) {
         let doc = &self.eng.st.doc;
-        let style = render::Style {
-            paper_white: false,
-            lwt: self.eng.st.modes.lwt,
-        };
-        let bg = if doc.bedit.is_some() {
-            Color32::from_rgb(36, 43, 38)
-        } else {
-            Color32::from_rgb(33, 40, 48)
-        };
+        let style = render::Style { paper_white: false, lwt: self.eng.st.modes.lwt };
+        let bg = if doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
         for j in (0..doc.tiles.len()).filter(|j| *j != doc.tile_active) {
             let r = self.tile_rect(j).shrink(1.0);
             let v = self.tile_view(j);
             let p = ui.painter_at(r);
             p.rect_filled(r, 0.0, bg);
             if self.eng.st.modes.grid {
-                render::draw_grid(
-                    &p,
-                    r,
-                    &v,
-                    self.eng.st.modes.grid_spacing,
-                    true,
-                    self.eng.st.ucs.origin,
-                    self.eng.st.ucs.angle,
-                );
+                render::draw_grid(&p, r, &v, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
             }
             let m = v.to_screen(r);
             for e in doc.ents() {
                 render::draw_entity(&p, doc, e, &m, &style, None);
             }
             render::draw_ucs_icon(&p, r, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
-            ui.painter().rect_stroke(
-                r.expand(1.0),
-                0.0,
-                Stroke::new(1.0_f32, Color32::from_gray(120)),
-            );
+            ui.painter().rect_stroke(r.expand(1.0), 0.0, Stroke::new(1.0_f32, Color32::from_gray(120)));
         }
     }
 
@@ -3128,8 +2511,7 @@ impl App {
 
     fn finish_box(&mut self, a: P2, b: P2, crossing: bool) {
         let bb = BBox::from_pts(a, b);
-        let ids =
-            gbcad_core::snap::select_box(&self.eng.st.doc, self.eng.st.doc.ents(), &bb, crossing);
+        let ids = gbcad_core::snap::select_box(&self.eng.st.doc, self.eng.st.doc.ents(), &bb, crossing);
         if self.eng.want() == Want::Selection {
             self.eng.st.msg(format!("{} trovati", ids.len()));
         }
@@ -3146,11 +2528,7 @@ fn completions(input: &str) -> Vec<&'static str> {
     if up.is_empty() {
         return vec![];
     }
-    let mut v: Vec<&'static str> = alias::COMMANDS
-        .iter()
-        .flat_map(|c| c.2.iter().copied())
-        .filter(|a| a.starts_with(&up))
-        .collect();
+    let mut v: Vec<&'static str> = alias::COMMANDS.iter().flat_map(|c| c.2.iter().copied()).filter(|a| a.starts_with(&up)).collect();
     v.sort_by_key(|a| (a.len(), *a));
     v.dedup();
     v
@@ -3158,24 +2536,14 @@ fn completions(input: &str) -> Vec<&'static str> {
 
 fn gbcad_dxf_default_viewport(doc: &mut Document) {
     let (w, h) = (doc.layouts[0].paper_w, doc.layouts[0].paper_h);
-    let mut e = Entity::new(Geom::Viewport {
-        c: P2::new(w / 2.0, h / 2.0),
-        w: w - 20.0,
-        h: h - 20.0,
-        view_c: P2::new(210.0, 148.5),
-        view_h: 297.0,
-        on: true,
-    });
+    let mut e = Entity::new(Geom::Viewport { c: P2::new(w / 2.0, h / 2.0), w: w - 20.0, h: h - 20.0, view_c: P2::new(210.0, 148.5), view_h: 297.0, on: true });
     e.id = doc.alloc_id();
     doc.layouts[0].entities.push(e);
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.eng.st.modified
-            && !self.allow_close
-        {
+        if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm = Some(Pending::Quit);
         }
@@ -3193,23 +2561,16 @@ impl eframe::App for App {
             }
         }
         if (self.show_layers || self.show_props) && !self.clean {
-            egui::SidePanel::right("side")
-                .resizable(true)
-                .default_width(330.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        if self.show_props {
-                            egui::CollapsingHeader::new("Proprietà")
-                                .default_open(true)
-                                .show(ui, |ui| panels::properties(ui, &mut self.eng));
-                        }
-                        if self.show_layers {
-                            egui::CollapsingHeader::new("Gestione proprietà layer")
-                                .default_open(true)
-                                .show(ui, |ui| panels::layers(ui, &mut self.eng));
-                        }
-                    });
+            egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if self.show_props {
+                        egui::CollapsingHeader::new("Proprietà").default_open(true).show(ui, |ui| panels::properties(ui, &mut self.eng));
+                    }
+                    if self.show_layers {
+                        egui::CollapsingHeader::new("Gestione proprietà layer").default_open(true).show(ui, |ui| panels::layers(ui, &mut self.eng));
+                    }
                 });
+            });
         }
         self.canvas_ui(ctx);
         panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
@@ -3220,30 +2581,12 @@ impl eframe::App for App {
                 self.plot_tables = Some((dlg.tables.clone(), dlg.table));
                 self.plot_dlg = None;
                 if ok {
-                    let base = self
-                        .file
-                        .as_ref()
-                        .and_then(|p| p.file_stem())
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "Disegno1".into());
-                    if let Some(path) = rfd::FileDialog::new()
-                        .add_filter(fmt.to_uppercase(), &[fmt])
-                        .set_file_name(format!("{base}.{fmt}"))
-                        .save_file()
-                    {
+                    let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
+                    if let Some(path) = rfd::FileDialog::new().add_filter(fmt.to_uppercase(), &[fmt]).set_file_name(format!("{base}.{fmt}")).save_file() {
                         let sheet = gbcad_plot::plot(&self.eng.st.doc, &settings);
-                        let res = if fmt == "svg" {
-                            std::fs::write(&path, gbcad_plot::write_svg(&sheet))
-                        } else {
-                            std::fs::write(&path, gbcad_plot::write_pdf(&sheet))
-                        };
+                        let res = if fmt == "svg" { std::fs::write(&path, gbcad_plot::write_svg(&sheet)) } else { std::fs::write(&path, gbcad_plot::write_pdf(&sheet)) };
                         match res {
-                            Ok(_) => self.eng.st.msg(format!(
-                                "Stampa salvata in {} ({:.0} x {:.0} mm).",
-                                path.display(),
-                                sheet.w,
-                                sheet.h
-                            )),
+                            Ok(_) => self.eng.st.msg(format!("Stampa salvata in {} ({:.0} x {:.0} mm).", path.display(), sheet.w, sheet.h)),
                             Err(e) => self.eng.st.msg(format!("Errore di stampa: {e}")),
                         }
                     }
@@ -3254,20 +2597,11 @@ impl eframe::App for App {
             match dlg.show(ctx) {
                 Some(true) => {
                     let (path, page, q) = (dlg.path.clone(), dlg.page, dlg.quality);
-                    let res = crate::pdfunder::info(&path, Some(page)).and_then(|(_, w, _)| {
-                        crate::pdfunder::render(&path, page, q).map(|png| (png, w))
-                    });
-                    match res.and_then(|(png, w)| {
-                        image::image_dimensions(&png)
-                            .map(|d| (png, w, d))
-                            .map_err(|e| e.to_string())
-                    }) {
+                    let res = crate::pdfunder::info(&path, Some(page)).and_then(|(_, w, _)| crate::pdfunder::render(&path, page, q).map(|png| (png, w)));
+                    match res.and_then(|(png, w)| image::image_dimensions(&png).map(|d| (png, w, d)).map_err(|e| e.to_string())) {
                         Ok((png, w, (pw, ph))) => {
                             self.pdf_dlg = None;
-                            let name = path
-                                .file_name()
-                                .map(|s| s.to_string_lossy().to_string())
-                                .unwrap_or_default();
+                            let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                             self.eng.st.msg(format!("PDF «{name}», pagina {page}: {:.1} x {:.1} mm. Indicare il punto di inserimento (angolo in basso a sinistra).", w, w * ph as f64 / pw.max(1) as f64));
                             self.eng.attach_pdf(&png.to_string_lossy(), pw, ph, w);
                         }
@@ -3281,28 +2615,13 @@ impl eframe::App for App {
         self.qat_window(ctx);
         self.alias_window(ctx);
         self.bars.editor_window(ctx, &mut self.eng);
-        panels::dimstyle_window(
-            ctx,
-            &mut self.show_dimstyle,
-            &mut self.ds_sel,
-            &mut self.eng,
-        );
+        panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
         crate::blockpanels::manager_window(ctx, &mut self.blk_mgr, &mut self.eng);
         crate::blockpanels::library_window(ctx, &mut self.blk_lib, &mut self.eng);
-        panels::textstyle_window(
-            ctx,
-            &mut self.show_textstyle,
-            &mut self.ts_sel,
-            &mut self.eng,
-        );
-        if let Some(p) =
-            panels::lisp_console(ctx, &mut self.show_lisp, &mut self.lisp_buf, &mut self.eng)
-        {
+        panels::textstyle_window(ctx, &mut self.show_textstyle, &mut self.ts_sel, &mut self.eng);
+        if let Some(p) = panels::lisp_console(ctx, &mut self.show_lisp, &mut self.lisp_buf, &mut self.eng) {
             if p {
-                if let Some(path) = rfd::FileDialog::new()
-                    .add_filter("AutoLISP", &["lsp", "LSP"])
-                    .pick_file()
-                {
+                if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).pick_file() {
                     if let Ok(t) = std::fs::read_to_string(&path) {
                         self.lisp_buf = t;
                     }
@@ -3310,60 +2629,35 @@ impl eframe::App for App {
             }
         }
         if let Some(t) = self.eng.st.alert.clone() {
-            egui::Window::new("GB-CAD - Messaggio")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(" ! ")
-                                .size(22.0)
-                                .strong()
-                                .color(Color32::from_rgb(240, 190, 60)),
-                        );
-                        ui.label(&t);
-                    });
-                    ui.vertical_centered(|ui| {
-                        if ui.button("   OK   ").clicked() {
-                            self.eng.st.alert = None;
-                        }
-                    });
+            egui::Window::new("GB-CAD - Messaggio").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(" ! ").size(22.0).strong().color(Color32::from_rgb(240, 190, 60)));
+                    ui.label(&t);
                 });
+                ui.vertical_centered(|ui| {
+                    if ui.button("   OK   ").clicked() {
+                        self.eng.st.alert = None;
+                    }
+                });
+            });
         }
-        let dropped: Vec<PathBuf> = ctx.input(|i| {
-            i.raw
-                .dropped_files
-                .iter()
-                .filter_map(|f| f.path.clone())
-                .collect()
-        });
+        let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for p in dropped {
-            let ext = p
-                .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             match ext.as_str() {
                 "lsp" => self.load_lisp(&p),
                 "dxf" | "dwg" => {
                     if !self.eng.st.modified {
                         self.load(p);
                     } else {
-                        self.eng
-                            .st
-                            .msg("Salvare il disegno prima di aprirne un altro.");
+                        self.eng.st.msg("Salvare il disegno prima di aprirne un altro.");
                     }
                 }
-                _ => self
-                    .eng
-                    .st
-                    .msg(format!("Tipo di file non gestito: {}", p.display())),
+                _ => self.eng.st.msg(format!("Tipo di file non gestito: {}", p.display())),
             }
         }
         if self.eng.want() == Want::Text && self.eng.st.text_default.is_some() {
-            let buf = self
-                .text_buf
-                .get_or_insert_with(|| self.eng.st.text_default.clone().unwrap_or_default());
+            let buf = self.text_buf.get_or_insert_with(|| self.eng.st.text_default.clone().unwrap_or_default());
             let mut b = buf.clone();
             let res = panels::text_editor(ctx, &mut b, &mut self.eng);
             self.text_buf = Some(b);
@@ -3383,29 +2677,25 @@ impl eframe::App for App {
         }
         if let Some(p) = self.confirm {
             let mut close = false;
-            egui::Window::new("GB-CAD")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .show(ctx, |ui| {
-                    ui.label("Salvare le modifiche al disegno?");
-                    ui.horizontal(|ui| {
-                        if ui.button("Sì").clicked() {
-                            close = true;
-                            if self.save(false) {
-                                self.do_pending(ctx, p);
-                            }
-                        }
-                        if ui.button("No").clicked() {
-                            close = true;
-                            self.eng.st.modified = false;
+            egui::Window::new("GB-CAD").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+                ui.label("Salvare le modifiche al disegno?");
+                ui.horizontal(|ui| {
+                    if ui.button("Sì").clicked() {
+                        close = true;
+                        if self.save(false) {
                             self.do_pending(ctx, p);
                         }
-                        if ui.button("Annulla").clicked() {
-                            close = true;
-                        }
-                    });
+                    }
+                    if ui.button("No").clicked() {
+                        close = true;
+                        self.eng.st.modified = false;
+                        self.do_pending(ctx, p);
+                    }
+                    if ui.button("Annulla").clicked() {
+                        close = true;
+                    }
                 });
+            });
             if close {
                 self.confirm = None;
             }

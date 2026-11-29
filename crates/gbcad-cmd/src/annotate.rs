@@ -19,9 +19,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 Step::Num(s("Larghezza delle colonne"), 30.0),
                 Step::Num(s("Altezza delle righe"), 8.0),
                 Step::Text(s("Titolo"), s("Titolo")),
-                Step::Point(s(
-                    "Specificare il punto di inserimento (angolo in alto a sinistra):",
-                )),
+                Step::Point(s("Specificare il punto di inserimento (angolo in alto a sinistra):")),
             ],
             |st, a| {
                 let nc = (a[0].num().round() as usize).clamp(1, 100);
@@ -32,14 +30,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 cells[0] = a[4].text().to_string();
                 let height = (rh * 0.45).min(st.doc.header.textsize.max(rh * 0.3));
                 st.checkpoint("Tabella");
-                let g = Geom::Table {
-                    p: a[5].pt(),
-                    cols: vec![cw; nc],
-                    rows: vec![rh; rows],
-                    cells,
-                    height,
-                    style: st.doc.current_text_style.clone(),
-                };
+                let g = Geom::Table { p: a[5].pt(), cols: vec![cw; nc], rows: vec![rh; rows], cells, height, style: st.doc.current_text_style.clone() };
                 st.add(g);
                 st.msg(format!("Tabella di {nc} colonne e {rows} righe (titolo, intestazione e {nr} righe di dati). Doppio clic su una cella o MODIFICATABELLA per scrivere."));
             },
@@ -51,64 +42,24 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 let nc = (a[0].num().round() as usize).clamp(1, 100) as f64;
                 let rows = (a[1].num().round() as usize).clamp(1, 1000) as f64 + 2.0;
                 let (w, h) = (nc * a[2].num().abs(), rows * a[3].num().abs());
-                vec![Geom::polyline(
-                    &[c, c + p2(w, 0.0), c + p2(w, -h), c + p2(0.0, -h)],
-                    true,
-                )]
+                vec![Geom::polyline(&[c, c + p2(w, 0.0), c + p2(w, -h), c + p2(0.0, -h)], true)]
             },
         ),
         "tableedit" => Box::<TableEdit>::default(),
-        "tableexport" => form(
-            "tableexport",
-            vec![Step::Pick("Selezionare la tabella da esportare:", |g| {
-                matches!(g, Geom::Table { .. })
-            })],
-            |st, a| {
-                let Some(Geom::Table { cols, cells, .. }) =
-                    st.doc.get(a[0].id()).map(|e| e.geom.clone())
-                else {
-                    return;
-                };
-                let q = |c: &str| {
-                    if c.contains([';', '"', '\n']) {
-                        format!("\"{}\"", c.replace('"', "\"\""))
-                    } else {
-                        c.to_string()
-                    }
-                };
-                let csv: String = cells
-                    .chunks(cols.len())
-                    .map(|r| r.iter().map(|c| q(c)).collect::<Vec<_>>().join(";") + "\n")
-                    .collect();
-                crate::tools::export(st, "tabella.csv", csv);
-            },
-        ),
+        "tableexport" => form("tableexport", vec![Step::Pick("Selezionare la tabella da esportare:", |g| matches!(g, Geom::Table { .. }))], |st, a| {
+            let Some(Geom::Table { cols, cells, .. }) = st.doc.get(a[0].id()).map(|e| e.geom.clone()) else { return };
+            let q = |c: &str| if c.contains([';', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.to_string() };
+            let csv: String = cells.chunks(cols.len()).map(|r| r.iter().map(|c| q(c)).collect::<Vec<_>>().join(";") + "\n").collect();
+            crate::tools::export(st, "tabella.csv", csv);
+        }),
         "revcloud" => Box::<RevCloud>::default(),
         "wipeout" => Box::<Wipeout>::default(),
-        "gradient" => Box::new(GradientCmd {
-            inner: crate::annot::make("hatch").unwrap(),
-            before: 0,
-        }),
+        "gradient" => Box::new(GradientCmd { inner: crate::annot::make("hatch").unwrap(), before: 0 }),
         "gradset" => form(
             "gradset",
             vec![
-                Step::Kw(
-                    s("Tipo di sfumatura"),
-                    vec![
-                        ("L", "Lineare"),
-                        ("C", "Cilindrica"),
-                        ("IC", "cIlindrica Inversa"),
-                        ("S", "Sferica"),
-                        ("IS", "sferica iNversa"),
-                        ("E", "Emisferica"),
-                        ("U", "cUrva"),
-                    ],
-                    "L",
-                ),
-                Step::Text(
-                    s("Secondo colore (numero 1-255 o R,G,B; vuoto = un colore che schiarisce)"),
-                    String::new(),
-                ),
+                Step::Kw(s("Tipo di sfumatura"), vec![("L", "Lineare"), ("C", "Cilindrica"), ("IC", "cIlindrica Inversa"), ("S", "Sferica"), ("IS", "sferica iNversa"), ("E", "Emisferica"), ("U", "cUrva")], "L"),
+                Step::Text(s("Secondo colore (numero 1-255 o R,G,B; vuoto = un colore che schiarisce)"), String::new()),
                 Step::Num(s("Angolo"), 0.0),
                 Step::Kw(s("Centrata"), vec![("S", "Sì"), ("N", "No")], "S"),
             ],
@@ -123,111 +74,55 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                     _ => "LINEAR",
                 };
                 let c2 = parse_rgb(a[1].text());
-                st.vars.grad = Gradient {
-                    name: name.into(),
-                    c2,
-                    angle: geom::rad(a[2].num()),
-                    centered: a[3].text() == "S",
-                    tint: 0.6,
-                };
-                st.msg(format!(
-                    "Sfumatura {name}{}, angolo {}°.",
-                    c2.map(|c| format!(" verso {},{},{}", c[0], c[1], c[2]))
-                        .unwrap_or_else(|| " a un colore".into()),
-                    fmt(a[2].num())
-                ));
+                st.vars.grad = Gradient { name: name.into(), c2, angle: geom::rad(a[2].num()), centered: a[3].text() == "S", tint: 0.6 };
+                st.msg(format!("Sfumatura {name}{}, angolo {}°.", c2.map(|c| format!(" verso {},{},{}", c[0], c[1], c[2])).unwrap_or_else(|| " a un colore".into()), fmt(a[2].num())));
             },
         ),
         "hatchedit" => Box::<HatchEdit>::default(),
-        "annoscale" => form(
-            "annoscale",
-            vec![Step::Text(
-                s("Scala di annotazione (es. 1:100)"),
-                String::new(),
-            )],
-            |st, a| {
-                let t = a[0].text().trim().to_string();
-                if t.is_empty() {
-                    st.msg(format!(
-                        "Scala di annotazione: {}",
-                        scale_label(st.doc.anno_scale)
-                    ));
-                    return;
+        "annoscale" => form("annoscale", vec![Step::Text(s("Scala di annotazione (es. 1:100)"), String::new())], |st, a| {
+            let t = a[0].text().trim().to_string();
+            if t.is_empty() {
+                st.msg(format!("Scala di annotazione: {}", scale_label(st.doc.anno_scale)));
+                return;
+            }
+            match parse_scale(&t) {
+                Some(v) => {
+                    st.checkpoint("Scala di annotazione");
+                    st.doc.anno_scale = v;
+                    let n = st.doc.model.iter().filter(|e| e.props.annotative).count();
+                    st.msg(format!("Scala di annotazione {} ({n} oggetti annotativi).", scale_label(v)));
                 }
-                match parse_scale(&t) {
-                    Some(v) => {
-                        st.checkpoint("Scala di annotazione");
-                        st.doc.anno_scale = v;
-                        let n = st.doc.model.iter().filter(|e| e.props.annotative).count();
-                        st.msg(format!(
-                            "Scala di annotazione {} ({n} oggetti annotativi).",
-                            scale_label(v)
-                        ));
-                    }
-                    None => {
-                        st.msg("Scala non valida: scrivere per esempio 1:100, 1:50 oppure 200.")
-                    }
-                }
-            },
-        ),
-        "annotative" => form(
-            "annotative",
-            vec![Step::Sel(
-                "Selezionare testi, quote, direttrici o tabelle:",
-                |g| {
-                    matches!(
-                        g,
-                        Geom::Text { .. }
-                            | Geom::MText { .. }
-                            | Geom::Dim { .. }
-                            | Geom::Leader { .. }
-                            | Geom::Table { .. }
-                    )
-                },
-            )],
-            |st, a| {
-                let ids = a[0].sel().to_vec();
-                let on = !ids
-                    .iter()
-                    .all(|i| st.doc.get(*i).is_some_and(|e| e.props.annotative));
-                let f = st.doc.anno_scale.max(1e-9);
-                st.checkpoint("Annotativo");
-                for id in &ids {
-                    let Some(e) = st.doc.get_mut(*id) else {
-                        continue;
-                    };
-                    // l'altezza passa da unità del disegno a millimetri di carta e viceversa: l'oggetto resta grande uguale
-                    let k = if on { 1.0 / f } else { f };
-                    if e.props.annotative != on {
-                        match &mut e.geom {
-                            Geom::Text { height, .. } | Geom::MText { height, .. } => *height *= k,
-                            Geom::Leader { height, arrow, .. } => {
-                                *height *= k;
-                                *arrow *= k;
-                            }
-                            Geom::Table {
-                                cols, rows, height, ..
-                            } => {
-                                cols.iter_mut().for_each(|c| *c *= k);
-                                rows.iter_mut().for_each(|r| *r *= k);
-                                *height *= k;
-                            }
-                            _ => {}
+                None => st.msg("Scala non valida: scrivere per esempio 1:100, 1:50 oppure 200."),
+            }
+        }),
+        "annotative" => form("annotative", vec![Step::Sel("Selezionare testi, quote, direttrici o tabelle:", |g| matches!(g, Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. }))], |st, a| {
+            let ids = a[0].sel().to_vec();
+            let on = !ids.iter().all(|i| st.doc.get(*i).is_some_and(|e| e.props.annotative));
+            let f = st.doc.anno_scale.max(1e-9);
+            st.checkpoint("Annotativo");
+            for id in &ids {
+                let Some(e) = st.doc.get_mut(*id) else { continue };
+                // l'altezza passa da unità del disegno a millimetri di carta e viceversa: l'oggetto resta grande uguale
+                let k = if on { 1.0 / f } else { f };
+                if e.props.annotative != on {
+                    match &mut e.geom {
+                        Geom::Text { height, .. } | Geom::MText { height, .. } => *height *= k,
+                        Geom::Leader { height, arrow, .. } => {
+                            *height *= k;
+                            *arrow *= k;
                         }
-                        e.props.annotative = on;
+                        Geom::Table { cols, rows, height, .. } => {
+                            cols.iter_mut().for_each(|c| *c *= k);
+                            rows.iter_mut().for_each(|r| *r *= k);
+                            *height *= k;
+                        }
+                        _ => {}
                     }
+                    e.props.annotative = on;
                 }
-                st.msg(if on {
-                    format!(
-                        "Resi annotativi {} oggetti: altezza in millimetri di carta, scala {}.",
-                        ids.len(),
-                        scale_label(f)
-                    )
-                } else {
-                    format!("Non più annotativi: {} oggetti.", ids.len())
-                });
-            },
-        ),
+            }
+            st.msg(if on { format!("Resi annotativi {} oggetti: altezza in millimetri di carta, scala {}.", ids.len(), scale_label(f)) } else { format!("Non più annotativi: {} oggetti.", ids.len()) });
+        }),
         _ => return None,
     })
 }
@@ -242,10 +137,7 @@ fn parse_rgb(t: &str) -> Option<[u8; 3]> {
         let v: Vec<u8> = parts.iter().filter_map(|x| x.parse::<u8>().ok()).collect();
         return (v.len() == 3).then(|| [v[0], v[1], v[2]]);
     }
-    t.parse::<u8>()
-        .ok()
-        .filter(|n| *n >= 1)
-        .map(gbcad_core::color::aci_rgb)
+    t.parse::<u8>().ok().filter(|n| *n >= 1).map(gbcad_core::color::aci_rgb)
 }
 
 /// "1:100" → 100, "2:1" → 0.5, "100" → 100.
@@ -278,14 +170,8 @@ impl MLeader {
     fn ask(&self, st: &mut State) {
         match self.pts.len() {
             0 => st.ask_pt("Specificare la posizione della punta della freccia:", None),
-            1 => st.ask_pt(
-                "Specificare la posizione dell'appoggio della direttrice:",
-                self.pts.last().copied(),
-            ),
-            _ => st.ask_pt(
-                "Specificare il punto successivo <Invio per il testo>:",
-                self.pts.last().copied(),
-            ),
+            1 => st.ask_pt("Specificare la posizione dell'appoggio della direttrice:", self.pts.last().copied()),
+            _ => st.ask_pt("Specificare il punto successivo <Invio per il testo>:", self.pts.last().copied()),
         }
     }
 }
@@ -308,13 +194,7 @@ impl Command for MLeader {
             st.text_default = None;
             st.checkpoint("Direttrice multipla");
             let h = st.doc.header.textsize.max(1e-6);
-            st.add(Geom::Leader {
-                pts: self.pts.clone(),
-                text: t.trim_end_matches('\n').replace('\n', "\\P"),
-                height: h,
-                style: st.doc.current_text_style.clone(),
-                arrow: h,
-            });
+            st.add(Geom::Leader { pts: self.pts.clone(), text: t.trim_end_matches('\n').replace('\n', "\\P"), height: h, style: st.doc.current_text_style.clone(), arrow: h });
             return Flow::Done;
         }
         match inp {
@@ -342,13 +222,7 @@ impl Command for MLeader {
         }
         let mut pts = self.pts.clone();
         pts.push(cursor);
-        annot::leader_parts(&Geom::Leader {
-            pts,
-            text: String::new(),
-            height: st.doc.header.textsize,
-            style: String::new(),
-            arrow: st.doc.header.textsize,
-        })
+        annot::leader_parts(&Geom::Leader { pts, text: String::new(), height: st.doc.header.textsize, style: String::new(), arrow: st.doc.header.textsize })
     }
 }
 
@@ -371,8 +245,7 @@ impl Command for TableEdit {
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match (inp, self.cur) {
             (Input::Pick(id, at), None) => {
-                let Some(g @ Geom::Table { cols, cells, .. }) = st.doc.get(id).map(|e| &e.geom)
-                else {
+                let Some(g @ Geom::Table { cols, cells, .. }) = st.doc.get(id).map(|e| &e.geom) else {
                     st.msg("L'oggetto non è una tabella.");
                     return Flow::Continue;
                 };
@@ -383,10 +256,7 @@ impl Command for TableEdit {
                 let k = r * cols.len() + c;
                 st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
                 self.cur = Some((id, k));
-                st.ask(
-                    Want::Text,
-                    &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1),
-                );
+                st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
                 Flow::Continue
             }
             (Input::Text(t), Some((id, k))) => {
@@ -398,19 +268,13 @@ impl Command for TableEdit {
                     }
                 }
                 self.cur = None;
-                st.ask(
-                    Want::Entity,
-                    "Selezionare un'altra cella <Invio per finire>:",
-                );
+                st.ask(Want::Entity, "Selezionare un'altra cella <Invio per finire>:");
                 Flow::Continue
             }
             (Input::Enter, Some(_)) => {
                 st.text_default = None;
                 self.cur = None;
-                st.ask(
-                    Want::Entity,
-                    "Selezionare un'altra cella <Invio per finire>:",
-                );
+                st.ask(Want::Entity, "Selezionare un'altra cella <Invio per finire>:");
                 Flow::Continue
             }
             (Input::Enter, None) => Flow::Done,
@@ -453,20 +317,12 @@ fn arc_len(st: &State) -> f64 {
 impl RevCloud {
     fn main(&self, st: &mut State) {
         st.ask_pt(&format!("Lunghezza arco {}. Specificare il primo angolo o [Lunghezza arco/Oggetto/Poligonale] <Oggetto>:", fmt(arc_len(st))), None);
-        st.kw(&[
-            ("L", "Lunghezza arco"),
-            ("O", "Oggetto"),
-            ("P", "Poligonale"),
-        ]);
+        st.kw(&[("L", "Lunghezza arco"), ("O", "Oggetto"), ("P", "Poligonale")]);
     }
     fn make(&self, st: &mut State, pts: &[P2], replace: Option<EntityId>) {
         let verts = annot::revcloud(pts, true, arc_len(st), false);
         st.checkpoint("Nuvola di revisione");
-        let g = Geom::Polyline {
-            verts,
-            closed: true,
-            width: 0.0,
-        };
+        let g = Geom::Polyline { verts, closed: true, width: 0.0 };
         match replace.and_then(|id| st.doc.get_mut(id)) {
             Some(e) => e.geom = g,
             None => {
@@ -490,10 +346,7 @@ impl Command for RevCloud {
             (RcMode::Main, Input::Keyword(k)) => match k.as_str() {
                 "L" => {
                     self.mode = RcMode::ArcLen;
-                    st.ask(
-                        Want::Value,
-                        &format!("Lunghezza dell'arco <{}>:", fmt(arc_len(st))),
-                    );
+                    st.ask(Want::Value, &format!("Lunghezza dell'arco <{}>:", fmt(arc_len(st))));
                 }
                 "P" => {
                     self.mode = RcMode::Poly(vec![]);
@@ -529,10 +382,7 @@ impl Command for RevCloud {
             (RcMode::Poly(v), Input::Point(p)) => {
                 v.push(p);
                 let last = *v.last().unwrap();
-                st.ask_pt(
-                    "Specificare il punto successivo <Invio per chiudere>:",
-                    Some(last),
-                );
+                st.ask_pt("Specificare il punto successivo <Invio per chiudere>:", Some(last));
             }
             (RcMode::Poly(v), Input::Enter) => {
                 let v = std::mem::take(v);
@@ -543,16 +393,8 @@ impl Command for RevCloud {
             }
             (RcMode::Object, Input::Pick(id, _)) => {
                 let pts: Option<Vec<P2>> = match st.doc.get(id).map(|e| &e.geom) {
-                    Some(Geom::Polyline {
-                        verts,
-                        closed: true,
-                        ..
-                    }) => Some(verts.iter().map(|v| v.p).collect()),
-                    Some(Geom::Circle { c, r }) => Some(
-                        (0..24)
-                            .map(|k| *c + P2::polar(*r, k as f64 * std::f64::consts::TAU / 24.0))
-                            .collect(),
-                    ),
+                    Some(Geom::Polyline { verts, closed: true, .. }) => Some(verts.iter().map(|v| v.p).collect()),
+                    Some(Geom::Circle { c, r }) => Some((0..24).map(|k| *c + P2::polar(*r, k as f64 * std::f64::consts::TAU / 24.0)).collect()),
                     _ => None,
                 };
                 match pts {
@@ -571,19 +413,11 @@ impl Command for RevCloud {
     fn preview(&self, st: &State, c: P2) -> Vec<Geom> {
         let al = arc_len(st);
         match &self.mode {
-            RcMode::Corner2(a) => vec![Geom::Polyline {
-                verts: annot::revcloud(&[*a, p2(c.x, a.y), c, p2(a.x, c.y)], true, al, false),
-                closed: true,
-                width: 0.0,
-            }],
+            RcMode::Corner2(a) => vec![Geom::Polyline { verts: annot::revcloud(&[*a, p2(c.x, a.y), c, p2(a.x, c.y)], true, al, false), closed: true, width: 0.0 }],
             RcMode::Poly(v) if !v.is_empty() => {
                 let mut v = v.clone();
                 v.push(c);
-                vec![Geom::Polyline {
-                    verts: annot::revcloud(&v, false, al, false),
-                    closed: false,
-                    width: 0.0,
-                }]
+                vec![Geom::Polyline { verts: annot::revcloud(&v, false, al, false), closed: false, width: 0.0 }]
             }
             _ => vec![],
         }
@@ -602,16 +436,10 @@ struct Wipeout {
 impl Wipeout {
     fn ask(&self, st: &mut State) {
         if self.pts.is_empty() {
-            st.ask_pt(
-                "Specificare il primo punto o [Cornici/Polilinea] <Polilinea>:",
-                None,
-            );
+            st.ask_pt("Specificare il primo punto o [Cornici/Polilinea] <Polilinea>:", None);
             st.kw(&[("C", "Cornici"), ("P", "Polilinea")]);
         } else {
-            st.ask_pt(
-                "Specificare il punto successivo <Invio per chiudere>:",
-                self.pts.last().copied(),
-            );
+            st.ask_pt("Specificare il punto successivo <Invio per chiudere>:", self.pts.last().copied());
         }
     }
 }
@@ -646,10 +474,7 @@ impl Command for Wipeout {
             (0, Input::Enter) => {
                 if self.pts.len() >= 3 {
                     st.checkpoint("Copertura");
-                    st.add(Geom::Wipeout {
-                        pts: std::mem::take(&mut self.pts),
-                        frame: st.vars.wipeout_frame,
-                    });
+                    st.add(Geom::Wipeout { pts: std::mem::take(&mut self.pts), frame: st.vars.wipeout_frame });
                 }
                 return Flow::Done;
             }
@@ -662,19 +487,12 @@ impl Command for Wipeout {
                         *frame = on;
                     }
                 }
-                st.msg(if on {
-                    "Cornici delle coperture visibili."
-                } else {
-                    "Cornici delle coperture nascoste."
-                });
+                st.msg(if on { "Cornici delle coperture visibili." } else { "Cornici delle coperture nascoste." });
                 return Flow::Done;
             }
             (1, Input::Enter) => return self.input(st, Input::Keyword("S".into())),
             (2, Input::Pick(id, _)) => {
-                if !matches!(
-                    st.doc.get(id).map(|e| &e.geom),
-                    Some(Geom::Polyline { closed: true, .. })
-                ) {
+                if !matches!(st.doc.get(id).map(|e| &e.geom), Some(Geom::Polyline { closed: true, .. })) {
                     st.msg("Serve una polilinea chiusa.");
                     return Flow::Continue;
                 }
@@ -687,15 +505,9 @@ impl Command for Wipeout {
             (3, inp @ (Input::Keyword(_) | Input::Enter)) => {
                 let del = matches!(&inp, Input::Keyword(k) if k == "S");
                 let Some(id) = self.pl else { return Flow::Done };
-                let Some(Geom::Polyline { verts, .. }) = st.doc.get(id).map(|e| e.geom.clone())
-                else {
-                    return Flow::Done;
-                };
+                let Some(Geom::Polyline { verts, .. }) = st.doc.get(id).map(|e| e.geom.clone()) else { return Flow::Done };
                 st.checkpoint("Copertura");
-                st.add(Geom::Wipeout {
-                    pts: verts.iter().map(|v| v.p).collect(),
-                    frame: st.vars.wipeout_frame,
-                });
+                st.add(Geom::Wipeout { pts: verts.iter().map(|v| v.p).collect(), frame: st.vars.wipeout_frame });
                 if del {
                     st.doc.remove(&[id]);
                 }
@@ -712,11 +524,7 @@ impl Command for Wipeout {
         let mut v = self.pts.clone();
         v.push(c);
         v.push(self.pts[0]);
-        vec![Geom::Polyline {
-            verts: v.into_iter().map(|p| Vertex { p, bulge: 0.0 }).collect(),
-            closed: false,
-            width: 0.0,
-        }]
+        vec![Geom::Polyline { verts: v.into_iter().map(|p| Vertex { p, bulge: 0.0 }).collect(), closed: false, width: 0.0 }]
     }
 }
 
@@ -734,13 +542,7 @@ impl GradientCmd {
         let mut n = 0;
         for e in st.doc.ents_mut() {
             if e.id > self.before {
-                if let Geom::Hatch {
-                    solid,
-                    pattern,
-                    grad,
-                    ..
-                } = &mut e.geom
-                {
+                if let Geom::Hatch { solid, pattern, grad, .. } = &mut e.geom {
                     *solid = true;
                     *pattern = "GRADIENT".into();
                     *grad = Some(g.clone());
@@ -749,10 +551,7 @@ impl GradientCmd {
             }
         }
         if n > 0 {
-            st.msg(format!(
-                "{n} riempimenti sfumati ({}). IMPOSTASFUMATURA per tipo, colori e angolo.",
-                g.name
-            ));
+            st.msg(format!("{n} riempimenti sfumati ({}). IMPOSTASFUMATURA per tipo, colori e angolo.", g.name));
         }
     }
 }
@@ -791,17 +590,8 @@ struct HatchEdit {
 
 impl HatchEdit {
     fn ask_opt(&self, st: &mut State) {
-        st.ask(
-            Want::Value,
-            "Opzione [Motivo/Scala/Angolo/Pieno/Sfumatura] <Motivo>:",
-        );
-        st.kw(&[
-            ("M", "Motivo"),
-            ("S", "Scala"),
-            ("A", "Angolo"),
-            ("P", "Pieno"),
-            ("F", "sFumatura"),
-        ]);
+        st.ask(Want::Value, "Opzione [Motivo/Scala/Angolo/Pieno/Sfumatura] <Motivo>:");
+        st.kw(&[("M", "Motivo"), ("S", "Scala"), ("A", "Angolo"), ("P", "Pieno"), ("F", "sFumatura")]);
     }
 }
 
@@ -810,11 +600,7 @@ impl Command for HatchEdit {
         "hatchedit"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        if let Some(&id) = st
-            .sel
-            .iter()
-            .find(|i| matches!(st.doc.get(**i).map(|e| &e.geom), Some(Geom::Hatch { .. })))
-        {
+        if let Some(&id) = st.sel.iter().find(|i| matches!(st.doc.get(**i).map(|e| &e.geom), Some(Geom::Hatch { .. }))) {
             st.sel.clear();
             return self.input(st, Input::Pick(id, P2::ZERO));
         }
@@ -823,24 +609,17 @@ impl Command for HatchEdit {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match (self.id, self.what.as_deref(), inp) {
-            (None, _, Input::Pick(id, _)) => match st.doc.get(id).map(|e| &e.geom) {
-                Some(Geom::Hatch {
-                    pattern,
-                    scale,
-                    angle,
-                    ..
-                }) => {
-                    let m = format!(
-                        "Tratteggio {pattern}, scala {}, angolo {}°.",
-                        fmt(*scale),
-                        fmt(geom::deg(*angle))
-                    );
-                    st.msg(m);
-                    self.id = Some(id);
-                    self.ask_opt(st);
+            (None, _, Input::Pick(id, _)) => {
+                match st.doc.get(id).map(|e| &e.geom) {
+                    Some(Geom::Hatch { pattern, scale, angle, .. }) => {
+                        let m = format!("Tratteggio {pattern}, scala {}, angolo {}°.", fmt(*scale), fmt(geom::deg(*angle)));
+                        st.msg(m);
+                        self.id = Some(id);
+                        self.ask_opt(st);
+                    }
+                    _ => st.msg("L'oggetto non è un tratteggio."),
                 }
-                _ => st.msg("L'oggetto non è un tratteggio."),
-            },
+            }
             (None, _, Input::Enter) => return Flow::Done,
             (Some(_), None, Input::Keyword(k)) => {
                 match k.as_str() {
@@ -873,16 +652,7 @@ impl Command for HatchEdit {
 impl HatchEdit {
     fn apply(&mut self, st: &mut State, what: &str, v: f64, t: &str) -> Flow {
         let Some(id) = self.id else { return Flow::Done };
-        let Some(Geom::Hatch {
-            loops,
-            pattern,
-            scale,
-            angle,
-            ..
-        }) = st.doc.get(id).map(|e| e.geom.clone())
-        else {
-            return Flow::Done;
-        };
+        let Some(Geom::Hatch { loops, pattern, scale, angle, .. }) = st.doc.get(id).map(|e| e.geom.clone()) else { return Flow::Done };
         let (mut pat, mut sc, mut an) = (pattern, scale, angle);
         let mut grad = None;
         match what {
@@ -904,16 +674,7 @@ impl HatchEdit {
             _ => return Flow::Continue,
         }
         let mut g = hatch::make_hatch(loops, &pat, sc, an);
-        if let (
-            Some(gr),
-            Geom::Hatch {
-                grad: gg,
-                solid,
-                pattern,
-                ..
-            },
-        ) = (grad, &mut g)
-        {
+        if let (Some(gr), Geom::Hatch { grad: gg, solid, pattern, .. }) = (grad, &mut g) {
             *gg = Some(gr);
             *solid = true;
             *pattern = "GRADIENT".into();

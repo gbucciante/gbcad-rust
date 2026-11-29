@@ -34,16 +34,8 @@ pub fn seg_param(a: P2, b: P2, bulge: f64, p: P2) -> f64 {
         }
         Some((arc, _)) => {
             let th = bulge_theta(bulge);
-            let da = if th > 0.0 {
-                norm_ang(arc.c.angle_to(p) - arc.c.angle_to(a))
-            } else {
-                norm_ang(arc.c.angle_to(a) - arc.c.angle_to(p))
-            };
-            let da = if da > th.abs() + (TAU - th.abs()) / 2.0 {
-                da - TAU
-            } else {
-                da
-            };
+            let da = if th > 0.0 { norm_ang(arc.c.angle_to(p) - arc.c.angle_to(a)) } else { norm_ang(arc.c.angle_to(a) - arc.c.angle_to(p)) };
+            let da = if da > th.abs() + (TAU - th.abs()) / 2.0 { da - TAU } else { da };
             da / th.abs()
         }
     }
@@ -67,19 +59,12 @@ pub fn poly_sub(verts: &[Vertex], closed: bool, s0: f64, s1: f64) -> Vec<Vertex>
         let seg_end = (i + 1) as f64;
         let t1 = if s1 < seg_end { s1 - i as f64 } else { 1.0 };
         let pa = seg_point(a, b, bu, t0);
-        let part = if bu.abs() > 1e-12 {
-            (bulge_theta(bu) * (t1 - t0) / 4.0).tan()
-        } else {
-            0.0
-        };
+        let part = if bu.abs() > 1e-12 { (bulge_theta(bu) * (t1 - t0) / 4.0).tan() } else { 0.0 };
         if t1 - t0 > 1e-12 {
             out.push(Vertex { p: pa, bulge: part });
         }
         if s1 <= seg_end + 1e-12 {
-            out.push(Vertex {
-                p: seg_point(a, b, bu, t1),
-                bulge: 0.0,
-            });
+            out.push(Vertex { p: seg_point(a, b, bu, t1), bulge: 0.0 });
             break;
         }
         i += 1;
@@ -159,69 +144,35 @@ pub fn trim(target: &Geom, cutters: &[Geom], pick: P2) -> Option<Vec<Geom>> {
     let tp = pick_param(target, pick)?;
     match target {
         Geom::Line { a, b } => {
-            let inner: Vec<f64> = ps
-                .into_iter()
-                .filter(|&s| s > 1e-9 && s < 1.0 - 1e-9)
-                .collect();
+            let inner: Vec<f64> = ps.into_iter().filter(|&s| s > 1e-9 && s < 1.0 - 1e-9).collect();
             if inner.is_empty() {
                 return None;
             }
-            let lo = inner
-                .iter()
-                .cloned()
-                .filter(|&s| s < tp)
-                .fold(0.0, f64::max);
-            let hi = inner
-                .iter()
-                .cloned()
-                .filter(|&s| s > tp)
-                .fold(1.0, f64::min);
+            let lo = inner.iter().cloned().filter(|&s| s < tp).fold(0.0, f64::max);
+            let hi = inner.iter().cloned().filter(|&s| s > tp).fold(1.0, f64::min);
             let mut out = vec![];
             if lo > 1e-9 {
-                out.push(Geom::Line {
-                    a: *a,
-                    b: a.lerp(*b, lo),
-                });
+                out.push(Geom::Line { a: *a, b: a.lerp(*b, lo) });
             }
             if hi < 1.0 - 1e-9 {
-                out.push(Geom::Line {
-                    a: a.lerp(*b, hi),
-                    b: *b,
-                });
+                out.push(Geom::Line { a: a.lerp(*b, hi), b: *b });
             }
             Some(out)
         }
         Geom::Arc { c, r, a0, a1 } => {
             let sw = sweep_ccw(*a0, *a1);
-            let inner: Vec<f64> = ps
-                .into_iter()
-                .filter(|&s| s > 1e-9 && s < sw - 1e-9)
-                .collect();
+            let inner: Vec<f64> = ps.into_iter().filter(|&s| s > 1e-9 && s < sw - 1e-9).collect();
             if inner.is_empty() {
                 return None;
             }
-            let lo = inner
-                .iter()
-                .cloned()
-                .filter(|&s| s < tp)
-                .fold(0.0, f64::max);
+            let lo = inner.iter().cloned().filter(|&s| s < tp).fold(0.0, f64::max);
             let hi = inner.iter().cloned().filter(|&s| s > tp).fold(sw, f64::min);
             let mut out = vec![];
             if lo > 1e-9 {
-                out.push(Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: *a0,
-                    a1: a0 + lo,
-                });
+                out.push(Geom::Arc { c: *c, r: *r, a0: *a0, a1: a0 + lo });
             }
             if hi < sw - 1e-9 {
-                out.push(Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: a0 + hi,
-                    a1: *a1,
-                });
+                out.push(Geom::Arc { c: *c, r: *r, a0: a0 + hi, a1: *a1 });
             }
             Some(out)
         }
@@ -230,90 +181,36 @@ pub fn trim(target: &Geom, cutters: &[Geom], pick: P2) -> Option<Vec<Geom>> {
                 return None;
             }
             // vicini angolari del punto cliccato
-            let lo = ps
-                .iter()
-                .cloned()
-                .filter(|&s| s < tp)
-                .fold(f64::NAN, f64::max);
+            let lo = ps.iter().cloned().filter(|&s| s < tp).fold(f64::NAN, f64::max);
             let lo = if lo.is_nan() { *ps.last().unwrap() } else { lo };
-            let hi = ps
-                .iter()
-                .cloned()
-                .filter(|&s| s > tp)
-                .fold(f64::NAN, f64::min);
+            let hi = ps.iter().cloned().filter(|&s| s > tp).fold(f64::NAN, f64::min);
             let hi = if hi.is_nan() { ps[0] } else { hi };
-            Some(vec![Geom::Arc {
-                c: *c,
-                r: *r,
-                a0: hi,
-                a1: lo,
-            }])
+            Some(vec![Geom::Arc { c: *c, r: *r, a0: hi, a1: lo }])
         }
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => {
+        Geom::Polyline { verts, closed, width } => {
             let n = Geom::poly_segments(verts, *closed).len() as f64;
-            let inner: Vec<f64> = ps
-                .into_iter()
-                .filter(|&s| {
-                    if *closed {
-                        true
-                    } else {
-                        s > 1e-9 && s < n - 1e-9
-                    }
-                })
-                .collect();
+            let inner: Vec<f64> = ps.into_iter().filter(|&s| if *closed { true } else { s > 1e-9 && s < n - 1e-9 }).collect();
             if inner.is_empty() || (*closed && inner.len() < 2) {
                 return None;
             }
             if !*closed {
-                let lo = inner
-                    .iter()
-                    .cloned()
-                    .filter(|&s| s < tp)
-                    .fold(0.0, f64::max);
+                let lo = inner.iter().cloned().filter(|&s| s < tp).fold(0.0, f64::max);
                 let hi = inner.iter().cloned().filter(|&s| s > tp).fold(n, f64::min);
                 let mut out = vec![];
                 if lo > 1e-9 {
-                    out.push(Geom::Polyline {
-                        verts: poly_sub(verts, false, 0.0, lo),
-                        closed: false,
-                        width: *width,
-                    });
+                    out.push(Geom::Polyline { verts: poly_sub(verts, false, 0.0, lo), closed: false, width: *width });
                 }
                 if hi < n - 1e-9 {
-                    out.push(Geom::Polyline {
-                        verts: poly_sub(verts, false, hi, n),
-                        closed: false,
-                        width: *width,
-                    });
+                    out.push(Geom::Polyline { verts: poly_sub(verts, false, hi, n), closed: false, width: *width });
                 }
                 Some(out)
             } else {
-                let lo = inner
-                    .iter()
-                    .cloned()
-                    .filter(|&s| s < tp)
-                    .fold(f64::NAN, f64::max);
-                let lo = if lo.is_nan() {
-                    *inner.last().unwrap()
-                } else {
-                    lo
-                };
-                let hi = inner
-                    .iter()
-                    .cloned()
-                    .filter(|&s| s > tp)
-                    .fold(f64::NAN, f64::min);
+                let lo = inner.iter().cloned().filter(|&s| s < tp).fold(f64::NAN, f64::max);
+                let lo = if lo.is_nan() { *inner.last().unwrap() } else { lo };
+                let hi = inner.iter().cloned().filter(|&s| s > tp).fold(f64::NAN, f64::min);
                 let hi = if hi.is_nan() { inner[0] } else { hi };
                 let end = if lo > hi { lo } else { lo + n };
-                Some(vec![Geom::Polyline {
-                    verts: poly_sub(verts, true, hi, end),
-                    closed: false,
-                    width: *width,
-                }])
+                Some(vec![Geom::Polyline { verts: poly_sub(verts, true, hi, end), closed: false, width: *width }])
             }
         }
         _ => None,
@@ -333,37 +230,19 @@ pub fn extend(target: &Geom, bounds: &[Geom], pick: P2) -> Option<Geom> {
                 for p in intersect::prim_prim(&me, bp, true, false) {
                     let t = seg_param(*a, *b, 0.0, p);
                     let ok = if near_b { t > 1.0 + 1e-9 } else { t < -1e-9 };
-                    if ok
-                        && best
-                            .map(|bt| if near_b { t < bt } else { t > bt })
-                            .unwrap_or(true)
-                    {
+                    if ok && best.map(|bt| if near_b { t < bt } else { t > bt }).unwrap_or(true) {
                         best = Some(t);
                     }
                 }
             }
             let t = best?;
             let p = a.lerp(*b, t);
-            Some(if near_b {
-                Geom::Line { a: *a, b: p }
-            } else {
-                Geom::Line { a: p, b: *b }
-            })
+            Some(if near_b { Geom::Line { a: *a, b: p } } else { Geom::Line { a: p, b: *b } })
         }
         Geom::Arc { c, r, a0, a1 } => {
-            let arc = ArcGeom {
-                c: *c,
-                r: *r,
-                a0: *a0,
-                a1: *a1,
-            };
+            let arc = ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 };
             let near_end = pick.dist(arc.end()) < pick.dist(arc.start());
-            let me = Prim::Arc(ArcGeom {
-                c: *c,
-                r: *r,
-                a0: 0.0,
-                a1: TAU,
-            });
+            let me = Prim::Arc(ArcGeom { c: *c, r: *r, a0: 0.0, a1: TAU });
             let mut best: Option<f64> = None;
             for bp in &bprims {
                 for p in intersect::prim_prim(&me, bp, false, false) {
@@ -371,61 +250,28 @@ pub fn extend(target: &Geom, bounds: &[Geom], pick: P2) -> Option<Geom> {
                     if arc.contains_angle(ang) {
                         continue;
                     }
-                    let d = if near_end {
-                        norm_ang(ang - a1)
-                    } else {
-                        norm_ang(a0 - ang)
-                    };
+                    let d = if near_end { norm_ang(ang - a1) } else { norm_ang(a0 - ang) };
                     if best.map(|bd| d < bd).unwrap_or(true) {
                         best = Some(d);
                     }
                 }
             }
             let d = best?;
-            Some(if near_end {
-                Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: *a0,
-                    a1: a1 + d,
-                }
-            } else {
-                Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: a0 - d,
-                    a1: *a1,
-                }
-            })
+            Some(if near_end { Geom::Arc { c: *c, r: *r, a0: *a0, a1: a1 + d } } else { Geom::Arc { c: *c, r: *r, a0: a0 - d, a1: *a1 } })
         }
-        Geom::Polyline {
-            verts,
-            closed: false,
-            width,
-        } if verts.len() >= 2 => {
+        Geom::Polyline { verts, closed: false, width } if verts.len() >= 2 => {
             let n = verts.len();
             let near_end = pick.dist(verts[n - 1].p) < pick.dist(verts[0].p);
             let (i, j) = if near_end { (n - 2, n - 1) } else { (1, 0) };
-            let seg_bulge = if near_end {
-                verts[n - 2].bulge
-            } else {
-                verts[0].bulge
-            };
+            let seg_bulge = if near_end { verts[n - 2].bulge } else { verts[0].bulge };
             if seg_bulge.abs() > 1e-12 {
                 return None;
             }
-            let ln = Geom::Line {
-                a: verts[i].p,
-                b: verts[j].p,
-            };
+            let ln = Geom::Line { a: verts[i].p, b: verts[j].p };
             if let Some(Geom::Line { b, .. }) = extend(&ln, bounds, verts[j].p) {
                 let mut v = verts.clone();
                 v[j].p = b;
-                return Some(Geom::Polyline {
-                    verts: v,
-                    closed: false,
-                    width: *width,
-                });
+                return Some(Geom::Polyline { verts: v, closed: false, width: *width });
             }
             None
         }
@@ -441,39 +287,17 @@ pub fn offset(g: &Geom, dist: f64, side: P2) -> Option<Geom> {
         Geom::Line { a, b } => {
             let n = (*b - *a).perp().norm();
             let s = if (side - *a).dot(n) >= 0.0 { 1.0 } else { -1.0 };
-            Some(Geom::Line {
-                a: *a + n * (s * dist),
-                b: *b + n * (s * dist),
-            })
+            Some(Geom::Line { a: *a + n * (s * dist), b: *b + n * (s * dist) })
         }
         Geom::Circle { c, r } => {
-            let r2 = if side.dist(*c) > *r {
-                r + dist
-            } else {
-                r - dist
-            };
+            let r2 = if side.dist(*c) > *r { r + dist } else { r - dist };
             (r2 > 1e-12).then(|| Geom::Circle { c: *c, r: r2 })
         }
         Geom::Arc { c, r, a0, a1 } => {
-            let r2 = if side.dist(*c) > *r {
-                r + dist
-            } else {
-                r - dist
-            };
-            (r2 > 1e-12).then(|| Geom::Arc {
-                c: *c,
-                r: r2,
-                a0: *a0,
-                a1: *a1,
-            })
+            let r2 = if side.dist(*c) > *r { r + dist } else { r - dist };
+            (r2 > 1e-12).then(|| Geom::Arc { c: *c, r: r2, a0: *a0, a1: *a1 })
         }
-        Geom::Ellipse {
-            c,
-            major,
-            ratio,
-            t0,
-            t1,
-        } => {
+        Geom::Ellipse { c, major, ratio, t0, t1 } => {
             // approssimazione: ellisse omotetica (esatta solo per i cerchi)
             let ml = major.len();
             let inside = {
@@ -483,19 +307,9 @@ pub fn offset(g: &Geom, dist: f64, side: P2) -> Option<Geom> {
             let d = if inside { -dist } else { dist };
             let nm = ml + d;
             let nmin = ml * ratio + d;
-            (nm > 0.0 && nmin > 0.0).then(|| Geom::Ellipse {
-                c: *c,
-                major: major.norm() * nm,
-                ratio: nmin / nm,
-                t0: *t0,
-                t1: *t1,
-            })
+            (nm > 0.0 && nmin > 0.0).then(|| Geom::Ellipse { c: *c, major: major.norm() * nm, ratio: nmin / nm, t0: *t0, t1: *t1 })
         }
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => offset_poly(verts, *closed, *width, dist, side),
+        Geom::Polyline { verts, closed, width } => offset_poly(verts, *closed, *width, dist, side),
         _ => None,
     }
 }
@@ -506,11 +320,7 @@ fn offset_poly(verts: &[Vertex], closed: bool, width: f64, dist: f64, side: P2) 
         return None;
     }
     // lato: dal segmento più vicino
-    let g = Geom::Polyline {
-        verts: verts.to_vec(),
-        closed,
-        width,
-    };
+    let g = Geom::Polyline { verts: verts.to_vec(), closed, width };
     let pr = intersect::prims(&g);
     let (mut bi, mut bd) = (0, f64::INFINITY);
     for (i, p) in pr.iter().enumerate() {
@@ -572,24 +382,13 @@ fn offset_poly(verts: &[Vertex], closed: bool, width: f64, dist: f64, side: P2) 
     };
     let mut nv: Vec<Vertex> = Vec::new();
     for i in 0..m {
-        let p = if i == 0 && !closed {
-            off[0].0
-        } else {
-            joint((i + m - 1) % m, i)
-        };
+        let p = if i == 0 && !closed { off[0].0 } else { joint((i + m - 1) % m, i) };
         nv.push(Vertex { p, bulge: off[i].2 });
     }
     if !closed {
-        nv.push(Vertex {
-            p: off[m - 1].1,
-            bulge: 0.0,
-        });
+        nv.push(Vertex { p: off[m - 1].1, bulge: 0.0 });
     }
-    Some(Geom::Polyline {
-        verts: nv,
-        closed,
-        width,
-    })
+    Some(Geom::Polyline { verts: nv, closed, width })
 }
 
 /* ---------- RACCORDO e CIMATURA (fra due linee) ---------- */
@@ -607,34 +406,16 @@ fn corner_dirs(a: (P2, P2), pa: P2, b: (P2, P2), pb: P2) -> Option<(P2, P2, P2, 
     let u1 = if (pa - p).dot(d1) >= 0.0 { d1 } else { -d1 };
     let u2 = if (pb - p).dot(d2) >= 0.0 { d2 } else { -d2 };
     // estremi che restano (quelli dalla parte cliccata)
-    let k1 = if (a.0 - p).dot(u1) > (a.1 - p).dot(u1) {
-        a.0
-    } else {
-        a.1
-    };
-    let k2 = if (b.0 - p).dot(u2) > (b.1 - p).dot(u2) {
-        b.0
-    } else {
-        b.1
-    };
+    let k1 = if (a.0 - p).dot(u1) > (a.1 - p).dot(u1) { a.0 } else { a.1 };
+    let k2 = if (b.0 - p).dot(u2) > (b.1 - p).dot(u2) { b.0 } else { b.1 };
     Some((p, u1, u2, k1, k2))
 }
 
 /// RACCORDO fra due linee (raggio 0 = spigolo vivo).
-pub fn fillet_lines(
-    a: (P2, P2),
-    pick_a: P2,
-    b: (P2, P2),
-    pick_b: P2,
-    r: f64,
-) -> Option<CornerResult> {
+pub fn fillet_lines(a: (P2, P2), pick_a: P2, b: (P2, P2), pick_b: P2, r: f64) -> Option<CornerResult> {
     let (p, u1, u2, k1, k2) = corner_dirs(a, pick_a, b, pick_b)?;
     if r <= 1e-12 {
-        return Some(CornerResult {
-            first: Geom::Line { a: k1, b: p },
-            second: Geom::Line { a: k2, b: p },
-            join: None,
-        });
+        return Some(CornerResult { first: Geom::Line { a: k1, b: p }, second: Geom::Line { a: k2, b: p }, join: None });
     }
     let ang = u1.dot(u2).clamp(-1.0, 1.0).acos();
     if ang < 1e-9 || (PI - ang) < 1e-9 {
@@ -650,58 +431,30 @@ pub fn fillet_lines(
     if sweep_ccw(a0, a1) > PI {
         std::mem::swap(&mut a0, &mut a1);
     }
-    Some(CornerResult {
-        first: Geom::Line { a: k1, b: t1 },
-        second: Geom::Line { a: k2, b: t2 },
-        join: Some(Geom::Arc { c, r, a0, a1 }),
-    })
+    Some(CornerResult { first: Geom::Line { a: k1, b: t1 }, second: Geom::Line { a: k2, b: t2 }, join: Some(Geom::Arc { c, r, a0, a1 }) })
 }
 
 /// CIMATURA fra due linee con le due distanze.
-pub fn chamfer_lines(
-    a: (P2, P2),
-    pick_a: P2,
-    b: (P2, P2),
-    pick_b: P2,
-    d1: f64,
-    d2: f64,
-) -> Option<CornerResult> {
+pub fn chamfer_lines(a: (P2, P2), pick_a: P2, b: (P2, P2), pick_b: P2, d1: f64, d2: f64) -> Option<CornerResult> {
     let (p, u1, u2, k1, k2) = corner_dirs(a, pick_a, b, pick_b)?;
     let t1 = p + u1 * d1;
     let t2 = p + u2 * d2;
-    let join = if t1.dist(t2) > 1e-12 {
-        Some(Geom::Line { a: t1, b: t2 })
-    } else {
-        None
-    };
-    Some(CornerResult {
-        first: Geom::Line { a: k1, b: t1 },
-        second: Geom::Line { a: k2, b: t2 },
-        join,
-    })
+    let join = if t1.dist(t2) > 1e-12 { Some(Geom::Line { a: t1, b: t2 }) } else { None };
+    Some(CornerResult { first: Geom::Line { a: k1, b: t1 }, second: Geom::Line { a: k2, b: t2 }, join })
 }
 
 /* ---------- ESPLODI ---------- */
 
 /// Le parti di un'entità esplosa (None se non si esplode).
 pub fn explode(doc: &Document, e: &Entity) -> Option<Vec<Entity>> {
-    let mk = |g: Geom| Entity {
-        id: 0,
-        props: e.props.clone(),
-        geom: g,
-    };
+    let mk = |g: Geom| Entity { id: 0, props: e.props.clone(), geom: g };
     match &e.geom {
         Geom::Polyline { verts, closed, .. } => Some(
             Geom::poly_segments(verts, *closed)
                 .into_iter()
                 .filter(|(a, b, _)| a.dist(*b) > 1e-12)
                 .map(|(a, b, bu)| match bulge_arc(a, b, bu) {
-                    Some((arc, _)) => mk(Geom::Arc {
-                        c: arc.c,
-                        r: arc.r,
-                        a0: arc.a0,
-                        a1: arc.a1,
-                    }),
+                    Some((arc, _)) => mk(Geom::Arc { c: arc.c, r: arc.r, a0: arc.a0, a1: arc.a1 }),
                     None => mk(Geom::Line { a, b }),
                 })
                 .collect(),
@@ -719,69 +472,28 @@ pub fn explode(doc: &Document, e: &Entity) -> Option<Vec<Entity>> {
             Some(v)
         }
         Geom::Dim { .. } => Some(doc.dim_parts(&e.geom).into_iter().map(mk).collect()),
-        Geom::Leader { .. } | Geom::Table { .. } => {
-            Some(crate::annot::parts(&e.geom).into_iter().map(mk).collect())
-        }
-        Geom::Wipeout { pts, .. } => Some(vec![mk(Geom::Polyline {
-            verts: pts.iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect(),
-            closed: true,
-            width: 0.0,
-        })]),
+        Geom::Leader { .. } | Geom::Table { .. } => Some(crate::annot::parts(&e.geom).into_iter().map(mk).collect()),
+        Geom::Wipeout { pts, .. } => Some(vec![mk(Geom::Polyline { verts: pts.iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect(), closed: true, width: 0.0 })]),
         Geom::Region { loops } => Some(
             loops
                 .iter()
                 .flat_map(|l| Geom::poly_segments(l, true))
-                .map(|(a, b, bulge)| {
-                    mk(match bulge_arc(a, b, bulge) {
-                        Some((arc, _)) => Geom::Arc {
-                            c: arc.c,
-                            r: arc.r,
-                            a0: arc.a0,
-                            a1: arc.a1,
-                        },
-                        None => Geom::Line { a, b },
-                    })
-                })
+                .map(|(a, b, bulge)| mk(match bulge_arc(a, b, bulge) {
+                    Some((arc, _)) => Geom::Arc { c: arc.c, r: arc.r, a0: arc.a0, a1: arc.a1 },
+                    None => Geom::Line { a, b },
+                }))
                 .collect(),
         ),
-        Geom::Hatch {
-            loops,
-            solid,
-            lines,
-            ..
-        } => {
+        Geom::Hatch { loops, solid, lines, .. } => {
             // come AutoCAD: le linee del motivo; un pieno diventa i suoi contorni
             let polys = crate::hatch::loop_polys(loops, 0.01);
-            let segs = if *solid {
-                None
-            } else {
-                crate::hatch::hatch_segments(&polys, lines, 0.05, 20_000)
-            };
+            let segs = if *solid { None } else { crate::hatch::hatch_segments(&polys, lines, 0.05, 20_000) };
             Some(match segs {
-                Some(s) => s
-                    .into_iter()
-                    .map(|(a, b)| mk(Geom::Line { a, b }))
-                    .collect(),
-                None => loops
-                    .iter()
-                    .map(|l| {
-                        mk(Geom::Polyline {
-                            verts: l.clone(),
-                            closed: true,
-                            width: 0.0,
-                        })
-                    })
-                    .collect(),
+                Some(s) => s.into_iter().map(|(a, b)| mk(Geom::Line { a, b })).collect(),
+                None => loops.iter().map(|l| mk(Geom::Polyline { verts: l.clone(), closed: true, width: 0.0 })).collect(),
             })
         }
-        Geom::MText {
-            p,
-            height,
-            rot,
-            value,
-            style,
-            ..
-        } => {
+        Geom::MText { p, height, rot, value, style, .. } => {
             let ux = P2::polar(1.0, *rot);
             let uy = ux.perp();
             Some(
@@ -791,10 +503,7 @@ pub fn explode(doc: &Document, e: &Entity) -> Option<Vec<Entity>> {
                     .map(|(i, l)| {
                         let q = *p - uy * (height * (1.0 + 1.66 * i as f64));
                         let mut t = Geom::text(q, *height, l);
-                        if let Geom::Text {
-                            rot: r, style: s, ..
-                        } = &mut t
-                        {
+                        if let Geom::Text { rot: r, style: s, .. } = &mut t {
                             *r = *rot;
                             *s = style.clone();
                         }
@@ -823,23 +532,10 @@ pub fn array_rect(g: &Geom, rows: usize, cols: usize, dy: f64, dx: f64) -> Vec<G
 }
 
 /// Serie polare: `count` elementi totali (compreso l'originale) su `fill` radianti.
-pub fn array_polar(
-    g: &Geom,
-    center: P2,
-    count: usize,
-    fill: f64,
-    rotate_items: bool,
-    base: P2,
-) -> Vec<Geom> {
+pub fn array_polar(g: &Geom, center: P2, count: usize, fill: f64, rotate_items: bool, base: P2) -> Vec<Geom> {
     let n = count.max(1);
     let full = (fill.abs() - TAU).abs() < 1e-9;
-    let step = if full {
-        fill / n as f64
-    } else if n > 1 {
-        fill / (n - 1) as f64
-    } else {
-        0.0
-    };
+    let step = if full { fill / n as f64 } else if n > 1 { fill / (n - 1) as f64 } else { 0.0 };
     (1..n)
         .map(|i| {
             let a = step * i as f64;
@@ -863,16 +559,10 @@ pub fn break_between(g: &Geom, p1: P2, p2: P2) -> Option<Vec<Geom>> {
         Geom::Line { a, b } => {
             let mut out = vec![];
             if lo > 1e-9 {
-                out.push(Geom::Line {
-                    a: *a,
-                    b: a.lerp(*b, lo),
-                });
+                out.push(Geom::Line { a: *a, b: a.lerp(*b, lo) });
             }
             if hi < 1.0 - 1e-9 {
-                out.push(Geom::Line {
-                    a: a.lerp(*b, hi),
-                    b: *b,
-                });
+                out.push(Geom::Line { a: a.lerp(*b, hi), b: *b });
             }
             Some(out)
         }
@@ -880,50 +570,23 @@ pub fn break_between(g: &Geom, p1: P2, p2: P2) -> Option<Vec<Geom>> {
             let sw = sweep_ccw(*a0, *a1);
             let mut out = vec![];
             if lo > 1e-9 {
-                out.push(Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: *a0,
-                    a1: a0 + lo,
-                });
+                out.push(Geom::Arc { c: *c, r: *r, a0: *a0, a1: a0 + lo });
             }
             if hi < sw - 1e-9 {
-                out.push(Geom::Arc {
-                    c: *c,
-                    r: *r,
-                    a0: a0 + hi,
-                    a1: *a1,
-                });
+                out.push(Geom::Arc { c: *c, r: *r, a0: a0 + hi, a1: *a1 });
             }
             Some(out)
         }
         // come AutoCAD: sul cerchio si toglie la parte antioraria dal primo al secondo punto
-        Geom::Circle { c, r } => Some(vec![Geom::Arc {
-            c: *c,
-            r: *r,
-            a0: s2,
-            a1: s1,
-        }]),
-        Geom::Polyline {
-            verts,
-            closed: false,
-            width,
-        } => {
+        Geom::Circle { c, r } => Some(vec![Geom::Arc { c: *c, r: *r, a0: s2, a1: s1 }]),
+        Geom::Polyline { verts, closed: false, width } => {
             let n = (verts.len() - 1) as f64;
             let mut out = vec![];
             if lo > 1e-9 {
-                out.push(Geom::Polyline {
-                    verts: poly_sub(verts, false, 0.0, lo),
-                    closed: false,
-                    width: *width,
-                });
+                out.push(Geom::Polyline { verts: poly_sub(verts, false, 0.0, lo), closed: false, width: *width });
             }
             if hi < n - 1e-9 {
-                out.push(Geom::Polyline {
-                    verts: poly_sub(verts, false, hi, n),
-                    closed: false,
-                    width: *width,
-                });
+                out.push(Geom::Polyline { verts: poly_sub(verts, false, hi, n), closed: false, width: *width });
             }
             Some(out)
         }
@@ -937,29 +600,11 @@ mod tests {
 
     #[test]
     fn trim_line_middle() {
-        let t = Geom::Line {
-            a: p2(0.0, 0.0),
-            b: p2(10.0, 0.0),
-        };
-        let cut = vec![
-            Geom::Line {
-                a: p2(3.0, -1.0),
-                b: p2(3.0, 1.0),
-            },
-            Geom::Line {
-                a: p2(7.0, -1.0),
-                b: p2(7.0, 1.0),
-            },
-        ];
+        let t = Geom::Line { a: p2(0.0, 0.0), b: p2(10.0, 0.0) };
+        let cut = vec![Geom::Line { a: p2(3.0, -1.0), b: p2(3.0, 1.0) }, Geom::Line { a: p2(7.0, -1.0), b: p2(7.0, 1.0) }];
         let r = trim(&t, &cut, p2(5.0, 0.0)).unwrap();
         assert_eq!(r.len(), 2);
-        assert_eq!(
-            r[0],
-            Geom::Line {
-                a: p2(0.0, 0.0),
-                b: p2(3.0, 0.0)
-            }
-        );
+        assert_eq!(r[0], Geom::Line { a: p2(0.0, 0.0), b: p2(3.0, 0.0) });
         let r = trim(&t, &cut, p2(9.0, 0.0)).unwrap();
         assert_eq!(r.len(), 1);
         if let Geom::Line { b, .. } = r[0] {
@@ -969,14 +614,8 @@ mod tests {
 
     #[test]
     fn trim_circle() {
-        let c = Geom::Circle {
-            c: p2(0.0, 0.0),
-            r: 5.0,
-        };
-        let cut = vec![Geom::Line {
-            a: p2(-10.0, 0.0),
-            b: p2(10.0, 0.0),
-        }];
+        let c = Geom::Circle { c: p2(0.0, 0.0), r: 5.0 };
+        let cut = vec![Geom::Line { a: p2(-10.0, 0.0), b: p2(10.0, 0.0) }];
         let r = trim(&c, &cut, p2(0.0, 5.0)).unwrap();
         // tolta la metà superiore: resta l'arco da π a 2π
         if let Geom::Arc { a0, a1, .. } = r[0] {
@@ -989,37 +628,16 @@ mod tests {
 
     #[test]
     fn extend_line() {
-        let t = Geom::Line {
-            a: p2(0.0, 0.0),
-            b: p2(5.0, 0.0),
-        };
-        let bnd = vec![Geom::Line {
-            a: p2(8.0, -1.0),
-            b: p2(8.0, 1.0),
-        }];
+        let t = Geom::Line { a: p2(0.0, 0.0), b: p2(5.0, 0.0) };
+        let bnd = vec![Geom::Line { a: p2(8.0, -1.0), b: p2(8.0, 1.0) }];
         let r = extend(&t, &bnd, p2(4.0, 0.0)).unwrap();
-        assert_eq!(
-            r,
-            Geom::Line {
-                a: p2(0.0, 0.0),
-                b: p2(8.0, 0.0)
-            }
-        );
+        assert_eq!(r, Geom::Line { a: p2(0.0, 0.0), b: p2(8.0, 0.0) });
     }
 
     #[test]
     fn fillet_square_corner() {
-        let r = fillet_lines(
-            (p2(0.0, 0.0), p2(10.0, 0.0)),
-            p2(5.0, 0.0),
-            (p2(0.0, 0.0), p2(0.0, 10.0)),
-            p2(0.0, 5.0),
-            2.0,
-        )
-        .unwrap();
-        let Geom::Line { a, b } = r.first else {
-            panic!()
-        };
+        let r = fillet_lines((p2(0.0, 0.0), p2(10.0, 0.0)), p2(5.0, 0.0), (p2(0.0, 0.0), p2(0.0, 10.0)), p2(0.0, 5.0), 2.0).unwrap();
+        let Geom::Line { a, b } = r.first else { panic!() };
         assert!(a.approx_eq(p2(10.0, 0.0), 1e-9) && b.approx_eq(p2(2.0, 0.0), 1e-9));
         if let Some(Geom::Arc { c, r, .. }) = r.join {
             assert!(c.approx_eq(p2(2.0, 2.0), 1e-9));
@@ -1031,10 +649,7 @@ mod tests {
 
     #[test]
     fn offset_rect() {
-        let g = Geom::polyline(
-            &[p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 5.0), p2(0.0, 5.0)],
-            true,
-        );
+        let g = Geom::polyline(&[p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 5.0), p2(0.0, 5.0)], true);
         let o = offset(&g, 1.0, p2(20.0, 20.0)).unwrap();
         assert!((o.area().unwrap() - 12.0 * 7.0).abs() < 1e-9);
         let i = offset(&g, 1.0, p2(5.0, 2.5)).unwrap();
@@ -1044,20 +659,7 @@ mod tests {
     #[test]
     fn poly_area_with_arc() {
         // cerchio fatto da due semicerchi di bulge 1
-        let g = Geom::Polyline {
-            verts: vec![
-                Vertex {
-                    p: p2(0.0, 0.0),
-                    bulge: 1.0,
-                },
-                Vertex {
-                    p: p2(2.0, 0.0),
-                    bulge: 1.0,
-                },
-            ],
-            closed: true,
-            width: 0.0,
-        };
+        let g = Geom::Polyline { verts: vec![Vertex { p: p2(0.0, 0.0), bulge: 1.0 }, Vertex { p: p2(2.0, 0.0), bulge: 1.0 }], closed: true, width: 0.0 };
         assert!((g.area().unwrap() - PI).abs() < 1e-9);
         assert!((g.length() - TAU).abs() < 1e-9);
     }
@@ -1070,25 +672,8 @@ mod tests {
 pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
     let mv = |p: P2| if bb.contains(p) { p + d } else { p };
     match g {
-        Geom::Line { a, b } => Geom::Line {
-            a: mv(*a),
-            b: mv(*b),
-        },
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => Geom::Polyline {
-            verts: verts
-                .iter()
-                .map(|v| Vertex {
-                    p: mv(v.p),
-                    bulge: v.bulge,
-                })
-                .collect(),
-            closed: *closed,
-            width: *width,
-        },
+        Geom::Line { a, b } => Geom::Line { a: mv(*a), b: mv(*b) },
+        Geom::Polyline { verts, closed, width } => Geom::Polyline { verts: verts.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect(), closed: *closed, width: *width },
         Geom::Arc { c, r, a0, a1 } => {
             let (s, e) = (*c + P2::polar(*r, *a0), *c + P2::polar(*r, *a1));
             let (ins, ine) = (bb.contains(s), bb.contains(e));
@@ -1099,112 +684,28 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
                 let bulge = (sweep_ccw(*a0, *a1) / 4.0).tan();
                 let (ns, ne) = (mv(s), mv(e));
                 match bulge_arc(ns, ne, bulge) {
-                    Some((arc, _)) => Geom::Arc {
-                        c: arc.c,
-                        r: arc.r,
-                        a0: arc.a0,
-                        a1: arc.a1,
-                    },
+                    Some((arc, _)) => Geom::Arc { c: arc.c, r: arc.r, a0: arc.a0, a1: arc.a1 },
                     None => Geom::Line { a: ns, b: ne },
                 }
             } else {
                 g.clone()
             }
         }
-        Geom::Spline {
-            degree,
-            ctrl,
-            knots,
-            fit,
-            closed,
-        } => Geom::Spline {
-            degree: *degree,
-            ctrl: ctrl.iter().map(|p| mv(*p)).collect(),
-            knots: knots.clone(),
-            fit: fit.iter().map(|p| mv(*p)).collect(),
-            closed: *closed,
-        },
+        Geom::Spline { degree, ctrl, knots, fit, closed } => Geom::Spline { degree: *degree, ctrl: ctrl.iter().map(|p| mv(*p)).collect(), knots: knots.clone(), fit: fit.iter().map(|p| mv(*p)).collect(), closed: *closed },
         Geom::Solid { pts } => Geom::Solid { pts: pts.map(mv) },
-        Geom::Dim {
-            kind,
-            p1,
-            p2,
-            dim_pt,
-            text,
-            height,
-            style,
-        } => {
+        Geom::Dim { kind, p1, p2, dim_pt, text, height, style } => {
             let kind = match kind {
                 DimKind::Angular(v) => DimKind::Angular(mv(*v)),
                 k => *k,
             };
-            Geom::Dim {
-                kind,
-                p1: mv(*p1),
-                p2: mv(*p2),
-                dim_pt: mv(*dim_pt),
-                text: text.clone(),
-                height: *height,
-                style: style.clone(),
-            }
+            Geom::Dim { kind, p1: mv(*p1), p2: mv(*p2), dim_pt: mv(*dim_pt), text: text.clone(), height: *height, style: style.clone() }
         }
-        Geom::Region { loops } => Geom::Region {
-            loops: loops
-                .iter()
-                .map(|l| {
-                    l.iter()
-                        .map(|v| Vertex {
-                            p: mv(v.p),
-                            bulge: v.bulge,
-                        })
-                        .collect()
-                })
-                .collect(),
-        },
-        Geom::Hatch {
-            loops,
-            pattern,
-            scale,
-            angle,
-            solid,
-            lines,
-            grad,
-        } => Geom::Hatch {
-            loops: loops
-                .iter()
-                .map(|l| {
-                    l.iter()
-                        .map(|v| Vertex {
-                            p: mv(v.p),
-                            bulge: v.bulge,
-                        })
-                        .collect()
-                })
-                .collect(),
-            pattern: pattern.clone(),
-            scale: *scale,
-            angle: *angle,
-            solid: *solid,
-            lines: lines.clone(),
-            grad: grad.clone(),
-        },
-        Geom::Leader {
-            pts,
-            text,
-            height,
-            style,
-            arrow,
-        } => Geom::Leader {
-            pts: pts.iter().map(|p| mv(*p)).collect(),
-            text: text.clone(),
-            height: *height,
-            style: style.clone(),
-            arrow: *arrow,
-        },
-        Geom::Wipeout { pts, frame } => Geom::Wipeout {
-            pts: pts.iter().map(|p| mv(*p)).collect(),
-            frame: *frame,
-        },
+        Geom::Region { loops } => Geom::Region { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect() },
+        Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => {
+            Geom::Hatch { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect(), pattern: pattern.clone(), scale: *scale, angle: *angle, solid: *solid, lines: lines.clone(), grad: grad.clone() }
+        }
+        Geom::Leader { pts, text, height, style, arrow } => Geom::Leader { pts: pts.iter().map(|p| mv(*p)).collect(), text: text.clone(), height: *height, style: style.clone(), arrow: *arrow },
+        Geom::Wipeout { pts, frame } => Geom::Wipeout { pts: pts.iter().map(|p| mv(*p)).collect(), frame: *frame },
         Geom::Circle { c, .. } | Geom::Ellipse { c, .. } | Geom::Viewport { c, .. } => {
             if bb.contains(*c) {
                 g.transformed(&Affine::translate(d))
@@ -1223,22 +724,13 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
         }
         Geom::Surface { name, pts, tris } => Geom::Surface {
             name: name.clone(),
-            pts: pts
-                .iter()
-                .map(|q| {
-                    let r = mv(p2(q[0], q[1]));
-                    [r.x, r.y, q[2]]
-                })
-                .collect(),
+            pts: pts.iter().map(|q| {
+                let r = mv(p2(q[0], q[1]));
+                [r.x, r.y, q[2]]
+            }).collect(),
             tris: tris.clone(),
         },
-        Geom::Text { p, .. }
-        | Geom::MText { p, .. }
-        | Geom::Insert { p, .. }
-        | Geom::Point { p, .. }
-        | Geom::AttDef { p, .. }
-        | Geom::Image { p, .. }
-        | Geom::Table { p, .. } => {
+        Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } | Geom::Point { p, .. } | Geom::AttDef { p, .. } | Geom::Image { p, .. } | Geom::Table { p, .. } => {
             if bb.contains(*p) {
                 g.transformed(&Affine::translate(d))
             } else {
@@ -1254,16 +746,8 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
 pub fn chain_pieces(g: &Geom) -> Option<Vec<(P2, P2, f64)>> {
     match g {
         Geom::Line { a, b } => Some(vec![(*a, *b, 0.0)]),
-        Geom::Arc { c, r, a0, a1 } => Some(vec![(
-            *c + P2::polar(*r, *a0),
-            *c + P2::polar(*r, *a1),
-            (sweep_ccw(*a0, *a1) / 4.0).tan(),
-        )]),
-        Geom::Polyline {
-            verts,
-            closed: false,
-            ..
-        } => Some(Geom::poly_segments(verts, false)),
+        Geom::Arc { c, r, a0, a1 } => Some(vec![(*c + P2::polar(*r, *a0), *c + P2::polar(*r, *a1), (sweep_ccw(*a0, *a1) / 4.0).tan())]),
+        Geom::Polyline { verts, closed: false, .. } => Some(Geom::poly_segments(verts, false)),
         _ => None,
     }
 }
@@ -1278,29 +762,14 @@ fn reverse_pieces(v: &[(P2, P2, f64)]) -> Vec<(P2, P2, f64)> {
 pub fn join(geoms: &[Geom], tol: f64) -> Option<(Geom, Vec<usize>)> {
     // tutte linee collineari che si toccano o si sovrappongono
     if geoms.len() >= 2 && geoms.iter().all(|g| matches!(g, Geom::Line { .. })) {
-        let lines: Vec<(P2, P2)> = geoms
-            .iter()
-            .map(|g| {
-                if let Geom::Line { a, b } = g {
-                    (*a, *b)
-                } else {
-                    unreachable!()
-                }
-            })
-            .collect();
+        let lines: Vec<(P2, P2)> = geoms.iter().map(|g| if let Geom::Line { a, b } = g { (*a, *b) } else { unreachable!() }).collect();
         let (a0, b0) = lines[0];
         let dir = (b0 - a0).norm();
-        if lines
-            .iter()
-            .all(|(a, b)| (*a - a0).cross(dir).abs() < tol && (*b - a0).cross(dir).abs() < tol)
-        {
-            let mut ts: Vec<(f64, f64)> = lines
-                .iter()
-                .map(|(a, b)| {
-                    let (ta, tb) = ((*a - a0).dot(dir), (*b - a0).dot(dir));
-                    (ta.min(tb), ta.max(tb))
-                })
-                .collect();
+        if lines.iter().all(|(a, b)| (*a - a0).cross(dir).abs() < tol && (*b - a0).cross(dir).abs() < tol) {
+            let mut ts: Vec<(f64, f64)> = lines.iter().map(|(a, b)| {
+                let (ta, tb) = ((*a - a0).dot(dir), (*b - a0).dot(dir));
+                (ta.min(tb), ta.max(tb))
+            }).collect();
             ts.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap());
             let mut hi = ts[0].1;
             for (lo, h) in &ts[1..] {
@@ -1309,32 +778,14 @@ pub fn join(geoms: &[Geom], tol: f64) -> Option<(Geom, Vec<usize>)> {
                 }
                 hi = hi.max(*h);
             }
-            return Some((
-                Geom::Line {
-                    a: a0 + dir * ts[0].0,
-                    b: a0 + dir * hi,
-                },
-                (0..geoms.len()).collect(),
-            ));
+            return Some((Geom::Line { a: a0 + dir * ts[0].0, b: a0 + dir * hi }, (0..geoms.len()).collect()));
         }
     }
     // archi dello stesso cerchio
     if geoms.len() >= 2 && geoms.iter().all(|g| matches!(g, Geom::Arc { .. })) {
-        let arcs: Vec<(P2, f64, f64, f64)> = geoms
-            .iter()
-            .map(|g| {
-                if let Geom::Arc { c, r, a0, a1 } = g {
-                    (*c, *r, *a0, *a1)
-                } else {
-                    unreachable!()
-                }
-            })
-            .collect();
+        let arcs: Vec<(P2, f64, f64, f64)> = geoms.iter().map(|g| if let Geom::Arc { c, r, a0, a1 } = g { (*c, *r, *a0, *a1) } else { unreachable!() }).collect();
         let (c0, r0, _, _) = arcs[0];
-        if arcs
-            .iter()
-            .all(|(c, r, _, _)| c.dist(c0) < tol && (r - r0).abs() < tol)
-        {
+        if arcs.iter().all(|(c, r, _, _)| c.dist(c0) < tol && (r - r0).abs() < tol) {
             // si prende l'arco più grande che li copre: si parte dal primo e si estende in senso antiorario
             let mut start = arcs[0].2;
             let mut end = arcs[0].3;
@@ -1348,19 +799,13 @@ pub fn join(geoms: &[Geom], tol: f64) -> Option<(Geom, Vec<usize>)> {
                         continue;
                     }
                     let et = tol / r0;
-                    if ang_in_arc(a.2, start, end)
-                        || norm_ang(a.2 - end).abs() < et
-                        || (TAU_ - norm_ang(a.2 - end)).abs() < et
-                    {
+                    if ang_in_arc(a.2, start, end) || norm_ang(a.2 - end).abs() < et || (TAU_ - norm_ang(a.2 - end)).abs() < et {
                         if sweep_ccw(start, a.3) > sweep_ccw(start, end) {
                             end = a.3;
                         }
                         used[i] = true;
                         changed = true;
-                    } else if ang_in_arc(a.3, start, end)
-                        || norm_ang(a.3 - start).abs() < et
-                        || (TAU_ - norm_ang(a.3 - start)).abs() < et
-                    {
+                    } else if ang_in_arc(a.3, start, end) || norm_ang(a.3 - start).abs() < et || (TAU_ - norm_ang(a.3 - start)).abs() < et {
                         start = a.2;
                         used[i] = true;
                         changed = true;
@@ -1371,15 +816,7 @@ pub fn join(geoms: &[Geom], tol: f64) -> Option<(Geom, Vec<usize>)> {
                 if sweep_ccw(start, end) < 1e-9 || norm_ang(end - start).abs() < tol / r0 {
                     return Some((Geom::Circle { c: c0, r: r0 }, (0..geoms.len()).collect()));
                 }
-                return Some((
-                    Geom::Arc {
-                        c: c0,
-                        r: r0,
-                        a0: start,
-                        a1: end,
-                    },
-                    (0..geoms.len()).collect(),
-                ));
+                return Some((Geom::Arc { c: c0, r: r0, a0: start, a1: end }, (0..geoms.len()).collect()));
             }
         }
     }
@@ -1423,25 +860,12 @@ pub fn join(geoms: &[Geom], tol: f64) -> Option<(Geom, Vec<usize>)> {
         return None;
     }
     let closed = chain[0].0.dist(chain.last().unwrap().1) < tol;
-    let mut verts: Vec<Vertex> = chain
-        .iter()
-        .map(|(a, _, bu)| Vertex { p: *a, bulge: *bu })
-        .collect();
+    let mut verts: Vec<Vertex> = chain.iter().map(|(a, _, bu)| Vertex { p: *a, bulge: *bu }).collect();
     if !closed {
-        verts.push(Vertex {
-            p: chain.last().unwrap().1,
-            bulge: 0.0,
-        });
+        verts.push(Vertex { p: chain.last().unwrap().1, bulge: 0.0 });
     }
     used.sort();
-    Some((
-        Geom::Polyline {
-            verts,
-            closed,
-            width: 0.0,
-        },
-        used,
-    ))
+    Some((Geom::Polyline { verts, closed, width: 0.0 }, used))
 }
 
 const TAU_: f64 = std::f64::consts::TAU;
@@ -1452,19 +876,9 @@ pub fn to_polyline(g: &Geom) -> Option<Geom> {
         Geom::Polyline { .. } => Some(g.clone()),
         Geom::Line { .. } | Geom::Arc { .. } => {
             let p = chain_pieces(g)?;
-            let mut verts: Vec<Vertex> = p
-                .iter()
-                .map(|(a, _, bu)| Vertex { p: *a, bulge: *bu })
-                .collect();
-            verts.push(Vertex {
-                p: p.last().unwrap().1,
-                bulge: 0.0,
-            });
-            Some(Geom::Polyline {
-                verts,
-                closed: false,
-                width: 0.0,
-            })
+            let mut verts: Vec<Vertex> = p.iter().map(|(a, _, bu)| Vertex { p: *a, bulge: *bu }).collect();
+            verts.push(Vertex { p: p.last().unwrap().1, bulge: 0.0 });
+            Some(Geom::Polyline { verts, closed: false, width: 0.0 })
         }
         _ => None,
     }
@@ -1476,25 +890,13 @@ mod join_tests {
 
     #[test]
     fn join_lines_arcs_and_stretch() {
-        let l = |a: (f64, f64), b: (f64, f64)| Geom::Line {
-            a: p2(a.0, a.1),
-            b: p2(b.0, b.1),
-        };
+        let l = |a: (f64, f64), b: (f64, f64)| Geom::Line { a: p2(a.0, a.1), b: p2(b.0, b.1) };
         // collineari
-        let (g, used) = join(
-            &[l((0.0, 0.0), (5.0, 0.0)), l((4.0, 0.0), (10.0, 0.0))],
-            1e-6,
-        )
-        .unwrap();
+        let (g, used) = join(&[l((0.0, 0.0), (5.0, 0.0)), l((4.0, 0.0), (10.0, 0.0))], 1e-6).unwrap();
         assert_eq!(used.len(), 2);
         assert_eq!(g, l((0.0, 0.0), (10.0, 0.0)));
         // quadrato da quattro linee in ordine sparso, una invertita
-        let sq = [
-            l((0.0, 0.0), (10.0, 0.0)),
-            l((10.0, 10.0), (0.0, 10.0)),
-            l((10.0, 10.0), (10.0, 0.0)),
-            l((0.0, 10.0), (0.0, 0.0)),
-        ];
+        let sq = [l((0.0, 0.0), (10.0, 0.0)), l((10.0, 10.0), (0.0, 10.0)), l((10.0, 10.0), (10.0, 0.0)), l((0.0, 10.0), (0.0, 0.0))];
         let (g, used) = join(&sq, 1e-6).unwrap();
         assert_eq!(used.len(), 4);
         match &g {
@@ -1506,28 +908,11 @@ mod join_tests {
             _ => panic!(),
         }
         // due semicerchi diventano un cerchio
-        let a1 = Geom::Arc {
-            c: P2::ZERO,
-            r: 5.0,
-            a0: 0.0,
-            a1: std::f64::consts::PI,
-        };
-        let a2 = Geom::Arc {
-            c: P2::ZERO,
-            r: 5.0,
-            a0: std::f64::consts::PI,
-            a1: 0.0,
-        };
-        assert!(matches!(
-            join(&[a1, a2], 1e-6).unwrap().0,
-            Geom::Circle { .. }
-        ));
+        let a1 = Geom::Arc { c: P2::ZERO, r: 5.0, a0: 0.0, a1: std::f64::consts::PI };
+        let a2 = Geom::Arc { c: P2::ZERO, r: 5.0, a0: std::f64::consts::PI, a1: 0.0 };
+        assert!(matches!(join(&[a1, a2], 1e-6).unwrap().0, Geom::Circle { .. }));
         // STIRA: solo l'estremo dentro la finestra
-        let s = stretch(
-            &l((0.0, 0.0), (10.0, 0.0)),
-            &BBox::from_pts(p2(8.0, -1.0), p2(12.0, 1.0)),
-            p2(5.0, 0.0),
-        );
+        let s = stretch(&l((0.0, 0.0), (10.0, 0.0)), &BBox::from_pts(p2(8.0, -1.0), p2(12.0, 1.0)), p2(5.0, 0.0));
         assert_eq!(s, l((0.0, 0.0), (15.0, 0.0)));
     }
 }

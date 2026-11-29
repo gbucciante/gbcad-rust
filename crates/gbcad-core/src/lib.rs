@@ -4,16 +4,16 @@
 //! dal JavaScript originale, senza dipendenze dall'interfaccia.
 
 pub mod annot;
-pub mod boolean;
-pub mod civil;
 pub mod color;
-pub mod constraint;
 pub mod dim;
-pub mod document;
 pub mod dynblock;
+pub mod document;
 pub mod entity;
 pub mod geom;
 pub mod grips;
+pub mod boolean;
+pub mod civil;
+pub mod constraint;
 pub mod hatch;
 pub mod intersect;
 pub mod modify;
@@ -23,11 +23,6 @@ pub mod solid;
 pub mod tess;
 
 pub use color::Color;
-pub use document::{
-    tile_layout, Block, BlockEdit, Document, Group, History, Layer, LayerState, Layout, Linetype,
-    Space, TextStyle, Tile,
-};
-pub use entity::{
-    DimKind, Entity, EntityId, Geom, Gradient, HAlign, LineWeight, PatLine, Props, VAlign, Vertex,
-};
+pub use document::{Block, BlockEdit, Document, Group, History, Layer, LayerState, Layout, Linetype, Space, TextStyle, Tile, tile_layout};
+pub use entity::{Gradient, PatLine, DimKind, Entity, EntityId, Geom, HAlign, LineWeight, Props, VAlign, Vertex};
 pub use geom::{p2, Affine, ArcGeom, BBox, P2};

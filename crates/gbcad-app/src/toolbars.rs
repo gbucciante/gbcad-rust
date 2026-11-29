@@ -76,17 +76,7 @@ pub struct Toolbar {
 }
 
 fn tb(name: &str, dock: Dock, classic: bool, cmds: &str) -> Toolbar {
-    Toolbar {
-        name: name.into(),
-        cmds: cmds
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect(),
-        visible: [false, classic],
-        dock,
-        custom: false,
-    }
+    Toolbar { name: name.into(), cmds: cmds.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(), visible: [false, classic], dock, custom: false }
 }
 
 /// Le barre di partenza, come quelle di AutoCAD.
@@ -131,13 +121,7 @@ pub struct Editor {
 
 impl Toolbars {
     pub fn load() -> Self {
-        let mut t = Toolbars {
-            list: defaults(),
-            ws: Workspace::Ribbon,
-            ribbon_closed: false,
-            menubar: true,
-            editor: None,
-        };
+        let mut t = Toolbars { list: defaults(), ws: Workspace::Ribbon, ribbon_closed: false, menubar: true, editor: None };
         if let Some(text) = crate::settings::read("barre.txt") {
             t.parse(&text);
         }
@@ -155,43 +139,20 @@ impl Toolbars {
             if let Some(n) = l.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
                 out.extend(cur.take());
                 let base = defaults().into_iter().find(|d| d.name == n);
-                cur = Some(base.unwrap_or(Toolbar {
-                    name: n.to_string(),
-                    cmds: vec![],
-                    visible: [false, true],
-                    dock: Dock::Float,
-                    custom: true,
-                }));
+                cur = Some(base.unwrap_or(Toolbar { name: n.to_string(), cmds: vec![], visible: [false, true], dock: Dock::Float, custom: true }));
                 continue;
             }
-            let Some((k, v)) = l.split_once('=') else {
-                continue;
-            };
+            let Some((k, v)) = l.split_once('=') else { continue };
             match (k.trim(), cur.as_mut()) {
-                ("area", None) => {
-                    self.ws = if v.trim() == "classica" {
-                        Workspace::Classic
-                    } else {
-                        Workspace::Ribbon
-                    }
-                }
+                ("area", None) => self.ws = if v.trim() == "classica" { Workspace::Classic } else { Workspace::Ribbon },
                 ("multifunzione_chiusa", None) => self.ribbon_closed = v.trim() == "1",
                 ("menu", None) => self.menubar = v.trim() != "0",
                 ("aggancio", Some(t)) => t.dock = Dock::from_key(v),
                 ("visibile", Some(t)) => {
                     let b: Vec<bool> = v.split(',').map(|x| x.trim() == "1").collect();
-                    t.visible = [
-                        b.first().copied().unwrap_or(false),
-                        b.get(1).copied().unwrap_or(false),
-                    ];
+                    t.visible = [b.first().copied().unwrap_or(false), b.get(1).copied().unwrap_or(false)];
                 }
-                ("comandi", Some(t)) => {
-                    t.cmds = v
-                        .split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                }
+                ("comandi", Some(t)) => t.cmds = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
                 _ => {}
             }
         }
@@ -210,11 +171,7 @@ impl Toolbars {
     pub fn to_text(&self) -> String {
         let mut s = format!(
             "; Barre degli strumenti di GB-CAD\narea={}\nmultifunzione_chiusa={}\nmenu={}\n",
-            if self.ws == Workspace::Classic {
-                "classica"
-            } else {
-                "multifunzione"
-            },
+            if self.ws == Workspace::Classic { "classica" } else { "multifunzione" },
             self.ribbon_closed as u8,
             self.menubar as u8
         );
@@ -259,15 +216,11 @@ impl Toolbars {
         let mut go: Option<String> = None;
         let mut changed = false;
         for dock in [Dock::Top, Dock::Left, Dock::Right] {
-            let idx: Vec<usize> = (0..self.list.len())
-                .filter(|&i| self.list[i].dock == dock && self.shown(&self.list[i]))
-                .collect();
+            let idx: Vec<usize> = (0..self.list.len()).filter(|&i| self.list[i].dock == dock && self.shown(&self.list[i])).collect();
             if idx.is_empty() {
                 continue;
             }
-            let frame = egui::Frame::none()
-                .fill(crate::ribbon::BG)
-                .inner_margin(egui::Margin::same(2.0));
+            let frame = egui::Frame::none().fill(crate::ribbon::BG).inner_margin(egui::Margin::same(2.0));
             let mut body = |ui: &mut egui::Ui, this: &mut Self, vertical: bool| {
                 for &i in &idx {
                     if let Some(c) = this.bar(ui, i, vertical, eng, &mut changed) {
@@ -277,29 +230,19 @@ impl Toolbars {
             };
             match dock {
                 Dock::Top => {
-                    egui::TopBottomPanel::top("barre_alto")
-                        .frame(frame)
-                        .show(ctx, |ui| {
-                            ui.horizontal_wrapped(|ui| body(ui, self, false));
-                        });
+                    egui::TopBottomPanel::top("barre_alto").frame(frame).show(ctx, |ui| {
+                        ui.horizontal_wrapped(|ui| body(ui, self, false));
+                    });
                 }
                 Dock::Left => {
-                    egui::SidePanel::left("barre_sx")
-                        .frame(frame)
-                        .resizable(false)
-                        .exact_width(32.0 * idx.len() as f32)
-                        .show(ctx, |ui| {
-                            ui.horizontal_top(|ui| body(ui, self, true));
-                        });
+                    egui::SidePanel::left("barre_sx").frame(frame).resizable(false).exact_width(32.0 * idx.len() as f32).show(ctx, |ui| {
+                        ui.horizontal_top(|ui| body(ui, self, true));
+                    });
                 }
                 _ => {
-                    egui::SidePanel::right("barre_dx")
-                        .frame(frame)
-                        .resizable(false)
-                        .exact_width(32.0 * idx.len() as f32)
-                        .show(ctx, |ui| {
-                            ui.horizontal_top(|ui| body(ui, self, true));
-                        });
+                    egui::SidePanel::right("barre_dx").frame(frame).resizable(false).exact_width(32.0 * idx.len() as f32).show(ctx, |ui| {
+                        ui.horizontal_top(|ui| body(ui, self, true));
+                    });
                 }
             }
         }
@@ -309,20 +252,14 @@ impl Toolbars {
             }
             let mut open = true;
             let name = self.list[i].name.clone();
-            egui::Window::new(RichText::new(&name).size(12.0))
-                .id(egui::Id::new(("barra", &name)))
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .default_pos(egui::pos2(300.0 + 30.0 * i as f32, 220.0 + 20.0 * i as f32))
-                .show(ctx, |ui| {
-                    ui.set_max_width(260.0);
-                    ui.horizontal_wrapped(|ui| {
-                        if let Some(c) = self.bar(ui, i, false, eng, &mut changed) {
-                            go = Some(c);
-                        }
-                    });
+            egui::Window::new(RichText::new(&name).size(12.0)).id(egui::Id::new(("barra", &name))).open(&mut open).collapsible(false).resizable(false).default_pos(egui::pos2(300.0 + 30.0 * i as f32, 220.0 + 20.0 * i as f32)).show(ctx, |ui| {
+                ui.set_max_width(260.0);
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(c) = self.bar(ui, i, false, eng, &mut changed) {
+                        go = Some(c);
+                    }
                 });
+            });
             if !open {
                 let w = self.ws.idx();
                 self.list[i].visible[w] = false;
@@ -336,58 +273,20 @@ impl Toolbars {
     }
 
     /// Una barra: maniglia, pulsanti, menu col tasto destro.
-    fn bar(
-        &mut self,
-        ui: &mut egui::Ui,
-        i: usize,
-        vertical: bool,
-        eng: &mut Engine,
-        changed: &mut bool,
-    ) -> Option<String> {
+    fn bar(&mut self, ui: &mut egui::Ui, i: usize, vertical: bool, eng: &mut Engine, changed: &mut bool) -> Option<String> {
         let mut go = None;
         let t = self.list[i].clone();
         let inner = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing = egui::vec2(1.0, 1.0);
             // maniglia, come le due righe in rilievo delle barre di AutoCAD
-            let (r, resp) = ui.allocate_exact_size(
-                if vertical {
-                    egui::vec2(24.0, 7.0)
-                } else {
-                    egui::vec2(7.0, 24.0)
-                },
-                egui::Sense::click(),
-            );
+            let (r, resp) = ui.allocate_exact_size(if vertical { egui::vec2(24.0, 7.0) } else { egui::vec2(7.0, 24.0) }, egui::Sense::click());
             let c = Color32::from_gray(120);
             if vertical {
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.left() + 3.0, r.center().y - 1.5),
-                        egui::pos2(r.right() - 3.0, r.center().y - 1.5),
-                    ],
-                    Stroke::new(1.0_f32, c),
-                );
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.left() + 3.0, r.center().y + 1.5),
-                        egui::pos2(r.right() - 3.0, r.center().y + 1.5),
-                    ],
-                    Stroke::new(1.0_f32, c),
-                );
+                ui.painter().line_segment([egui::pos2(r.left() + 3.0, r.center().y - 1.5), egui::pos2(r.right() - 3.0, r.center().y - 1.5)], Stroke::new(1.0_f32, c));
+                ui.painter().line_segment([egui::pos2(r.left() + 3.0, r.center().y + 1.5), egui::pos2(r.right() - 3.0, r.center().y + 1.5)], Stroke::new(1.0_f32, c));
             } else {
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.center().x - 1.5, r.top() + 3.0),
-                        egui::pos2(r.center().x - 1.5, r.bottom() - 3.0),
-                    ],
-                    Stroke::new(1.0_f32, c),
-                );
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.center().x + 1.5, r.top() + 3.0),
-                        egui::pos2(r.center().x + 1.5, r.bottom() - 3.0),
-                    ],
-                    Stroke::new(1.0_f32, c),
-                );
+                ui.painter().line_segment([egui::pos2(r.center().x - 1.5, r.top() + 3.0), egui::pos2(r.center().x - 1.5, r.bottom() - 3.0)], Stroke::new(1.0_f32, c));
+                ui.painter().line_segment([egui::pos2(r.center().x + 1.5, r.top() + 3.0), egui::pos2(r.center().x + 1.5, r.bottom() - 3.0)], Stroke::new(1.0_f32, c));
             }
             let mut menu_resp = resp.on_hover_text(&t.name);
             for c in &t.cmds {
@@ -420,11 +319,7 @@ impl Toolbars {
             }
             menu_resp
         };
-        let resp = if vertical {
-            ui.vertical(inner).inner
-        } else {
-            ui.horizontal(inner).inner
-        };
+        let resp = if vertical { ui.vertical(inner).inner } else { ui.horizontal(inner).inner };
         let frame_rect = ui.min_rect();
         let _ = frame_rect;
         resp.context_menu(|ui| {
@@ -462,221 +357,156 @@ impl Toolbars {
     }
 
     pub fn open_editor(&mut self, sel: usize) {
-        self.editor = Some(Editor {
-            sel,
-            new_cmd: String::new(),
-            new_name: String::new(),
-            msg: String::new(),
-        });
+        self.editor = Some(Editor { sel, new_cmd: String::new(), new_name: String::new(), msg: String::new() });
     }
 
     /// Finestra "Personalizza barre degli strumenti" (come CUI per le barre).
     pub fn editor_window(&mut self, ctx: &egui::Context, eng: &mut Engine) {
-        let Some(mut ed) = self.editor.take() else {
-            return;
-        };
+        let Some(mut ed) = self.editor.take() else { return };
         let mut open = true;
         let mut changed = false;
         let w = self.ws.idx();
-        egui::Window::new("Personalizza barre degli strumenti")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .default_width(560.0)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("Area di lavoro:");
-                    for ws in [Workspace::Ribbon, Workspace::Classic] {
-                        if ui.radio(self.ws == ws, ws.label()).clicked() {
-                            self.ws = ws;
-                            changed = true;
+        egui::Window::new("Personalizza barre degli strumenti").open(&mut open).collapsible(false).resizable(false).default_width(560.0).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Area di lavoro:");
+                for ws in [Workspace::Ribbon, Workspace::Classic] {
+                    if ui.radio(self.ws == ws, ws.label()).clicked() {
+                        self.ws = ws;
+                        changed = true;
+                    }
+                }
+            });
+            ui.separator();
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_width(190.0);
+                    ui.label(RichText::new("Barre").strong());
+                    egui::ScrollArea::vertical().id_salt("barre_el").max_height(300.0).show(ui, |ui| {
+                        for (i, t) in self.list.iter_mut().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut t.visible[w], "").on_hover_text("Visibile in questa area di lavoro").changed() {
+                                    changed = true;
+                                }
+                                if ui.selectable_label(ed.sel == i, &t.name).clicked() {
+                                    ed.sel = i;
+                                }
+                            });
                         }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut ed.new_name).desired_width(110.0).hint_text("nome"));
+                        if ui.button("Nuova").clicked() {
+                            let n = ed.new_name.trim().to_string();
+                            if n.is_empty() || self.list.iter().any(|t| t.name.eq_ignore_ascii_case(&n)) || n.contains(['[', ']']) {
+                                ed.msg = "Scrivere un nome nuovo per la barra.".into();
+                            } else {
+                                self.list.push(Toolbar { name: n, cmds: vec![], visible: [w == 0, w == 1], dock: Dock::Float, custom: true });
+                                ed.sel = self.list.len() - 1;
+                                ed.new_name.clear();
+                                ed.msg.clear();
+                                changed = true;
+                            }
+                        }
+                    });
+                    if ui.button("Ripristina le barre predefinite").clicked() {
+                        let custom: Vec<Toolbar> = self.list.iter().filter(|t| t.custom).cloned().collect();
+                        self.list = defaults();
+                        self.list.extend(custom);
+                        ed.sel = 0;
+                        changed = true;
                     }
                 });
                 ui.separator();
-                ui.horizontal_top(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(190.0);
-                        ui.label(RichText::new("Barre").strong());
-                        egui::ScrollArea::vertical()
-                            .id_salt("barre_el")
-                            .max_height(300.0)
-                            .show(ui, |ui| {
-                                for (i, t) in self.list.iter_mut().enumerate() {
-                                    ui.horizontal(|ui| {
-                                        if ui
-                                            .checkbox(&mut t.visible[w], "")
-                                            .on_hover_text("Visibile in questa area di lavoro")
-                                            .changed()
-                                        {
-                                            changed = true;
-                                        }
-                                        if ui.selectable_label(ed.sel == i, &t.name).clicked() {
-                                            ed.sel = i;
-                                        }
-                                    });
-                                }
-                            });
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut ed.new_name)
-                                    .desired_width(110.0)
-                                    .hint_text("nome"),
-                            );
-                            if ui.button("Nuova").clicked() {
-                                let n = ed.new_name.trim().to_string();
-                                if n.is_empty()
-                                    || self.list.iter().any(|t| t.name.eq_ignore_ascii_case(&n))
-                                    || n.contains(['[', ']'])
-                                {
-                                    ed.msg = "Scrivere un nome nuovo per la barra.".into();
-                                } else {
-                                    self.list.push(Toolbar {
-                                        name: n,
-                                        cmds: vec![],
-                                        visible: [w == 0, w == 1],
-                                        dock: Dock::Float,
-                                        custom: true,
-                                    });
-                                    ed.sel = self.list.len() - 1;
-                                    ed.new_name.clear();
-                                    ed.msg.clear();
+                ui.vertical(|ui| {
+                    let Some(t) = self.list.get_mut(ed.sel) else { return };
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Barra «{}»", t.name)).strong());
+                        if t.custom {
+                            ui.label(RichText::new("(dell'utente)").color(Color32::from_gray(170)));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Aggancio:");
+                        egui::ComboBox::from_id_salt("aggancio").selected_text(t.dock.label()).show_ui(ui, |ui| {
+                            for d in [Dock::Top, Dock::Left, Dock::Right, Dock::Float] {
+                                if ui.selectable_value(&mut t.dock, d, d.label()).changed() {
                                     changed = true;
                                 }
                             }
                         });
-                        if ui.button("Ripristina le barre predefinite").clicked() {
-                            let custom: Vec<Toolbar> =
-                                self.list.iter().filter(|t| t.custom).cloned().collect();
-                            self.list = defaults();
-                            self.list.extend(custom);
-                            ed.sel = 0;
+                    });
+                    egui::ScrollArea::vertical().id_salt("barre_cmd").max_height(230.0).show(ui, |ui| {
+                        let mut act: Option<(usize, i32)> = None;
+                        for (k, c) in t.cmds.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if c == "|" {
+                                    ui.label(RichText::new("- - - separatore - - -").color(Color32::from_gray(160)));
+                                } else if c.starts_with('@') {
+                                    ui.label(RichText::new(format!("elenco {}", &c[1..])).color(Color32::from_gray(200)));
+                                } else {
+                                    let (rr, _) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                                    crate::ribbon::icon(ui.painter(), rr, c);
+                                    ui.label(tooltip(c));
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("Togli").clicked() {
+                                        act = Some((k, 0));
+                                    }
+                                    if ui.small_button("Giù").clicked() {
+                                        act = Some((k, 1));
+                                    }
+                                    if ui.small_button("Su").clicked() {
+                                        act = Some((k, -1));
+                                    }
+                                });
+                            });
+                        }
+                        if let Some((k, a)) = act {
+                            match a {
+                                0 => {
+                                    t.cmds.remove(k);
+                                }
+                                -1 if k > 0 => t.cmds.swap(k, k - 1),
+                                1 if k + 1 < t.cmds.len() => t.cmds.swap(k, k + 1),
+                                _ => {}
+                            }
                             changed = true;
                         }
                     });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        let Some(t) = self.list.get_mut(ed.sel) else {
-                            return;
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("Barra «{}»", t.name)).strong());
-                            if t.custom {
-                                ui.label(
-                                    RichText::new("(dell'utente)").color(Color32::from_gray(170)),
-                                );
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Aggancio:");
-                            egui::ComboBox::from_id_salt("aggancio")
-                                .selected_text(t.dock.label())
-                                .show_ui(ui, |ui| {
-                                    for d in [Dock::Top, Dock::Left, Dock::Right, Dock::Float] {
-                                        if ui.selectable_value(&mut t.dock, d, d.label()).changed()
-                                        {
-                                            changed = true;
-                                        }
-                                    }
-                                });
-                        });
-                        egui::ScrollArea::vertical()
-                            .id_salt("barre_cmd")
-                            .max_height(230.0)
-                            .show(ui, |ui| {
-                                let mut act: Option<(usize, i32)> = None;
-                                for (k, c) in t.cmds.iter().enumerate() {
-                                    ui.horizontal(|ui| {
-                                        if c == "|" {
-                                            ui.label(
-                                                RichText::new("- - - separatore - - -")
-                                                    .color(Color32::from_gray(160)),
-                                            );
-                                        } else if c.starts_with('@') {
-                                            ui.label(
-                                                RichText::new(format!("elenco {}", &c[1..]))
-                                                    .color(Color32::from_gray(200)),
-                                            );
-                                        } else {
-                                            let (rr, _) = ui.allocate_exact_size(
-                                                egui::vec2(18.0, 18.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            crate::ribbon::icon(ui.painter(), rr, c);
-                                            ui.label(tooltip(c));
-                                        }
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui.small_button("Togli").clicked() {
-                                                    act = Some((k, 0));
-                                                }
-                                                if ui.small_button("Giù").clicked() {
-                                                    act = Some((k, 1));
-                                                }
-                                                if ui.small_button("Su").clicked() {
-                                                    act = Some((k, -1));
-                                                }
-                                            },
-                                        );
-                                    });
-                                }
-                                if let Some((k, a)) = act {
-                                    match a {
-                                        0 => {
-                                            t.cmds.remove(k);
-                                        }
-                                        -1 if k > 0 => t.cmds.swap(k, k - 1),
-                                        1 if k + 1 < t.cmds.len() => t.cmds.swap(k, k + 1),
-                                        _ => {}
-                                    }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut ed.new_cmd).desired_width(120.0).hint_text("comando, es. OFFSET"));
+                        if ui.button("Aggiungi").clicked() {
+                            match gbcad_cmd::alias::lookup(ed.new_cmd.trim()) {
+                                Some(name) => {
+                                    t.cmds.push(name.to_string());
+                                    ed.new_cmd.clear();
+                                    ed.msg.clear();
                                     changed = true;
                                 }
-                            });
-                        ui.horizontal(|ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut ed.new_cmd)
-                                    .desired_width(120.0)
-                                    .hint_text("comando, es. OFFSET"),
-                            );
-                            if ui.button("Aggiungi").clicked() {
-                                match gbcad_cmd::alias::lookup(ed.new_cmd.trim()) {
-                                    Some(name) => {
-                                        t.cmds.push(name.to_string());
-                                        ed.new_cmd.clear();
-                                        ed.msg.clear();
-                                        changed = true;
-                                    }
-                                    None => {
-                                        ed.msg = format!(
-                                            "Il comando «{}» non esiste.",
-                                            ed.new_cmd.trim()
-                                        )
-                                    }
-                                }
+                                None => ed.msg = format!("Il comando «{}» non esiste.", ed.new_cmd.trim()),
                             }
-                            if ui.button("Separatore").clicked() {
-                                t.cmds.push("|".into());
+                        }
+                        if ui.button("Separatore").clicked() {
+                            t.cmds.push("|".into());
+                            changed = true;
+                        }
+                    });
+                    if t.custom {
+                        ui.horizontal(|ui| {
+                            if ui.button("Elimina la barra").clicked() {
+                                ed.msg = String::new();
+                                t.cmds.clear();
+                                t.name.clear();
                                 changed = true;
                             }
                         });
-                        if t.custom {
-                            ui.horizontal(|ui| {
-                                if ui.button("Elimina la barra").clicked() {
-                                    ed.msg = String::new();
-                                    t.cmds.clear();
-                                    t.name.clear();
-                                    changed = true;
-                                }
-                            });
-                        }
-                    });
+                    }
                 });
-                if !ed.msg.is_empty() {
-                    ui.colored_label(Color32::from_rgb(240, 150, 110), &ed.msg);
-                }
             });
+            if !ed.msg.is_empty() {
+                ui.colored_label(Color32::from_rgb(240, 150, 110), &ed.msg);
+            }
+        });
         // una barra dell'utente eliminata ha il nome vuoto
         if self.list.iter().any(|t| t.name.is_empty()) {
             self.list.retain(|t| !t.name.is_empty());
@@ -695,11 +525,7 @@ impl Toolbars {
 pub fn tooltip(id: &str) -> String {
     let name = gbcad_cmd::alias::lookup(id).unwrap_or(id);
     let d = gbcad_cmd::alias::description(name);
-    let first = gbcad_cmd::alias::COMMANDS
-        .iter()
-        .find(|c| c.0 == name)
-        .and_then(|c| c.2.iter().find(|a| a.chars().count() > 2).or(c.2.first()))
-        .copied();
+    let first = gbcad_cmd::alias::COMMANDS.iter().find(|c| c.0 == name).and_then(|c| c.2.iter().find(|a| a.chars().count() > 2).or(c.2.first())).copied();
     match (d.is_empty(), first) {
         (false, Some(a)) => format!("{d} ({a})"),
         (false, None) => d.to_string(),
@@ -723,12 +549,7 @@ impl egui::Widget for ToolButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
         if resp.hovered() {
-            ui.painter().rect(
-                r,
-                2.0,
-                crate::ribbon::HOVER,
-                Stroke::new(1.0_f32, crate::ribbon::HOVER_BORDER),
-            );
+            ui.painter().rect(r, 2.0, crate::ribbon::HOVER, Stroke::new(1.0_f32, crate::ribbon::HOVER_BORDER));
         }
         crate::ribbon::icon(ui.painter(), r.shrink(3.0), &self.0);
         resp
@@ -741,44 +562,18 @@ mod tests {
 
     #[test]
     fn barre_salvate_e_rilette() {
-        let mut t = Toolbars {
-            list: defaults(),
-            ws: Workspace::Classic,
-            ribbon_closed: false,
-            menubar: true,
-            editor: None,
-        };
+        let mut t = Toolbars { list: defaults(), ws: Workspace::Classic, ribbon_closed: false, menubar: true, editor: None };
         t.list[0].dock = Dock::Float;
-        t.list.push(Toolbar {
-            name: "Mia".into(),
-            cmds: vec!["line".into(), "|".into(), "offset".into()],
-            visible: [true, false],
-            dock: Dock::Left,
-            custom: true,
-        });
+        t.list.push(Toolbar { name: "Mia".into(), cmds: vec!["line".into(), "|".into(), "offset".into()], visible: [true, false], dock: Dock::Left, custom: true });
         let text = t.to_text();
-        let mut u = Toolbars {
-            list: vec![],
-            ws: Workspace::Ribbon,
-            ribbon_closed: false,
-            menubar: true,
-            editor: None,
-        };
+        let mut u = Toolbars { list: vec![], ws: Workspace::Ribbon, ribbon_closed: false, menubar: true, editor: None };
         u.parse(&text);
         assert_eq!(u.ws, Workspace::Classic);
         assert_eq!(u.list, t.list);
         // ogni comando delle barre predefinite esiste
         for b in defaults() {
             for c in b.cmds.iter().filter(|c| *c != "|" && !c.starts_with('@')) {
-                assert!(
-                    gbcad_cmd::alias::lookup(c).is_some()
-                        || [
-                            "props", "zoomwin", "zoomext", "vs_shade", "vs_wire", "contours",
-                            "tin", "help", "image", "xref"
-                        ]
-                        .contains(&c.as_str()),
-                    "{c}"
-                );
+                assert!(gbcad_cmd::alias::lookup(c).is_some() || ["props", "zoomwin", "zoomext", "vs_shade", "vs_wire", "contours", "tin", "help", "image", "xref"].contains(&c.as_str()), "{c}");
             }
         }
     }

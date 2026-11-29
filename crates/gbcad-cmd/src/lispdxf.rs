@@ -32,13 +32,7 @@ pub fn handle_of(id: EntityId) -> String {
 
 /// ENTGET: la lista dei gruppi DXF dell'oggetto.
 pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
-    let mut v = vec![
-        g(-1, DV::Ename(e.id)),
-        g(0, s(e.geom.dxf_name())),
-        g(5, s(&handle_of(e.id))),
-        g(100, s("AcDbEntity")),
-        g(67, i(paper as i64)),
-    ];
+    let mut v = vec![g(-1, DV::Ename(e.id)), g(0, s(e.geom.dxf_name())), g(5, s(&handle_of(e.id))), g(100, s("AcDbEntity")), g(67, i(paper as i64))];
     if paper {
         v.push(g(410, s(&layout_name(doc))));
     }
@@ -80,11 +74,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(50, r(*a0)));
             v.push(g(51, r(*a1)));
         }
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => {
+        Geom::Polyline { verts, closed, width } => {
             v.push(g(100, s("AcDbPolyline")));
             v.push(g(90, i(verts.len() as i64)));
             v.push(g(70, i(*closed as i64)));
@@ -96,13 +86,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
                 v.push(g(42, r(vx.bulge)));
             }
         }
-        Geom::Ellipse {
-            c,
-            major,
-            ratio,
-            t0,
-            t1,
-        } => {
+        Geom::Ellipse { c, major, ratio, t0, t1 } => {
             v.push(g(100, s("AcDbEllipse")));
             v.push(gp(10, *c));
             v.push(gp(11, *major));
@@ -110,13 +94,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(41, r(*t0)));
             v.push(g(42, r(*t1)));
         }
-        Geom::Spline {
-            degree,
-            ctrl,
-            knots,
-            fit,
-            closed,
-        } => {
+        Geom::Spline { degree, ctrl, knots, fit, closed } => {
             v.push(g(100, s("AcDbSpline")));
             v.push(g(70, i(if *closed { 11 } else { 8 })));
             v.push(g(71, i(*degree as i64)));
@@ -137,17 +115,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(100, s("AcDbPoint")));
             v.push(g(10, DV::pt(p.x, p.y, *z)));
         }
-        Geom::Text {
-            p,
-            align_pt,
-            height,
-            rot,
-            value,
-            style,
-            h,
-            v: va,
-            width_factor,
-        } => {
+        Geom::Text { p, align_pt, height, rot, value, style, h, v: va, width_factor } => {
             v.push(g(100, s("AcDbText")));
             v.push(gp(10, *p));
             v.push(g(40, r(*height)));
@@ -155,34 +123,20 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(50, r(*rot)));
             v.push(g(41, r(*width_factor)));
             v.push(g(7, s(style)));
-            v.push(g(
-                72,
-                i(match h {
-                    HAlign::Left => 0,
-                    HAlign::Center => 1,
-                    HAlign::Right => 2,
-                }),
-            ));
+            v.push(g(72, i(match h {
+                HAlign::Left => 0,
+                HAlign::Center => 1,
+                HAlign::Right => 2,
+            })));
             v.push(gp(11, align_pt.unwrap_or(*p)));
-            v.push(g(
-                73,
-                i(match va {
-                    VAlign::Baseline => 0,
-                    VAlign::Bottom => 1,
-                    VAlign::Middle => 2,
-                    VAlign::Top => 3,
-                }),
-            ));
+            v.push(g(73, i(match va {
+                VAlign::Baseline => 0,
+                VAlign::Bottom => 1,
+                VAlign::Middle => 2,
+                VAlign::Top => 3,
+            })));
         }
-        Geom::MText {
-            p,
-            height,
-            width,
-            rot,
-            value,
-            style,
-            attach,
-        } => {
+        Geom::MText { p, height, width, rot, value, style, attach } => {
             v.push(g(100, s("AcDbMText")));
             v.push(gp(10, *p));
             v.push(g(40, r(*height)));
@@ -192,14 +146,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(7, s(style)));
             v.push(g(50, r(*rot)));
         }
-        Geom::Insert {
-            name,
-            p,
-            sx,
-            sy,
-            rot,
-            ..
-        } => {
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
             v.push(g(100, s("AcDbBlockReference")));
             v.push(g(2, s(name)));
             v.push(gp(10, *p));
@@ -214,15 +161,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
                 v.push(gp(10 + k as i64, *p));
             }
         }
-        Geom::Dim {
-            kind,
-            p1,
-            p2,
-            dim_pt,
-            text,
-            style,
-            ..
-        } => {
+        Geom::Dim { kind, p1, p2, dim_pt, text, style, .. } => {
             v.push(g(100, s("AcDbDimension")));
             v.push(g(2, s("*D")));
             v.push(gp(10, *dim_pt));
@@ -246,14 +185,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
                 v.push(gp(15, *c));
             }
         }
-        Geom::Hatch {
-            pattern,
-            scale,
-            angle,
-            solid,
-            loops,
-            ..
-        } => {
+        Geom::Hatch { pattern, scale, angle, solid, loops, .. } => {
             v.push(g(100, s("AcDbHatch")));
             v.push(g(2, s(pattern)));
             v.push(g(70, i(*solid as i64)));
@@ -266,15 +198,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(90, i(loops.len() as i64)));
             v.push(g(41, r(hatch::hatch_area(loops))));
         }
-        Geom::AttDef {
-            p,
-            height,
-            rot,
-            tag,
-            prompt,
-            value,
-            style,
-        } => {
+        Geom::AttDef { p, height, rot, tag, prompt, value, style } => {
             v.push(g(100, s("AcDbText")));
             v.push(gp(10, *p));
             v.push(g(40, r(*height)));
@@ -304,9 +228,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(41, r(*h)));
             v.push(g(50, r(*rot)));
         }
-        Geom::Leader {
-            pts, text, height, ..
-        } => {
+        Geom::Leader { pts, text, height, .. } => {
             v.push(g(100, s("AcDbMLeader")));
             for q in pts {
                 v.push(gp(10, *q));
@@ -314,13 +236,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(304, s(text)));
             v.push(g(40, r(*height)));
         }
-        Geom::Table {
-            p,
-            cols,
-            rows,
-            height,
-            ..
-        } => {
+        Geom::Table { p, cols, rows, height, .. } => {
             v.push(g(100, s("AcDbTable")));
             v.push(gp(10, *p));
             v.push(g(91, i(rows.len() as i64)));
@@ -346,11 +262,7 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
 fn layout_name(doc: &Document) -> String {
     match doc.space {
         Space::Model => "Model".into(),
-        Space::Layout(k) => doc
-            .layouts
-            .get(k)
-            .map(|l| l.name.clone())
-            .unwrap_or_default(),
+        Space::Layout(k) => doc.layouts.get(k).map(|l| l.name.clone()).unwrap_or_default(),
     }
 }
 
@@ -364,98 +276,29 @@ fn blank(kind: &str, doc: &Document) -> Option<Geom> {
     Some(match kind {
         "LINE" => Geom::Line { a: o, b: o },
         "CIRCLE" => Geom::Circle { c: o, r: 1.0 },
-        "ARC" => Geom::Arc {
-            c: o,
-            r: 1.0,
-            a0: 0.0,
-            a1: std::f64::consts::PI,
-        },
-        "LWPOLYLINE" | "POLYLINE" => Geom::Polyline {
-            verts: vec![],
-            closed: false,
-            width: 0.0,
-        },
-        "ELLIPSE" => Geom::Ellipse {
-            c: o,
-            major: p2(1.0, 0.0),
-            ratio: 0.5,
-            t0: 0.0,
-            t1: std::f64::consts::TAU,
-        },
+        "ARC" => Geom::Arc { c: o, r: 1.0, a0: 0.0, a1: std::f64::consts::PI },
+        "LWPOLYLINE" | "POLYLINE" => Geom::Polyline { verts: vec![], closed: false, width: 0.0 },
+        "ELLIPSE" => Geom::Ellipse { c: o, major: p2(1.0, 0.0), ratio: 0.5, t0: 0.0, t1: std::f64::consts::TAU },
         "POINT" => Geom::Point { p: o, z: 0.0 },
-        "TEXT" => Geom::Text {
-            p: o,
-            align_pt: None,
-            height: doc.header.textsize,
-            rot: 0.0,
-            value: String::new(),
-            style: doc.current_text_style.clone(),
-            h: HAlign::Left,
-            v: VAlign::Baseline,
-            width_factor: 1.0,
-        },
-        "MTEXT" => Geom::MText {
-            p: o,
-            height: doc.header.textsize,
-            width: 0.0,
-            rot: 0.0,
-            value: String::new(),
-            style: doc.current_text_style.clone(),
-            attach: 1,
-        },
-        "ATTDEF" => Geom::AttDef {
-            p: o,
-            height: doc.header.textsize,
-            rot: 0.0,
-            tag: "TAG".into(),
-            prompt: String::new(),
-            value: String::new(),
-            style: doc.current_text_style.clone(),
-        },
-        "INSERT" => Geom::Insert {
-            name: String::new(),
-            p: o,
-            sx: 1.0,
-            sy: 1.0,
-            rot: 0.0,
-            attrs: vec![],
-            dynv: None,
-        },
+        "TEXT" => Geom::Text { p: o, align_pt: None, height: doc.header.textsize, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), h: HAlign::Left, v: VAlign::Baseline, width_factor: 1.0 },
+        "MTEXT" => Geom::MText { p: o, height: doc.header.textsize, width: 0.0, rot: 0.0, value: String::new(), style: doc.current_text_style.clone(), attach: 1 },
+        "ATTDEF" => Geom::AttDef { p: o, height: doc.header.textsize, rot: 0.0, tag: "TAG".into(), prompt: String::new(), value: String::new(), style: doc.current_text_style.clone() },
+        "INSERT" => Geom::Insert { name: String::new(), p: o, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None },
         "SOLID" | "TRACE" => Geom::Solid { pts: [o; 4] },
-        "SPLINE" => Geom::Spline {
-            degree: 3,
-            ctrl: vec![],
-            knots: vec![],
-            fit: vec![],
-            closed: false,
-        },
+        "SPLINE" => Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![], closed: false },
         _ => return None,
     })
 }
 
 /// Applica i gruppi di una lista a un oggetto (ENTMOD) o a uno nuovo (ENTMAKE, `base` None).
 pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Result<Entity, String> {
-    let groups: Vec<(i64, &DV)> = list
-        .items()
-        .into_iter()
-        .filter_map(|x| x.as_group())
-        .collect();
-    let kind = groups
-        .iter()
-        .find(|(c, _)| *c == 0)
-        .and_then(|(_, v)| v.as_str())
-        .map(|s| s.to_uppercase());
+    let groups: Vec<(i64, &DV)> = list.items().into_iter().filter_map(|x| x.as_group()).collect();
+    let kind = groups.iter().find(|(c, _)| *c == 0).and_then(|(_, v)| v.as_str()).map(|s| s.to_uppercase());
     let mut e = match (base, &kind) {
-        (Some(b), Some(k)) if k != b.geom.dxf_name() => {
-            return Err(format!(
-                "entmod: il tipo {} non si può cambiare",
-                b.geom.dxf_name()
-            ))
-        }
+        (Some(b), Some(k)) if k != b.geom.dxf_name() => return Err(format!("entmod: il tipo {} non si può cambiare", b.geom.dxf_name())),
         (Some(b), _) => b.clone(),
         (None, Some(k)) => {
-            let g =
-                blank(k, doc).ok_or_else(|| format!("entmake: tipo di oggetto non gestito {k}"))?;
+            let g = blank(k, doc).ok_or_else(|| format!("entmake: tipo di oggetto non gestito {k}"))?;
             Entity::with_props(g, doc.current_props())
         }
         (None, None) => return Err("entmake: manca il gruppo 0 (tipo)".into()),
@@ -479,12 +322,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
             }
             6 => {
                 if let Some(l) = st {
-                    e.props.linetype =
-                        if l.eq_ignore_ascii_case("BYLAYER") || l.eq_ignore_ascii_case("DALAYER") {
-                            None
-                        } else {
-                            Some(l.to_string())
-                        };
+                    e.props.linetype = if l.eq_ignore_ascii_case("BYLAYER") || l.eq_ignore_ascii_case("DALAYER") { None } else { Some(l.to_string()) };
                 }
             }
             62 => {
@@ -495,8 +333,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
             420 => {
                 if let Some(n) = num {
                     let n = n as i64;
-                    e.props.color =
-                        Color::Rgb((n >> 16 & 255) as u8, (n >> 8 & 255) as u8, (n & 255) as u8);
+                    e.props.color = Color::Rgb((n >> 16 & 255) as u8, (n >> 8 & 255) as u8, (n & 255) as u8);
                 }
             }
             370 => {
@@ -561,13 +398,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 43 => *width = num.unwrap_or(0.0),
                 _ => {}
             },
-            Geom::Ellipse {
-                c,
-                major,
-                ratio,
-                t0,
-                t1,
-            } => match code {
+            Geom::Ellipse { c, major, ratio, t0, t1 } => match code {
                 10 => {
                     if let Some(q) = p {
                         *c = q
@@ -597,17 +428,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                     *z = v.point().map(|t| t.2).unwrap_or(0.0);
                 }
             }
-            Geom::Text {
-                p: pp,
-                align_pt,
-                height,
-                rot,
-                value,
-                style,
-                h,
-                v: va,
-                width_factor,
-            } => match code {
+            Geom::Text { p: pp, align_pt, height, rot, value, style, h, v: va, width_factor } => match code {
                 10 => {
                     if let Some(q) = p {
                         *pp = q
@@ -636,15 +457,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 }
                 _ => {}
             },
-            Geom::MText {
-                p: pp,
-                height,
-                width,
-                rot,
-                value,
-                style,
-                attach,
-            } => match code {
+            Geom::MText { p: pp, height, width, rot, value, style, attach } => match code {
                 10 => {
                     if let Some(q) = p {
                         *pp = q
@@ -658,14 +471,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 50 => *rot = num.unwrap_or(*rot),
                 _ => {}
             },
-            Geom::Insert {
-                name,
-                p: pp,
-                sx,
-                sy,
-                rot,
-                ..
-            } => match code {
+            Geom::Insert { name, p: pp, sx, sy, rot, .. } => match code {
                 2 => *name = st.unwrap_or("").to_string(),
                 10 => {
                     if let Some(q) = p {
@@ -682,14 +488,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                     pts[(*code - 10) as usize] = q;
                 }
             }
-            Geom::Dim {
-                text,
-                style,
-                dim_pt,
-                p1,
-                p2,
-                ..
-            } => match code {
+            Geom::Dim { text, style, dim_pt, p1, p2, .. } => match code {
                 1 => *text = st.unwrap_or("").to_string(),
                 3 => *style = st.unwrap_or("ISO-25").to_string(),
                 10 => {
@@ -714,15 +513,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 52 => *angle = num.unwrap_or(*angle),
                 _ => {}
             },
-            Geom::AttDef {
-                p: pp,
-                height,
-                rot,
-                tag,
-                prompt,
-                value,
-                style,
-            } => match code {
+            Geom::AttDef { p: pp, height, rot, tag, prompt, value, style } => match code {
                 10 => {
                     if let Some(q) = p {
                         *pp = q
@@ -736,13 +527,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 7 => *style = st.unwrap_or("Standard").to_string(),
                 _ => {}
             },
-            Geom::Image {
-                path,
-                p: pp,
-                w,
-                h,
-                rot,
-            } => match code {
+            Geom::Image { path, p: pp, w, h, rot } => match code {
                 10 => {
                     if let Some(q) = p {
                         *pp = q
@@ -759,12 +544,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 40 => *height = num.unwrap_or(*height),
                 _ => {}
             },
-            Geom::Viewport { .. }
-            | Geom::Region { .. }
-            | Geom::Surface { .. }
-            | Geom::Solid3d { .. }
-            | Geom::Table { .. }
-            | Geom::Wipeout { .. } => {}
+            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } | Geom::Solid3d { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {}
         }
     }
     if is_poly && seen10 {
@@ -773,13 +553,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
         }
     }
     if is_spline {
-        if let Geom::Spline {
-            ctrl: c,
-            fit: f,
-            knots: k,
-            ..
-        } = &mut e.geom
-        {
+        if let Geom::Spline { ctrl: c, fit: f, knots: k, .. } = &mut e.geom {
             if !ctrl.is_empty() {
                 *c = ctrl;
                 *k = knots;
@@ -789,22 +563,9 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
             }
         }
     }
-    if let Geom::Hatch {
-        pattern,
-        scale,
-        angle,
-        loops,
-        solid,
-        ..
-    } = &e.geom
-    {
+    if let Geom::Hatch { pattern, scale, angle, loops, solid, .. } = &e.geom {
         // ricalcola le linee del motivo dopo un cambio di scala o angolo
-        let h = hatch::make_hatch(
-            loops.clone(),
-            if *solid { "SOLID" } else { pattern },
-            *scale,
-            *angle,
-        );
+        let h = hatch::make_hatch(loops.clone(), if *solid { "SOLID" } else { pattern }, *scale, *angle);
         e.geom = h;
     }
     if let Geom::Insert { name, .. } = &e.geom {
@@ -825,19 +586,13 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
 
 /// Il valore di un gruppo nella lista di un oggetto (per i filtri di SSGET).
 fn group_value<'a>(list: &'a DV, code: i64) -> Option<&'a DV> {
-    list.items()
-        .into_iter()
-        .filter_map(|x| x.as_group())
-        .find(|(c, _)| *c == code)
-        .map(|(_, v)| v)
+    list.items().into_iter().filter_map(|x| x.as_group()).find(|(c, _)| *c == code).map(|(_, v)| v)
 }
 
 /// Filtro di SSGET: ogni gruppo deve corrispondere (stringhe con WCMATCH, senza maiuscole/minuscole).
 pub fn filter_ok(list: &DV, filter: &DV) -> bool {
     for f in filter.items() {
-        let Some((code, want)) = f.as_group() else {
-            continue;
-        };
+        let Some((code, want)) = f.as_group() else { continue };
         if code == -4 {
             continue;
         }
@@ -846,12 +601,9 @@ pub fn filter_ok(list: &DV, filter: &DV) -> bool {
             (DV::Str(w), Some(DV::Str(h))) => {
                 let (w, h) = (w.to_uppercase(), h.to_uppercase());
                 // "LWPOLYLINE" risponde anche a "POLYLINE"
-                gbcad_lisp::wcmatch(&h, &w)
-                    || (code == 0 && h == "LWPOLYLINE" && gbcad_lisp::wcmatch("POLYLINE", &w))
+                gbcad_lisp::wcmatch(&h, &w) || (code == 0 && h == "LWPOLYLINE" && gbcad_lisp::wcmatch("POLYLINE", &w))
             }
-            (w, Some(h)) if w.num().is_some() && h.num().is_some() => {
-                (w.num().unwrap() - h.num().unwrap()).abs() < 1e-9
-            }
+            (w, Some(h)) if w.num().is_some() && h.num().is_some() => (w.num().unwrap() - h.num().unwrap()).abs() < 1e-9,
             (w, None) if code == 62 => w.num() == Some(256.0),
             (w, Some(h)) => w == h,
             _ => false,

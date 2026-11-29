@@ -6,16 +6,7 @@ use gbcad_core::P2;
 pub fn parse_number(s: &str) -> Option<f64> {
     let t = s.trim();
     // si accetta anche la virgola decimale se è l'unico separatore ("2,5")
-    t.parse::<f64>()
-        .ok()
-        .or_else(|| {
-            if t.matches(',').count() == 1 && !t.contains('.') {
-                t.replace(',', ".").parse().ok()
-            } else {
-                None
-            }
-        })
-        .filter(|v: &f64| v.is_finite())
+    t.parse::<f64>().ok().or_else(|| if t.matches(',').count() == 1 && !t.contains('.') { t.replace(',', ".").parse().ok() } else { None }).filter(|v: &f64| v.is_finite())
 }
 
 fn num(s: &str) -> Option<f64> {
@@ -33,11 +24,7 @@ pub fn parse_point(s: &str, last: Option<P2>, base: Option<P2>, cursor: P2) -> O
     } else {
         (false, t)
     };
-    let origin = if rel {
-        last.or(base).unwrap_or(P2::ZERO)
-    } else {
-        P2::ZERO
-    };
+    let origin = if rel { last.or(base).unwrap_or(P2::ZERO) } else { P2::ZERO };
     if rel && body.trim().is_empty() {
         return Some(origin);
     }
@@ -101,14 +88,8 @@ mod tests {
     #[test]
     fn points() {
         let last = Some(P2::new(10.0, 10.0));
-        assert_eq!(
-            parse_point("5,7", last, None, P2::ZERO),
-            Some(P2::new(5.0, 7.0))
-        );
-        assert_eq!(
-            parse_point("@5,0", last, None, P2::ZERO),
-            Some(P2::new(15.0, 10.0))
-        );
+        assert_eq!(parse_point("5,7", last, None, P2::ZERO), Some(P2::new(5.0, 7.0)));
+        assert_eq!(parse_point("@5,0", last, None, P2::ZERO), Some(P2::new(15.0, 10.0)));
         let p = parse_point("@10<90", last, None, P2::ZERO).unwrap();
         assert!(p.approx_eq(P2::new(10.0, 20.0), 1e-9));
         let p = parse_point("25", last, last, P2::new(100.0, 10.0)).unwrap();

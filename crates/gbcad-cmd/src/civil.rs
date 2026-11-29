@@ -41,13 +41,7 @@ pub(crate) fn label_height(span: f64) -> f64 {
     }
     let k = 10f64.powf(h.log10().floor());
     let m = h / k;
-    (if m < 2.0 {
-        1.0
-    } else if m < 5.0 {
-        2.0
-    } else {
-        5.0
-    }) * k
+    (if m < 2.0 { 1.0 } else if m < 5.0 { 2.0 } else { 5.0 }) * k
 }
 
 /// Passo "tondo" (1, 2, 5 × 10^n) per circa `n` divisioni.
@@ -55,15 +49,7 @@ pub(crate) fn nice_step(range: f64, n: f64) -> f64 {
     let raw = (range / n).max(1e-9);
     let k = 10f64.powf(raw.log10().floor());
     let m = raw / k;
-    (if m < 1.5 {
-        1.0
-    } else if m < 3.5 {
-        2.0
-    } else if m < 7.5 {
-        5.0
-    } else {
-        10.0
-    }) * k
+    (if m < 1.5 { 1.0 } else if m < 3.5 { 2.0 } else if m < 7.5 { 5.0 } else { 10.0 }) * k
 }
 
 pub(crate) fn surface_of(st: &State, id: EntityId) -> Option<(Vec<[f64; 3]>, Vec<[u32; 3]>)> {
@@ -87,10 +73,7 @@ impl Command for ElevCmd {
     }
     fn start(&mut self, st: &mut State) -> Flow {
         let z = st.vars.elev;
-        st.ask(
-            Want::Value,
-            &format!("Specificare nuova quota di default <{}>:", fmt(z)),
-        );
+        st.ask(Want::Value, &format!("Specificare nuova quota di default <{}>:", fmt(z)));
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
@@ -150,8 +133,7 @@ impl Engine {
                 lab.push(' ');
                 lab.push_str(d);
             }
-            st.doc
-                .add_with(Geom::text(at + p2(h * 0.6, h * 0.3), h, &lab), pl.clone());
+            st.doc.add_with(Geom::text(at + p2(h * 0.6, h * 0.3), h, &lab), pl.clone());
         }
         st.msg(format!("{} punti importati sul livello PUNTI.", pts.len()));
         st.view_request = Some(crate::ViewRequest::Extents);
@@ -191,22 +173,14 @@ impl Command for TinCmd {
             let ids = std::mem::take(&mut st.sel);
             return self.got(st, &ids);
         }
-        st.ask(
-            Want::Selection,
-            "Selezionare i punti quotati (Invio = tutti i punti del disegno):",
-        );
+        st.ask(Want::Selection, "Selezionare i punti quotati (Invio = tutti i punti del disegno):");
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match inp {
             Input::Enter if self.pts.is_empty() => {
                 let ids: Vec<EntityId> = if st.sel.is_empty() {
-                    st.doc
-                        .ents()
-                        .iter()
-                        .filter(|e| matches!(e.geom, Geom::Point { .. }) && st.doc.is_visible(e))
-                        .map(|e| e.id)
-                        .collect()
+                    st.doc.ents().iter().filter(|e| matches!(e.geom, Geom::Point { .. }) && st.doc.is_visible(e)).map(|e| e.id).collect()
                 } else {
                     std::mem::take(&mut st.sel)
                 };
@@ -227,10 +201,7 @@ impl TinCmd {
             return Flow::Done;
         }
         st.msg(format!("{} punti.", self.pts.len()));
-        st.ask(
-            Want::Value,
-            "Specificare la lunghezza massima dei lati <nessun limite>:",
-        );
+        st.ask(Want::Value, "Specificare la lunghezza massima dei lati <nessun limite>:");
         Flow::Continue
     }
     fn build(&mut self, st: &mut State, max_edge: Option<f64>) -> Flow {
@@ -240,30 +211,11 @@ impl TinCmd {
             return Flow::Done;
         }
         st.checkpoint("Superficie");
-        let n = st
-            .doc
-            .ents()
-            .iter()
-            .filter(|e| matches!(e.geom, Geom::Surface { .. }))
-            .count()
-            + 1;
+        let n = st.doc.ents().iter().filter(|e| matches!(e.geom, Geom::Surface { .. })).count() + 1;
         let pr = props_on(st, "TIN", 8);
         let (a2, a3) = civil::areas(&self.pts, &tris);
-        st.msg(format!(
-            "Superficie TIN{n}: {} punti, {} triangoli, area piana {:.2}, area 3D {:.2}.",
-            self.pts.len(),
-            tris.len(),
-            a2,
-            a3
-        ));
-        st.doc.add_with(
-            Geom::Surface {
-                name: format!("TIN{n}"),
-                pts: std::mem::take(&mut self.pts),
-                tris,
-            },
-            pr,
-        );
+        st.msg(format!("Superficie TIN{n}: {} punti, {} triangoli, area piana {:.2}, area 3D {:.2}.", self.pts.len(), tris.len(), a2, a3));
+        st.doc.add_with(Geom::Surface { name: format!("TIN{n}"), pts: std::mem::take(&mut self.pts), tris }, pr);
         Flow::Done
     }
 }
@@ -314,9 +266,7 @@ impl Command for ContoursCmd {
 
 impl ContoursCmd {
     fn build(&mut self, st: &mut State, id: EntityId, every: i64) -> Flow {
-        let Some((pts, tris)) = surface_of(st, id) else {
-            return Flow::Done;
-        };
+        let Some((pts, tris)) = surface_of(st, id) else { return Flow::Done };
         let cs = civil::contours(&pts, &tris, self.interval);
         if cs.is_empty() {
             st.msg("Nessuna curva: la superficie è piana o l'equidistanza è troppo grande.");
@@ -335,11 +285,7 @@ impl ContoursCmd {
         for c in &cs {
             let k = (c.z / self.interval).round() as i64;
             let is_major = k.rem_euclid(every) == 0;
-            let pr = if is_major {
-                major.clone()
-            } else {
-                minor.clone()
-            };
+            let pr = if is_major { major.clone() } else { minor.clone() };
             st.doc.add_with(Geom::polyline(&c.pts, c.closed), pr);
             if is_major {
                 n2 += 1;
@@ -352,14 +298,7 @@ impl ContoursCmd {
                         ang += std::f64::consts::PI;
                     }
                     let mut t = Geom::text(a.lerp(b, 0.5), h, &format!("{:.2}", c.z));
-                    if let Geom::Text {
-                        rot,
-                        h: ha,
-                        v,
-                        align_pt,
-                        ..
-                    } = &mut t
-                    {
+                    if let Geom::Text { rot, h: ha, v, align_pt, .. } = &mut t {
                         *rot = ang;
                         *ha = HAlign::Center;
                         *v = VAlign::Middle;
@@ -371,11 +310,7 @@ impl ContoursCmd {
                 n1 += 1;
             }
         }
-        st.msg(format!(
-            "{} curve di livello ({n2} principali, {n1} secondarie), equidistanza {}.",
-            cs.len(),
-            self.interval
-        ));
+        st.msg(format!("{} curve di livello ({n2} principali, {n1} secondarie), equidistanza {}.", cs.len(), self.interval));
         Flow::Done
     }
 }
@@ -404,11 +339,7 @@ impl Command for VolumesCmd {
                 };
                 let zmin = pts.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
                 let zmax = pts.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
-                st.msg(format!(
-                    "Quote della superficie da {} a {}.",
-                    fmt(zmin),
-                    fmt(zmax)
-                ));
+                st.msg(format!("Quote della superficie da {} a {}.", fmt(zmin), fmt(zmax)));
                 self.surf = Some(id);
                 st.ask(Want::Value, "Specificare la quota del piano di progetto:");
                 Flow::Continue
@@ -457,9 +388,7 @@ impl Command for ElevAtCmd {
             (Some(id), Input::Point(p)) => {
                 if let Some((pts, tris)) = surface_of(st, id) {
                     match civil::elevation_at(&pts, &tris, p) {
-                        Some(z) => {
-                            st.msg(format!("X = {:.3}  Y = {:.3}  Z = {}", p.x, p.y, fmt(z)))
-                        }
+                        Some(z) => st.msg(format!("X = {:.3}  Y = {:.3}  Z = {}", p.x, p.y, fmt(z))),
                         None => st.msg("Il punto è fuori dalla superficie."),
                     }
                 }
@@ -508,10 +437,7 @@ impl Command for ProfileCmd {
                     return Flow::Continue;
                 }
                 self.surf = Some(id);
-                st.ask(
-                    Want::Entity,
-                    "Selezionare l'asse del profilo (linea o polilinea):",
-                );
+                st.ask(Want::Entity, "Selezionare l'asse del profilo (linea o polilinea):");
             }
             Input::Pick(id, _) if self.path.is_empty() => {
                 match st.doc.get(id).and_then(|e| path_of(&e.geom)) {
@@ -537,12 +463,8 @@ impl Command for ProfileCmd {
 
 impl ProfileCmd {
     fn build(&mut self, st: &mut State, exag: f64) -> Flow {
-        let (Some(id), Some(o)) = (self.surf, self.at) else {
-            return Flow::Done;
-        };
-        let Some((pts, tris)) = surface_of(st, id) else {
-            return Flow::Done;
-        };
+        let (Some(id), Some(o)) = (self.surf, self.at) else { return Flow::Done };
+        let Some((pts, tris)) = surface_of(st, id) else { return Flow::Done };
         let prof = civil::profile(&pts, &tris, &self.path);
         let zs: Vec<f64> = prof.iter().filter_map(|p| p.1).collect();
         if zs.is_empty() {
@@ -581,13 +503,9 @@ impl ProfileCmd {
         // griglia: orizzontali alle quote, verticali alle progressive
         let mut z = zref;
         while z <= ztop + 1e-9 {
-            st.doc
-                .add_with(Geom::line(p2(o.x, y(z)), p2(o.x + len, y(z))), grid.clone());
+            st.doc.add_with(Geom::line(p2(o.x, y(z)), p2(o.x + len, y(z))), grid.clone());
             let mut t = Geom::text(p2(o.x - h * 0.8, y(z)), h, &format!("{z:.2}"));
-            if let Geom::Text {
-                h: ha, v, align_pt, ..
-            } = &mut t
-            {
+            if let Geom::Text { h: ha, v, align_pt, .. } = &mut t {
                 *ha = HAlign::Right;
                 *v = VAlign::Middle;
                 *align_pt = Some(p2(o.x - h * 0.8, y(z)));
@@ -598,16 +516,10 @@ impl ProfileCmd {
         let mut s: f64 = 0.0;
         loop {
             let s_here = s.min(len);
-            st.doc.add_with(
-                Geom::line(p2(o.x + s_here, y(zref)), p2(o.x + s_here, y(ztop))),
-                grid.clone(),
-            );
+            st.doc.add_with(Geom::line(p2(o.x + s_here, y(zref)), p2(o.x + s_here, y(ztop))), grid.clone());
             let lab = p2(o.x + s_here, y(zref) - h * 1.5);
             let mut t = Geom::text(lab, h, &format!("{s_here:.2}"));
-            if let Geom::Text {
-                h: ha, v, align_pt, ..
-            } = &mut t
-            {
+            if let Geom::Text { h: ha, v, align_pt, .. } = &mut t {
                 *ha = HAlign::Center;
                 *v = VAlign::Top;
                 *align_pt = Some(lab);
@@ -619,12 +531,7 @@ impl ProfileCmd {
             s += sstep;
         }
         st.doc.add_with(Geom::text(p2(o.x, y(ztop) + h * 1.5), h * 1.4, &format!("PROFILO LONGITUDINALE  -  scala verticale {exag}:1  -  quota di riferimento {zref:.2}")), txt);
-        st.msg(format!(
-            "Profilo: lunghezza {:.2}, quote da {} a {}.",
-            len,
-            fmt(zmin),
-            fmt(zmax)
-        ));
+        st.msg(format!("Profilo: lunghezza {:.2}, quote da {} a {}.", len, fmt(zmin), fmt(zmax)));
         st.view_request = Some(crate::ViewRequest::Extents);
         Flow::Done
     }
@@ -667,35 +574,19 @@ impl Command for AttDefCmd {
                 // come AutoCAD: maiuscola e senza spazi
                 self.tag = t.to_uppercase().replace(' ', "_");
                 self.step = 1;
-                st.ask(
-                    Want::Text,
-                    "Specificare il messaggio di richiesta dell'attributo:",
-                );
+                st.ask(Want::Text, "Specificare il messaggio di richiesta dell'attributo:");
             }
             1 => {
-                self.prompt = text
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or_else(|| self.tag.clone());
+                self.prompt = text.filter(|t| !t.is_empty()).unwrap_or_else(|| self.tag.clone());
                 self.step = 2;
-                st.ask(
-                    Want::Text,
-                    "Specificare il valore di default dell'attributo:",
-                );
+                st.ask(Want::Text, "Specificare il valore di default dell'attributo:");
             }
             2 => {
                 self.value = text.unwrap_or_default();
                 self.step = 3;
-                let h = st
-                    .doc
-                    .text_style("Standard")
-                    .map(|s| s.height)
-                    .filter(|h| *h > 0.0)
-                    .unwrap_or(2.5);
+                let h = st.doc.text_style("Standard").map(|s| s.height).filter(|h| *h > 0.0).unwrap_or(2.5);
                 self.height = h;
-                st.ask(
-                    Want::Value,
-                    &format!("Specificare l'altezza del testo <{h}>:"),
-                );
+                st.ask(Want::Value, &format!("Specificare l'altezza del testo <{h}>:"));
             }
             _ => {}
         }
@@ -706,19 +597,8 @@ impl Command for AttDefCmd {
 impl AttDefCmd {
     fn place(&mut self, st: &mut State, p: P2) -> Flow {
         st.checkpoint("Definizione attributo");
-        st.add(Geom::AttDef {
-            p,
-            height: self.height,
-            rot: st.vars.text_rot,
-            tag: self.tag.clone(),
-            prompt: self.prompt.clone(),
-            value: self.value.clone(),
-            style: "Standard".into(),
-        });
-        st.msg(format!(
-            "Attributo {} definito: includerlo in un blocco con BLOCCO.",
-            self.tag
-        ));
+        st.add(Geom::AttDef { p, height: self.height, rot: st.vars.text_rot, tag: self.tag.clone(), prompt: self.prompt.clone(), value: self.value.clone(), style: "Standard".into() });
+        st.msg(format!("Attributo {} definito: includerlo in un blocco con BLOCCO.", self.tag));
         Flow::Done
     }
 }
@@ -781,21 +661,12 @@ impl Command for AttEditCmd {
 
 /// Gli attributi di un inserimento: (etichetta, messaggio, valore attuale).
 pub fn insert_attributes(doc: &Document, g: &Geom) -> Vec<(String, String, String)> {
-    let Geom::Insert { name, attrs, .. } = g else {
-        return vec![];
-    };
+    let Geom::Insert { name, attrs, .. } = g else { return vec![] };
     let mut out: Vec<(String, String, String)> = Vec::new();
     if let Some(b) = doc.blocks.get(name) {
         for e in &b.entities {
-            if let Geom::AttDef {
-                tag, prompt, value, ..
-            } = &e.geom
-            {
-                let v = attrs
-                    .iter()
-                    .find(|a| a.0.eq_ignore_ascii_case(tag))
-                    .map(|a| a.1.clone())
-                    .unwrap_or_else(|| value.clone());
+            if let Geom::AttDef { tag, prompt, value, .. } = &e.geom {
+                let v = attrs.iter().find(|a| a.0.eq_ignore_ascii_case(tag)).map(|a| a.1.clone()).unwrap_or_else(|| value.clone());
                 out.push((tag.clone(), prompt.clone(), v));
             }
         }
@@ -811,9 +682,7 @@ pub fn insert_attributes(doc: &Document, g: &Geom) -> Vec<(String, String, Strin
 
 impl AttEditCmd {
     fn pick(&mut self, st: &mut State, id: EntityId) -> Flow {
-        let Some(e) = st.doc.get(id) else {
-            return Flow::Done;
-        };
+        let Some(e) = st.doc.get(id) else { return Flow::Done };
         let list = insert_attributes(&st.doc, &e.geom);
         if list.is_empty() {
             st.msg("Il blocco selezionato non ha attributi.");
@@ -837,15 +706,9 @@ impl AttEditCmd {
             self.ask(st);
             return Flow::Continue;
         }
-        let Some(id) = self.target else {
-            return Flow::Done;
-        };
+        let Some(id) = self.target else { return Flow::Done };
         st.checkpoint("Modifica attributi");
-        if let Some(Entity {
-            geom: Geom::Insert { attrs, .. },
-            ..
-        }) = st.doc.get_mut(id)
-        {
+        if let Some(Entity { geom: Geom::Insert { attrs, .. }, .. }) = st.doc.get_mut(id) {
             *attrs = std::mem::take(&mut self.values);
         }
         st.msg("Attributi aggiornati.");

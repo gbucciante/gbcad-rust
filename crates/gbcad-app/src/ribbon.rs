@@ -36,18 +36,7 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 10] = [
-        Tab::Home,
-        Tab::Insert,
-        Tab::Annotate,
-        Tab::Parametric,
-        Tab::Solid,
-        Tab::View,
-        Tab::Manage,
-        Tab::Output,
-        Tab::Survey,
-        Tab::Express,
-    ];
+    pub const ALL: [Tab; 10] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::Solid, Tab::View, Tab::Manage, Tab::Output, Tab::Survey, Tab::Express];
     pub fn label(&self) -> &'static str {
         match self {
             Tab::Home => "Inizio",
@@ -71,45 +60,18 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
     let o = r.center() - Vec2::splat(s / 2.0);
     let q = |x: f32, y: f32| Pos2::new(o.x + x * s, o.y + y * s);
     let w = (s / 16.0).max(1.0);
-    let ln = |a: (f32, f32), b: (f32, f32), c: Color32| {
-        p.line_segment([q(a.0, a.1), q(b.0, b.1)], Stroke::new(w, c))
-    };
-    let pl = |pts: &[(f32, f32)], c: Color32| {
-        p.add(Shape::line(
-            pts.iter().map(|t| q(t.0, t.1)).collect(),
-            Stroke::new(w, c),
-        ))
-    };
-    let poly = |pts: &[(f32, f32)], c: Color32| {
-        p.add(Shape::closed_line(
-            pts.iter().map(|t| q(t.0, t.1)).collect(),
-            Stroke::new(w, c),
-        ))
-    };
-    let fill = |pts: &[(f32, f32)], c: Color32| {
-        p.add(Shape::convex_polygon(
-            pts.iter().map(|t| q(t.0, t.1)).collect(),
-            c,
-            Stroke::NONE,
-        ))
-    };
-    let grip = |x: f32, y: f32, c: Color32| {
-        p.rect_filled(
-            Rect::from_center_size(q(x, y), Vec2::splat(s * 0.14)),
-            0.0,
-            c,
-        )
-    };
-    let circ =
-        |x: f32, y: f32, rr: f32, c: Color32| p.circle_stroke(q(x, y), rr * s, Stroke::new(w, c));
+    let ln = |a: (f32, f32), b: (f32, f32), c: Color32| p.line_segment([q(a.0, a.1), q(b.0, b.1)], Stroke::new(w, c));
+    let pl = |pts: &[(f32, f32)], c: Color32| p.add(Shape::line(pts.iter().map(|t| q(t.0, t.1)).collect(), Stroke::new(w, c)));
+    let poly = |pts: &[(f32, f32)], c: Color32| p.add(Shape::closed_line(pts.iter().map(|t| q(t.0, t.1)).collect(), Stroke::new(w, c)));
+    let fill = |pts: &[(f32, f32)], c: Color32| p.add(Shape::convex_polygon(pts.iter().map(|t| q(t.0, t.1)).collect(), c, Stroke::NONE));
+    let grip = |x: f32, y: f32, c: Color32| p.rect_filled(Rect::from_center_size(q(x, y), Vec2::splat(s * 0.14)), 0.0, c);
+    let circ = |x: f32, y: f32, rr: f32, c: Color32| p.circle_stroke(q(x, y), rr * s, Stroke::new(w, c));
     let arc = |x: f32, y: f32, rr: f32, a0: f32, a1: f32, c: Color32| {
         let n = 24;
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                let a = a0 + (a1 - a0) * i as f32 / n as f32;
-                q(x + rr * a.cos(), y - rr * a.sin())
-            })
-            .collect();
+        let pts: Vec<Pos2> = (0..=n).map(|i| {
+            let a = a0 + (a1 - a0) * i as f32 / n as f32;
+            q(x + rr * a.cos(), y - rr * a.sin())
+        }).collect();
         p.add(Shape::line(pts, Stroke::new(w, c)));
     };
     let arrow = |a: (f32, f32), b: (f32, f32), c: Color32| {
@@ -118,14 +80,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         let l = (d.0 * d.0 + d.1 * d.1).sqrt().max(1e-6);
         let (ux, uy) = (d.0 / l, d.1 / l);
         let h = 0.16;
-        fill(
-            &[
-                b,
-                (b.0 - ux * h - uy * h * 0.5, b.1 - uy * h + ux * h * 0.5),
-                (b.0 - ux * h + uy * h * 0.5, b.1 - uy * h - ux * h * 0.5),
-            ],
-            c,
-        );
+        fill(&[b, (b.0 - ux * h - uy * h * 0.5, b.1 - uy * h + ux * h * 0.5), (b.0 - ux * h + uy * h * 0.5, b.1 - uy * h - ux * h * 0.5)], c);
     };
     let hatch_lines = |x0: f32, y0: f32, x1: f32, y1: f32, c: Color32| {
         let mut k = -1.0;
@@ -137,28 +92,27 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 let y = y1 - (x - x0) - k * (y1 - y0);
                 pts.push((x, y));
             }
-            let clip =
-                |(x, y): (f32, f32), (xa, ya): (f32, f32)| -> Option<((f32, f32), (f32, f32))> {
-                    // ritaglio semplice per y
-                    let (mut a, mut b) = ((x, y), (xa, ya));
-                    for (lo, hi) in [(y0, y1)] {
-                        if a.1 > b.1 {
-                            std::mem::swap(&mut a, &mut b);
-                        }
-                        if b.1 < lo || a.1 > hi {
-                            return None;
-                        }
-                        let (a0, b0) = (a, b);
-                        let fx = |yy: f32| a0.0 + (b0.0 - a0.0) * (yy - a0.1) / (b0.1 - a0.1);
-                        if a.1 < lo {
-                            a = (fx(lo), lo);
-                        }
-                        if b.1 > hi {
-                            b = (fx(hi), hi);
-                        }
+            let clip = |(x, y): (f32, f32), (xa, ya): (f32, f32)| -> Option<((f32, f32), (f32, f32))> {
+                // ritaglio semplice per y
+                let (mut a, mut b) = ((x, y), (xa, ya));
+                for (lo, hi) in [(y0, y1)] {
+                    if a.1 > b.1 {
+                        std::mem::swap(&mut a, &mut b);
                     }
-                    Some((a, b))
-                };
+                    if b.1 < lo || a.1 > hi {
+                        return None;
+                    }
+                    let (a0, b0) = (a, b);
+                    let fx = |yy: f32| a0.0 + (b0.0 - a0.0) * (yy - a0.1) / (b0.1 - a0.1);
+                    if a.1 < lo {
+                        a = (fx(lo), lo);
+                    }
+                    if b.1 > hi {
+                        b = (fx(hi), hi);
+                    }
+                }
+                Some((a, b))
+            };
             if let Some((a, b)) = clip(pts[0], pts[1]) {
                 ln(a, b, c);
             }
@@ -195,32 +149,26 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             grip(0.88, 0.25, B);
         }
         "polygon" => {
-            let pts: Vec<(f32, f32)> = (0..6)
-                .map(|i| {
-                    let a = std::f32::consts::PI / 3.0 * i as f32;
-                    (0.5 + 0.38 * a.cos(), 0.5 + 0.38 * a.sin())
-                })
-                .collect();
+            let pts: Vec<(f32, f32)> = (0..6).map(|i| {
+                let a = std::f32::consts::PI / 3.0 * i as f32;
+                (0.5 + 0.38 * a.cos(), 0.5 + 0.38 * a.sin())
+            }).collect();
             poly(&pts, W);
             grip(0.5, 0.5, B);
         }
         "ellipse" => {
-            let pts: Vec<(f32, f32)> = (0..40)
-                .map(|i| {
-                    let a = std::f32::consts::TAU * i as f32 / 40.0;
-                    (0.5 + 0.4 * a.cos(), 0.5 + 0.22 * a.sin())
-                })
-                .collect();
+            let pts: Vec<(f32, f32)> = (0..40).map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / 40.0;
+                (0.5 + 0.4 * a.cos(), 0.5 + 0.22 * a.sin())
+            }).collect();
             poly(&pts, W);
             grip(0.5, 0.5, B);
         }
         "spline" => {
-            let pts: Vec<(f32, f32)> = (0..=30)
-                .map(|i| {
-                    let t = i as f32 / 30.0;
-                    (0.1 + 0.8 * t, 0.5 - 0.3 * (t * 6.0).sin())
-                })
-                .collect();
+            let pts: Vec<(f32, f32)> = (0..=30).map(|i| {
+                let t = i as f32 / 30.0;
+                (0.1 + 0.8 * t, 0.5 - 0.3 * (t * 6.0).sin())
+            }).collect();
             pl(&pts, W);
             grip(0.1, 0.5, B);
             grip(0.9, 0.5 - 0.3 * 6.0f32.sin(), B);
@@ -290,10 +238,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             for i in 0..3 {
                 for j in 0..3 {
                     let (x, y) = (0.12 + i as f32 * 0.29, 0.12 + j as f32 * 0.29);
-                    poly(
-                        &[(x, y), (x + 0.18, y), (x + 0.18, y + 0.18), (x, y + 0.18)],
-                        if i == 0 && j == 2 { B } else { W },
-                    );
+                    poly(&[(x, y), (x + 0.18, y), (x + 0.18, y + 0.18), (x, y + 0.18)], if i == 0 && j == 2 { B } else { W });
                 }
             }
         }
@@ -305,10 +250,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             arrow((0.7, 0.7), (0.92, 0.92), Y);
         }
         "erase" => {
-            fill(
-                &[(0.2, 0.6), (0.55, 0.2), (0.85, 0.45), (0.5, 0.85)],
-                Color32::from_rgb(240, 150, 160),
-            );
+            fill(&[(0.2, 0.6), (0.55, 0.2), (0.85, 0.45), (0.5, 0.85)], Color32::from_rgb(240, 150, 160));
             ln((0.35, 0.42), (0.68, 0.72), W);
             ln((0.1, 0.92), (0.9, 0.92), G);
         }
@@ -384,11 +326,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "dimstyle" => {
             arrow((0.5, 0.35), (0.12, 0.35), W);
             arrow((0.5, 0.35), (0.88, 0.35), W);
-            p.rect_stroke(
-                Rect::from_min_max(q(0.2, 0.55), q(0.8, 0.9)),
-                0.0,
-                Stroke::new(w, Y),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.55), q(0.8, 0.9)), 0.0, Stroke::new(w, Y));
         }
         "style" => {
             ln((0.15, 0.2), (0.6, 0.2), W);
@@ -408,15 +346,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "layer" => {
             for (i, c) in [(0, G), (1, B), (2, W)] {
                 let y = 0.3 + i as f32 * 0.2;
-                fill(
-                    &[
-                        (0.1, y + 0.08),
-                        (0.5, y - 0.1),
-                        (0.9, y + 0.08),
-                        (0.5, y + 0.26),
-                    ],
-                    c,
-                );
+                fill(&[(0.1, y + 0.08), (0.5, y - 0.1), (0.9, y + 0.08), (0.5, y + 0.26)], c);
             }
         }
         "layoff" => {
@@ -440,25 +370,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             p.circle_filled(q(0.5, 0.42), s * 0.26, Y);
             for k in 0..8 {
                 let a = std::f32::consts::PI / 4.0 * k as f32;
-                ln(
-                    (0.5 + 0.32 * a.cos(), 0.42 + 0.32 * a.sin()),
-                    (0.5 + 0.42 * a.cos(), 0.42 + 0.42 * a.sin()),
-                    Y,
-                );
+                ln((0.5 + 0.32 * a.cos(), 0.42 + 0.32 * a.sin()), (0.5 + 0.42 * a.cos(), 0.42 + 0.42 * a.sin()), Y);
             }
         }
         "laycur" | "laymcur" => {
             for (i, c) in [(0, G), (1, W)] {
                 let y = 0.4 + i as f32 * 0.25;
-                fill(
-                    &[
-                        (0.1, y + 0.08),
-                        (0.5, y - 0.1),
-                        (0.9, y + 0.08),
-                        (0.5, y + 0.26),
-                    ],
-                    c,
-                );
+                fill(&[(0.1, y + 0.08), (0.5, y - 0.1), (0.9, y + 0.08), (0.5, y + 0.26)], c);
             }
             p.circle_filled(q(0.8, 0.2), s * 0.12, GR);
         }
@@ -482,18 +400,11 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         "area" => {
-            fill(
-                &[(0.15, 0.8), (0.3, 0.2), (0.85, 0.35), (0.75, 0.85)],
-                Color32::from_rgba_unmultiplied(70, 160, 255, 90),
-            );
+            fill(&[(0.15, 0.8), (0.3, 0.2), (0.85, 0.35), (0.75, 0.85)], Color32::from_rgba_unmultiplied(70, 160, 255, 90));
             poly(&[(0.15, 0.8), (0.3, 0.2), (0.85, 0.35), (0.75, 0.85)], W);
         }
         "list" | "id" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.2, 0.1), q(0.8, 0.9)),
-                0.0,
-                Stroke::new(w, W),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.1), q(0.8, 0.9)), 0.0, Stroke::new(w, W));
             for i in 0..4 {
                 let y = 0.28 + i as f32 * 0.16;
                 ln((0.3, y), (0.7, y), G);
@@ -511,21 +422,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 arc(0.42, 0.44, 0.11, 0.3, 3.6, B);
                 arrow((0.33, 0.36), (0.3, 0.46), B);
             } else if id == "zoomsel" {
-                p.rect_stroke(
-                    Rect::from_min_max(q(0.32, 0.32), q(0.52, 0.52)),
-                    0.0,
-                    Stroke::new(w, Y),
-                );
+                p.rect_stroke(Rect::from_min_max(q(0.32, 0.32), q(0.52, 0.52)), 0.0, Stroke::new(w, Y));
                 grip(0.32, 0.32, B);
             } else if id == "zoomext" {
                 ln((0.3, 0.42), (0.54, 0.42), B);
                 ln((0.42, 0.3), (0.42, 0.54), B);
             } else {
-                p.rect_stroke(
-                    Rect::from_min_max(q(0.3, 0.32), q(0.54, 0.52)),
-                    0.0,
-                    Stroke::new(w, B),
-                );
+                p.rect_stroke(Rect::from_min_max(q(0.3, 0.32), q(0.54, 0.52)), 0.0, Stroke::new(w, B));
             }
         }
         "pan" => {
@@ -540,203 +443,81 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             fill(&[(0.78, 0.3), (0.95, 0.5), (0.7, 0.55)], GR);
         }
         "mview" | "layout" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.08, 0.15), q(0.92, 0.85)),
-                0.0,
-                Stroke::new(w, W),
-            );
-            p.rect_stroke(
-                Rect::from_min_max(q(0.2, 0.25), q(0.65, 0.65)),
-                0.0,
-                Stroke::new(w, B),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.15), q(0.92, 0.85)), 0.0, Stroke::new(w, W));
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.25), q(0.65, 0.65)), 0.0, Stroke::new(w, B));
             circ(0.42, 0.45, 0.12, G);
         }
         "plot" | "pdf" | "svg" => {
             fill(&[(0.2, 0.4), (0.8, 0.4), (0.8, 0.75), (0.2, 0.75)], G);
-            p.rect_stroke(
-                Rect::from_min_max(q(0.3, 0.1), q(0.7, 0.4)),
-                0.0,
-                Stroke::new(w, W),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.3, 0.1), q(0.7, 0.4)), 0.0, Stroke::new(w, W));
             fill(&[(0.3, 0.65), (0.7, 0.65), (0.7, 0.92), (0.3, 0.92)], W);
             if id != "plot" {
-                p.text(
-                    q(0.5, 0.79),
-                    egui::Align2::CENTER_CENTER,
-                    if id == "pdf" { "PDF" } else { "SVG" },
-                    egui::FontId::proportional(s * 0.2),
-                    R,
-                );
+                p.text(q(0.5, 0.79), egui::Align2::CENTER_CENTER, if id == "pdf" { "PDF" } else { "SVG" }, egui::FontId::proportional(s * 0.2), R);
             }
         }
         "open" => {
-            fill(
-                &[
-                    (0.1, 0.3),
-                    (0.4, 0.3),
-                    (0.45, 0.38),
-                    (0.9, 0.38),
-                    (0.9, 0.85),
-                    (0.1, 0.85),
-                ],
-                Y,
-            );
+            fill(&[(0.1, 0.3), (0.4, 0.3), (0.45, 0.38), (0.9, 0.38), (0.9, 0.85), (0.1, 0.85)], Y);
         }
         "new" => {
-            fill(
-                &[(0.2, 0.1), (0.65, 0.1), (0.8, 0.25), (0.8, 0.9), (0.2, 0.9)],
-                W,
-            );
+            fill(&[(0.2, 0.1), (0.65, 0.1), (0.8, 0.25), (0.8, 0.9), (0.2, 0.9)], W);
             p.circle_filled(q(0.75, 0.2), s * 0.1, Y);
         }
         "save" | "saveas" => {
-            fill(
-                &[
-                    (0.12, 0.12),
-                    (0.8, 0.12),
-                    (0.88, 0.2),
-                    (0.88, 0.88),
-                    (0.12, 0.88),
-                ],
-                B,
-            );
+            fill(&[(0.12, 0.12), (0.8, 0.12), (0.88, 0.2), (0.88, 0.88), (0.12, 0.88)], B);
             fill(&[(0.28, 0.12), (0.7, 0.12), (0.7, 0.38), (0.28, 0.38)], W);
             fill(&[(0.25, 0.55), (0.75, 0.55), (0.75, 0.88), (0.25, 0.88)], W);
         }
         "undo" | "redo" => {
-            let (a0, a1, tip, tri) = if id == "undo" {
-                (
-                    0.3,
-                    3.2,
-                    (0.17, 0.5),
-                    [(0.05, 0.42), (0.3, 0.42), (0.17, 0.62)],
-                )
-            } else {
-                (
-                    -0.06,
-                    2.84,
-                    (0.83, 0.5),
-                    [(0.95, 0.42), (0.7, 0.42), (0.83, 0.62)],
-                )
-            };
+            let (a0, a1, tip, tri) = if id == "undo" { (0.3, 3.2, (0.17, 0.5), [(0.05, 0.42), (0.3, 0.42), (0.17, 0.62)]) } else { (-0.06, 2.84, (0.83, 0.5), [(0.95, 0.42), (0.7, 0.42), (0.83, 0.62)]) };
             arc(0.5, 0.5, 0.33, a0, a1, W);
             let _ = tip;
             fill(&tri, W);
         }
         "help" => {
             circ(0.5, 0.5, 0.38, B);
-            p.text(
-                q(0.5, 0.52),
-                egui::Align2::CENTER_CENTER,
-                "?",
-                egui::FontId::proportional(s * 0.55),
-                W,
-            );
+            p.text(q(0.5, 0.52), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(s * 0.55), W);
         }
         "osnap" => {
-            p.rect_stroke(
-                Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.5)),
-                0.0,
-                Stroke::new(w * 1.4, Color32::from_rgb(80, 220, 80)),
-            );
+            p.rect_stroke(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.5)), 0.0, Stroke::new(w * 1.4, Color32::from_rgb(80, 220, 80)));
             ln((0.0, 0.5), (1.0, 0.5), G);
             ln((0.5, 0.0), (0.5, 1.0), G);
         }
         "lisp" | "appload" | "vlide" => {
-            p.text(
-                q(0.5, 0.5),
-                egui::Align2::CENTER_CENTER,
-                "( )",
-                egui::FontId::monospace(s * 0.5),
-                Y,
-            );
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "( )", egui::FontId::monospace(s * 0.5), Y);
         }
         "ucs" => {
             arrow((0.2, 0.8), (0.2, 0.15), GR);
             arrow((0.2, 0.8), (0.85, 0.8), R);
         }
         "union" | "subtract" | "intersect" | "region" | "boolean" => {
-            p.circle_filled(
-                q(0.38, 0.5),
-                s * 0.28,
-                if id == "subtract" {
-                    B
-                } else {
-                    Color32::from_rgba_unmultiplied(70, 160, 255, 160)
-                },
-            );
-            p.circle_filled(
-                q(0.62, 0.5),
-                s * 0.28,
-                if id == "subtract" {
-                    BG
-                } else {
-                    Color32::from_rgba_unmultiplied(70, 160, 255, 160)
-                },
-            );
+            p.circle_filled(q(0.38, 0.5), s * 0.28, if id == "subtract" { B } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
+            p.circle_filled(q(0.62, 0.5), s * 0.28, if id == "subtract" { BG } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
             circ(0.38, 0.5, 0.28, W);
             circ(0.62, 0.5, 0.28, W);
         }
         "constraint" | "geomconstraint" => {
             ln((0.15, 0.8), (0.85, 0.8), W);
             ln((0.15, 0.4), (0.85, 0.4), W);
-            p.text(
-                q(0.5, 0.6),
-                egui::Align2::CENTER_CENTER,
-                "//",
-                egui::FontId::proportional(s * 0.35),
-                Y,
-            );
+            p.text(q(0.5, 0.6), egui::Align2::CENTER_CENTER, "//", egui::FontId::proportional(s * 0.35), Y);
         }
         "tin" | "surface" | "contour" => {
-            pl(
-                &[
-                    (0.05, 0.8),
-                    (0.3, 0.5),
-                    (0.55, 0.65),
-                    (0.75, 0.3),
-                    (0.95, 0.5),
-                ],
-                W,
-            );
+            pl(&[(0.05, 0.8), (0.3, 0.5), (0.55, 0.65), (0.75, 0.3), (0.95, 0.5)], W);
             ln((0.3, 0.5), (0.75, 0.3), G);
             ln((0.05, 0.8), (0.55, 0.65), G);
             ln((0.55, 0.65), (0.95, 0.5), G);
         }
         "xref" | "image" | "pdfattach" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)),
-                0.0,
-                Stroke::new(w, W),
-            );
-            fill(
-                &[
-                    (0.15, 0.8),
-                    (0.4, 0.45),
-                    (0.6, 0.7),
-                    (0.72, 0.55),
-                    (0.85, 0.8),
-                ],
-                GR,
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
+            fill(&[(0.15, 0.8), (0.4, 0.45), (0.6, 0.7), (0.72, 0.55), (0.85, 0.8)], GR);
             p.circle_filled(q(0.7, 0.32), s * 0.08, Y);
         }
         "group" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.08, 0.08), q(0.92, 0.92)),
-                2.0,
-                Stroke::new(w, G),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.08), q(0.92, 0.92)), 2.0, Stroke::new(w, G));
             circ(0.35, 0.4, 0.15, W);
             poly(&[(0.5, 0.5), (0.8, 0.5), (0.8, 0.8), (0.5, 0.8)], W);
         }
         "table" | "tableedit" | "tableexport" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)),
-                0.0,
-                Stroke::new(w, W),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
             ln((0.1, 0.38), (0.9, 0.38), W);
             ln((0.1, 0.61), (0.9, 0.61), G);
             ln((0.5, 0.38), (0.5, 0.85), G);
@@ -768,11 +549,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "gccoincident" => {
             ln((0.1, 0.8), (0.5, 0.5), W);
             ln((0.5, 0.5), (0.9, 0.75), W);
-            p.rect_filled(
-                Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.18)),
-                0.0,
-                B,
-            );
+            p.rect_filled(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.18)), 0.0, B);
         }
         "gcfix" => {
             p.rect_filled(Rect::from_min_max(q(0.25, 0.48), q(0.75, 0.88)), 2.0, Y);
@@ -795,11 +572,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             ln((0.8, 0.2), (0.2, 0.8), Color32::from_rgb(230, 80, 80));
         }
         "constraintbar" => {
-            p.rect_filled(
-                Rect::from_min_max(q(0.08, 0.35), q(0.92, 0.65)),
-                2.0,
-                Color32::from_rgb(70, 74, 82),
-            );
+            p.rect_filled(Rect::from_min_max(q(0.08, 0.35), q(0.92, 0.65)), 2.0, Color32::from_rgb(70, 74, 82));
             ln((0.16, 0.5), (0.36, 0.5), W);
             ln((0.45, 0.42), (0.6, 0.42), W);
             ln((0.45, 0.58), (0.6, 0.58), W);
@@ -808,23 +581,10 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "box" | "slice" | "section" | "massprop" | "movez" | "rotate3d" | "stlout" | "stlin" => {
             // cubo ombreggiato, come le icone dei solidi
-            let (fr, tp, rt) = (
-                Color32::from_rgb(70, 120, 190),
-                Color32::from_rgb(130, 175, 230),
-                Color32::from_rgb(45, 85, 140),
-            );
-            let sh = if matches!(id, "box" | "slice" | "section") {
-                0.0
-            } else {
-                0.12
-            };
+            let (fr, tp, rt) = (Color32::from_rgb(70, 120, 190), Color32::from_rgb(130, 175, 230), Color32::from_rgb(45, 85, 140));
+            let sh = if matches!(id, "box" | "slice" | "section") { 0.0 } else { 0.12 };
             let qq = |x: f32, y: f32| (x - sh, y + sh * 0.6);
-            let f = [
-                qq(0.18, 0.42),
-                qq(0.58, 0.42),
-                qq(0.58, 0.85),
-                qq(0.18, 0.85),
-            ];
+            let f = [qq(0.18, 0.42), qq(0.58, 0.42), qq(0.58, 0.85), qq(0.18, 0.85)];
             let t = [qq(0.18, 0.42), qq(0.4, 0.22), qq(0.8, 0.22), qq(0.58, 0.42)];
             let r = [qq(0.58, 0.42), qq(0.8, 0.22), qq(0.8, 0.65), qq(0.58, 0.85)];
             fill(&f, fr);
@@ -835,27 +595,15 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
             match id {
                 "slice" => {
-                    fill(
-                        &[(0.08, 0.6), (0.3, 0.06), (0.95, 0.38), (0.72, 0.92)],
-                        Color32::from_rgba_unmultiplied(235, 80, 70, 110),
-                    );
+                    fill(&[(0.08, 0.6), (0.3, 0.06), (0.95, 0.38), (0.72, 0.92)], Color32::from_rgba_unmultiplied(235, 80, 70, 110));
                     poly(&[(0.08, 0.6), (0.3, 0.06), (0.95, 0.38), (0.72, 0.92)], R);
                 }
                 "section" => {
                     poly(&[(0.1, 0.62), (0.32, 0.44), (0.9, 0.44), (0.68, 0.62)], R);
-                    fill(
-                        &[(0.18, 0.62), (0.36, 0.48), (0.8, 0.48), (0.6, 0.62)],
-                        Color32::from_rgba_unmultiplied(235, 80, 70, 150),
-                    );
+                    fill(&[(0.18, 0.62), (0.36, 0.48), (0.8, 0.48), (0.6, 0.62)], Color32::from_rgba_unmultiplied(235, 80, 70, 150));
                 }
                 "massprop" => {
-                    p.text(
-                        q(0.82, 0.25),
-                        egui::Align2::CENTER_CENTER,
-                        "V",
-                        egui::FontId::proportional(s * 0.4),
-                        Y,
-                    );
+                    p.text(q(0.82, 0.25), egui::Align2::CENTER_CENTER, "V", egui::FontId::proportional(s * 0.4), Y);
                 }
                 "movez" => arrow((0.84, 0.95), (0.84, 0.08), Y),
                 "rotate3d" => {
@@ -868,19 +616,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         "wedge" | "pyramid" | "cone" | "cylinder" | "sphere" | "torus" => {
-            let (fr, tp, rt) = (
-                Color32::from_rgb(70, 120, 190),
-                Color32::from_rgb(130, 175, 230),
-                Color32::from_rgb(45, 85, 140),
-            );
+            let (fr, tp, rt) = (Color32::from_rgb(70, 120, 190), Color32::from_rgb(130, 175, 230), Color32::from_rgb(45, 85, 140));
             let dark = Color32::from_rgb(20, 30, 45);
             let ell = |x: f32, y: f32, rx: f32, ry: f32, a0: f32, a1: f32| -> Vec<(f32, f32)> {
-                (0..=24)
-                    .map(|i| {
-                        let a = a0 + (a1 - a0) * i as f32 / 24.0;
-                        (x + rx * a.cos(), y - ry * a.sin())
-                    })
-                    .collect()
+                (0..=24).map(|i| {
+                    let a = a0 + (a1 - a0) * i as f32 / 24.0;
+                    (x + rx * a.cos(), y - ry * a.sin())
+                }).collect()
             };
             let pi = std::f32::consts::PI;
             match id {
@@ -903,27 +645,15 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 "cone" => {
                     let mut body = vec![(0.5, 0.1)];
                     body.extend(ell(0.5, 0.78, 0.34, 0.12, pi, 2.0 * pi));
-                    p.add(Shape::convex_polygon(
-                        body.iter().map(|t| q(t.0, t.1)).collect(),
-                        fr,
-                        Stroke::new(w, dark),
-                    ));
+                    p.add(Shape::convex_polygon(body.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::new(w, dark)));
                 }
                 "cylinder" => {
                     let mut s2 = vec![(0.18, 0.25)];
                     s2.extend(ell(0.5, 0.78, 0.32, 0.11, pi, 2.0 * pi));
                     s2.push((0.82, 0.25));
-                    p.add(Shape::convex_polygon(
-                        s2.iter().map(|t| q(t.0, t.1)).collect(),
-                        fr,
-                        Stroke::NONE,
-                    ));
+                    p.add(Shape::convex_polygon(s2.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::NONE));
                     let top = ell(0.5, 0.25, 0.32, 0.11, 0.0, 2.0 * pi);
-                    p.add(Shape::convex_polygon(
-                        top.iter().map(|t| q(t.0, t.1)).collect(),
-                        tp,
-                        Stroke::new(w, dark),
-                    ));
+                    p.add(Shape::convex_polygon(top.iter().map(|t| q(t.0, t.1)).collect(), tp, Stroke::new(w, dark)));
                     pl(&s2, dark);
                 }
                 "sphere" => {
@@ -935,32 +665,17 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 _ => {
                     // toro: anello visto di sbieco
                     let outer = ell(0.5, 0.52, 0.4, 0.24, 0.0, 2.0 * pi);
-                    p.add(Shape::convex_polygon(
-                        outer.iter().map(|t| q(t.0, t.1)).collect(),
-                        fr,
-                        Stroke::new(w, dark),
-                    ));
+                    p.add(Shape::convex_polygon(outer.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::new(w, dark)));
                     let inner = ell(0.5, 0.48, 0.16, 0.08, 0.0, 2.0 * pi);
-                    p.add(Shape::convex_polygon(
-                        inner.iter().map(|t| q(t.0, t.1)).collect(),
-                        BG,
-                        Stroke::new(w, dark),
-                    ));
+                    p.add(Shape::convex_polygon(inner.iter().map(|t| q(t.0, t.1)).collect(), BG, Stroke::new(w, dark)));
                     pl(&ell(0.5, 0.42, 0.3, 0.14, 0.15 * pi, 0.85 * pi), tp);
                 }
             }
         }
         "extrude" => {
-            fill(
-                &[(0.15, 0.85), (0.6, 0.85), (0.85, 0.65), (0.4, 0.65)],
-                Color32::from_rgb(130, 175, 230),
-            );
+            fill(&[(0.15, 0.85), (0.6, 0.85), (0.85, 0.65), (0.4, 0.65)], Color32::from_rgb(130, 175, 230));
             poly(&[(0.15, 0.85), (0.6, 0.85), (0.85, 0.65), (0.4, 0.65)], W);
-            for (a, b) in [
-                ((0.15, 0.85), (0.15, 0.4)),
-                ((0.6, 0.85), (0.6, 0.4)),
-                ((0.85, 0.65), (0.85, 0.2)),
-            ] {
+            for (a, b) in [((0.15, 0.85), (0.15, 0.4)), ((0.6, 0.85), (0.6, 0.4)), ((0.85, 0.65), (0.85, 0.2))] {
                 ln(a, b, G);
             }
             poly(&[(0.15, 0.4), (0.6, 0.4), (0.85, 0.2), (0.4, 0.2)], G);
@@ -968,10 +683,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "revolve" => {
             ln((0.5, 0.08), (0.5, 0.92), R);
-            fill(
-                &[(0.58, 0.3), (0.78, 0.3), (0.78, 0.7), (0.58, 0.7)],
-                Color32::from_rgb(130, 175, 230),
-            );
+            fill(&[(0.58, 0.3), (0.78, 0.3), (0.78, 0.7), (0.58, 0.7)], Color32::from_rgb(130, 175, 230));
             poly(&[(0.58, 0.3), (0.78, 0.3), (0.78, 0.7), (0.58, 0.7)], W);
             arc(0.5, 0.82, 0.34, 3.4, 6.0, Y);
             arrow((0.8, 0.95), (0.86, 0.86), Y);
@@ -1003,66 +715,29 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         "attdef" | "attedit" => {
-            poly(
-                &[
-                    (0.08, 0.3),
-                    (0.7, 0.3),
-                    (0.92, 0.5),
-                    (0.7, 0.7),
-                    (0.08, 0.7),
-                ],
-                W,
-            );
+            poly(&[(0.08, 0.3), (0.7, 0.3), (0.92, 0.5), (0.7, 0.7), (0.08, 0.7)], W);
             p.circle_filled(q(0.75, 0.5), s * 0.05, W);
-            p.text(
-                q(0.38, 0.5),
-                egui::Align2::CENTER_CENTER,
-                if id == "attdef" { "ATT" } else { "A=" },
-                egui::FontId::proportional(s * 0.26),
-                Y,
-            );
+            p.text(q(0.38, 0.5), egui::Align2::CENTER_CENTER, if id == "attdef" { "ATT" } else { "A=" }, egui::FontId::proportional(s * 0.26), Y);
         }
         "importpoints" | "elev" | "elevat" => {
-            for (x, y) in [
-                (0.2, 0.7),
-                (0.45, 0.45),
-                (0.7, 0.62),
-                (0.8, 0.25),
-                (0.3, 0.25),
-            ] {
+            for (x, y) in [(0.2, 0.7), (0.45, 0.45), (0.7, 0.62), (0.8, 0.25), (0.3, 0.25)] {
                 ln((x - 0.06, y), (x + 0.06, y), W);
                 ln((x, y - 0.06), (x, y + 0.06), W);
             }
             if id == "importpoints" {
                 arrow((0.5, 0.95), (0.5, 0.65), B);
             } else {
-                p.text(
-                    q(0.62, 0.86),
-                    egui::Align2::CENTER_CENTER,
-                    "Z",
-                    egui::FontId::proportional(s * 0.3),
-                    Y,
-                );
+                p.text(q(0.62, 0.86), egui::Align2::CENTER_CENTER, "Z", egui::FontId::proportional(s * 0.3), Y);
             }
         }
         "contours" => {
             for (r, c) in [(0.4, W), (0.27, G), (0.14, Y)] {
-                p.add(Shape::ellipse_stroke(
-                    q(0.5, 0.5),
-                    Vec2::new(r * s, r * s * 0.7),
-                    Stroke::new(w, c),
-                ));
+                p.add(Shape::ellipse_stroke(q(0.5, 0.5), Vec2::new(r * s, r * s * 0.7), Stroke::new(w, c)));
             }
         }
         "volumes" => {
-            fill(
-                &[(0.1, 0.55), (0.9, 0.55), (0.9, 0.85), (0.1, 0.85)],
-                Color32::from_rgb(150, 110, 70),
-            );
-            pl(
-                &[(0.1, 0.4), (0.3, 0.3), (0.5, 0.6), (0.7, 0.35), (0.9, 0.5)],
-                W,
-            );
+            fill(&[(0.1, 0.55), (0.9, 0.55), (0.9, 0.85), (0.1, 0.85)], Color32::from_rgb(150, 110, 70));
+            pl(&[(0.1, 0.4), (0.3, 0.3), (0.5, 0.6), (0.7, 0.35), (0.9, 0.5)], W);
             ln((0.1, 0.55), (0.9, 0.55), Y);
         }
         "profile" => {
@@ -1071,18 +746,11 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             for x in [0.3, 0.5, 0.7] {
                 ln((x, 0.88), (x, 0.2), Color32::from_gray(90));
             }
-            pl(
-                &[(0.1, 0.65), (0.3, 0.5), (0.5, 0.58), (0.7, 0.3), (0.9, 0.4)],
-                Color32::from_rgb(230, 80, 80),
-            );
+            pl(&[(0.1, 0.65), (0.3, 0.5), (0.5, 0.58), (0.7, 0.3), (0.9, 0.4)], Color32::from_rgb(230, 80, 80));
         }
         "laylck" | "layulk" | "laylckcur" => {
             // lucchetto
-            let col = if id == "layulk" {
-                Color32::from_rgb(120, 200, 120)
-            } else {
-                Y
-            };
+            let col = if id == "layulk" { Color32::from_rgb(120, 200, 120) } else { Y };
             p.rect_filled(Rect::from_min_max(q(0.25, 0.48), q(0.75, 0.88)), 2.0, col);
             if id == "layulk" {
                 arc(0.62, 0.42, 0.17, 0.0, std::f32::consts::PI, G);
@@ -1099,15 +767,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "laydel" => {
             for (k, y) in [0.3_f32, 0.5, 0.7].iter().enumerate() {
-                let c = if k == 1 {
-                    Color32::from_rgb(230, 80, 80)
-                } else {
-                    G
-                };
-                poly(
-                    &[(0.15, *y), (0.5, y - 0.12), (0.85, *y), (0.5, y + 0.12)],
-                    c,
-                );
+                let c = if k == 1 { Color32::from_rgb(230, 80, 80) } else { G };
+                poly(&[(0.15, *y), (0.5, y - 0.12), (0.85, *y), (0.5, y + 0.12)], c);
             }
         }
         "laymrg" | "laymove" => {
@@ -1127,50 +788,21 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             arrow((0.85, 0.2), (0.85, 0.8), G);
         }
         "layerstate" | "lssave" | "lsrestore" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.15, 0.15), q(0.85, 0.85)),
-                2.0,
-                Stroke::new(w, G),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.15), q(0.85, 0.85)), 2.0, Stroke::new(w, G));
             for (k, y) in [0.32_f32, 0.5, 0.68].iter().enumerate() {
-                p.circle_filled(
-                    q(0.3, *y),
-                    s * 0.06,
-                    if k == 1 {
-                        Color32::from_rgb(110, 120, 140)
-                    } else {
-                        Y
-                    },
-                );
+                p.circle_filled(q(0.3, *y), s * 0.06, if k == 1 { Color32::from_rgb(110, 120, 140) } else { Y });
                 ln((0.42, *y), (0.75, *y), G);
             }
         }
         "layreport" | "exporttext" => {
-            poly(
-                &[
-                    (0.22, 0.1),
-                    (0.62, 0.1),
-                    (0.8, 0.28),
-                    (0.8, 0.9),
-                    (0.22, 0.9),
-                ],
-                G,
-            );
+            poly(&[(0.22, 0.1), (0.62, 0.1), (0.8, 0.28), (0.8, 0.9), (0.22, 0.9)], G);
             for y in [0.4_f32, 0.55, 0.7] {
                 ln((0.32, y), (0.7, y), Color32::from_rgb(120, 200, 120));
             }
         }
         "vpfrz" | "vpthw" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)),
-                0.0,
-                Stroke::new(w, G),
-            );
-            let c = if id == "vpfrz" {
-                Color32::from_rgb(120, 180, 255)
-            } else {
-                Y
-            };
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, G));
+            let c = if id == "vpfrz" { Color32::from_rgb(120, 180, 255) } else { Y };
             for k in 0..3 {
                 let a = std::f32::consts::PI / 3.0 * k as f32;
                 let (dx, dy) = (0.25 * a.cos(), 0.25 * a.sin());
@@ -1178,27 +810,9 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         "ungroup" | "groupedit" | "pickstyle" => {
-            let dash = Stroke::new(
-                w,
-                if id == "ungroup" {
-                    Color32::from_rgb(230, 80, 80)
-                } else {
-                    Color32::from_rgb(120, 180, 255)
-                },
-            );
+            let dash = Stroke::new(w, if id == "ungroup" { Color32::from_rgb(230, 80, 80) } else { Color32::from_rgb(120, 180, 255) });
             let r0 = Rect::from_min_max(q(0.08, 0.12), q(0.92, 0.88));
-            for sh in Shape::dashed_line(
-                &[
-                    r0.left_top(),
-                    r0.right_top(),
-                    r0.right_bottom(),
-                    r0.left_bottom(),
-                    r0.left_top(),
-                ],
-                dash,
-                3.0,
-                2.0,
-            ) {
+            for sh in Shape::dashed_line(&[r0.left_top(), r0.right_top(), r0.right_bottom(), r0.left_bottom(), r0.left_top()], dash, 3.0, 2.0) {
                 p.add(sh);
             }
             ln((0.2, 0.7), (0.5, 0.3), G);
@@ -1208,17 +822,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         "qselect" => {
-            poly(
-                &[
-                    (0.12, 0.15),
-                    (0.88, 0.15),
-                    (0.58, 0.5),
-                    (0.58, 0.85),
-                    (0.42, 0.78),
-                    (0.42, 0.5),
-                ],
-                G,
-            );
+            poly(&[(0.12, 0.15), (0.88, 0.15), (0.58, 0.5), (0.58, 0.85), (0.42, 0.78), (0.42, 0.5)], G);
             grip(0.78, 0.8, Color32::from_rgb(120, 180, 255));
         }
         "overkill" => {
@@ -1234,13 +838,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             ln((0.05, 0.5), (0.2, 0.5), Color32::from_rgb(230, 80, 80));
         }
         "simplify" | "densify" => {
-            let pts: Vec<(f32, f32)> = if id == "simplify" {
-                vec![(0.1, 0.7), (0.5, 0.3), (0.9, 0.6)]
-            } else {
-                (0..9)
-                    .map(|i| (0.1 + 0.1 * i as f32, 0.6 - 0.25 * (i as f32 * 0.7).sin()))
-                    .collect()
-            };
+            let pts: Vec<(f32, f32)> = if id == "simplify" { vec![(0.1, 0.7), (0.5, 0.3), (0.9, 0.6)] } else { (0..9).map(|i| (0.1 + 0.1 * i as f32, 0.6 - 0.25 * (i as f32 * 0.7).sin())).collect() };
             pl(&pts, G);
             for t in &pts {
                 grip(t.0, t.1, Color32::from_rgb(120, 180, 255));
@@ -1261,13 +859,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             grip(0.93, 0.35, G);
         }
         "bestfit" => {
-            for t in [
-                (0.15, 0.75),
-                (0.3, 0.58),
-                (0.5, 0.55),
-                (0.65, 0.38),
-                (0.85, 0.28),
-            ] {
+            for t in [(0.15, 0.75), (0.3, 0.58), (0.5, 0.55), (0.65, 0.38), (0.85, 0.28)] {
                 grip(t.0, t.1, G);
             }
             ln((0.08, 0.8), (0.92, 0.22), Color32::from_rgb(230, 80, 80));
@@ -1278,16 +870,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "arctext" => {
             arc(0.5, 0.95, 0.55, 0.5, 2.64, Color32::from_gray(120));
-            for (k, (x, y)) in [
-                (0.22, 0.55),
-                (0.36, 0.43),
-                (0.5, 0.4),
-                (0.64, 0.43),
-                (0.78, 0.55),
-            ]
-            .iter()
-            .enumerate()
-            {
+            for (k, (x, y)) in [(0.22, 0.55), (0.36, 0.43), (0.5, 0.4), (0.64, 0.43), (0.78, 0.55)].iter().enumerate() {
                 let a = 0.5 - k as f32 * 0.25;
                 let d = (0.07 * a.cos(), 0.07 * a.sin());
                 ln((x - d.0, y + d.1), (x + d.0, y - d.1), G);
@@ -1296,20 +879,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "tcase" => {
             let big = egui::FontId::proportional(s * 0.42);
-            p.text(
-                q(0.3, 0.5),
-                egui::Align2::CENTER_CENTER,
-                "A",
-                big.clone(),
-                G,
-            );
-            p.text(
-                q(0.72, 0.58),
-                egui::Align2::CENTER_CENTER,
-                "a",
-                egui::FontId::proportional(s * 0.32),
-                Y,
-            );
+            p.text(q(0.3, 0.5), egui::Align2::CENTER_CENTER, "A", big.clone(), G);
+            p.text(q(0.72, 0.58), egui::Align2::CENTER_CENTER, "a", egui::FontId::proportional(s * 0.32), Y);
         }
         "tjust" => {
             for (y, l) in [(0.3_f32, 0.6_f32), (0.5, 0.4), (0.7, 0.6)] {
@@ -1319,30 +890,12 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "torient" => {
             let f = egui::FontId::proportional(s * 0.34);
-            p.text(
-                q(0.5, 0.3),
-                egui::Align2::CENTER_CENTER,
-                "Ab",
-                f,
-                Color32::from_gray(120),
-            );
+            p.text(q(0.5, 0.3), egui::Align2::CENTER_CENTER, "Ab", f, Color32::from_gray(120));
             arrow((0.85, 0.3), (0.85, 0.7), Y);
-            p.text(
-                q(0.45, 0.72),
-                egui::Align2::CENTER_CENTER,
-                "Ab",
-                egui::FontId::proportional(s * 0.34),
-                G,
-            );
+            p.text(q(0.45, 0.72), egui::Align2::CENTER_CENTER, "Ab", egui::FontId::proportional(s * 0.34), G);
         }
         "textfit" => {
-            p.text(
-                q(0.5, 0.45),
-                egui::Align2::CENTER_CENTER,
-                "ABC",
-                egui::FontId::proportional(s * 0.3),
-                G,
-            );
+            p.text(q(0.5, 0.45), egui::Align2::CENTER_CENTER, "ABC", egui::FontId::proportional(s * 0.3), G);
             arrow((0.5, 0.78), (0.08, 0.78), Y);
             arrow((0.5, 0.78), (0.92, 0.78), Y);
         }
@@ -1355,31 +908,15 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 }
             }
             if id == "mtjoin" {
-                p.rect_stroke(
-                    Rect::from_min_max(q(0.08, 0.12), q(0.92, 0.88)),
-                    1.0,
-                    Stroke::new(w, Y),
-                );
+                p.rect_stroke(Rect::from_min_max(q(0.08, 0.12), q(0.92, 0.88)), 1.0, Stroke::new(w, Y));
             }
         }
         "textonline" => {
             ln((0.1, 0.8), (0.9, 0.35), G);
-            p.text(
-                q(0.48, 0.42),
-                egui::Align2::CENTER_CENTER,
-                "T",
-                egui::FontId::proportional(s * 0.35),
-                Y,
-            );
+            p.text(q(0.48, 0.42), egui::Align2::CENTER_CENTER, "T", egui::FontId::proportional(s * 0.35), Y);
         }
         "textchars" => {
-            p.text(
-                q(0.5, 0.5),
-                egui::Align2::CENTER_CENTER,
-                "+ab",
-                egui::FontId::proportional(s * 0.32),
-                G,
-            );
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "+ab", egui::FontId::proportional(s * 0.32), G);
         }
         "gctangent" => {
             circ(0.5, 0.42, 0.25, G);
@@ -1403,16 +940,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "autoconstrain" => {
             poly(&[(0.15, 0.3), (0.75, 0.3), (0.75, 0.85), (0.15, 0.85)], G);
-            p.rect_filled(
-                Rect::from_center_size(q(0.15, 0.3), Vec2::splat(s * 0.12)),
-                0.0,
-                Color32::from_rgb(120, 200, 255),
-            );
-            p.rect_filled(
-                Rect::from_center_size(q(0.75, 0.85), Vec2::splat(s * 0.12)),
-                0.0,
-                Color32::from_rgb(120, 200, 255),
-            );
+            p.rect_filled(Rect::from_center_size(q(0.15, 0.3), Vec2::splat(s * 0.12)), 0.0, Color32::from_rgb(120, 200, 255));
+            p.rect_filled(Rect::from_center_size(q(0.75, 0.85), Vec2::splat(s * 0.12)), 0.0, Color32::from_rgb(120, 200, 255));
             fill(&[(0.7, 0.05), (0.95, 0.05), (0.82, 0.25)], Y);
         }
         "dcaligned" | "dchorizontal" | "dcvertical" => {
@@ -1434,13 +963,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                     arrow((0.38, 0.4), (0.65, 0.18), c);
                 }
             }
-            p.text(
-                q(0.55, 0.6),
-                egui::Align2::CENTER_CENTER,
-                "d1",
-                egui::FontId::proportional(s * 0.24),
-                c,
-            );
+            p.text(q(0.55, 0.6), egui::Align2::CENTER_CENTER, "d1", egui::FontId::proportional(s * 0.24), c);
         }
         "dcangular" => {
             let c = Color32::from_rgb(90, 170, 255);
@@ -1459,62 +982,30 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "dcedit" => {
             let c = Color32::from_rgb(90, 170, 255);
-            p.text(
-                q(0.5, 0.5),
-                egui::Align2::CENTER_CENTER,
-                "fx",
-                egui::FontId::proportional(s * 0.5),
-                c,
-            );
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "fx", egui::FontId::proportional(s * 0.5), c);
         }
         "revcloud" => {
             for k in 0..6 {
                 let a0 = k as f32 * std::f32::consts::TAU / 6.0;
                 let (cx, cy) = (0.5 + 0.28 * a0.cos(), 0.5 - 0.24 * a0.sin());
-                arc(
-                    cx,
-                    cy,
-                    0.14,
-                    a0 - 1.3,
-                    a0 + 1.3,
-                    Color32::from_rgb(230, 80, 80),
-                );
+                arc(cx, cy, 0.14, a0 - 1.3, a0 + 1.3, Color32::from_rgb(230, 80, 80));
             }
         }
         "wipeout" => {
             ln((0.05, 0.3), (0.95, 0.3), G);
             ln((0.05, 0.55), (0.95, 0.55), G);
             ln((0.05, 0.8), (0.95, 0.8), G);
-            p.rect_filled(
-                Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)),
-                0.0,
-                Color32::from_rgb(45, 52, 62),
-            );
-            p.rect_stroke(
-                Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)),
-                0.0,
-                Stroke::new(w, Color32::from_rgb(120, 180, 255)),
-            );
+            p.rect_filled(Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)), 0.0, Color32::from_rgb(45, 52, 62));
+            p.rect_stroke(Rect::from_min_max(q(0.25, 0.2), q(0.75, 0.68)), 0.0, Stroke::new(w, Color32::from_rgb(120, 180, 255)));
         }
         "gradient" | "gradset" => {
             let r0 = Rect::from_min_max(q(0.12, 0.15), q(0.88, 0.85));
             let n = 12;
             for i in 0..n {
                 let t = i as f32 / (n - 1) as f32;
-                let c = Color32::from_rgb(
-                    (240.0 - 200.0 * t) as u8,
-                    (200.0 - 120.0 * t) as u8,
-                    (60.0 + 180.0 * t) as u8,
-                );
+                let c = Color32::from_rgb((240.0 - 200.0 * t) as u8, (200.0 - 120.0 * t) as u8, (60.0 + 180.0 * t) as u8);
                 let x0 = r0.left() + r0.width() * i as f32 / n as f32;
-                p.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(x0, r0.top()),
-                        Pos2::new(x0 + r0.width() / n as f32 + 0.5, r0.bottom()),
-                    ),
-                    0.0,
-                    c,
-                );
+                p.rect_filled(Rect::from_min_max(Pos2::new(x0, r0.top()), Pos2::new(x0 + r0.width() / n as f32 + 0.5, r0.bottom())), 0.0, c);
             }
             p.rect_stroke(r0, 0.0, Stroke::new(w, G));
         }
@@ -1522,11 +1013,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             poly(&[(0.1, 0.2), (0.75, 0.2), (0.75, 0.85), (0.1, 0.85)], G);
             for k in 0..4 {
                 let x = 0.1 + 0.16 * k as f32;
-                ln(
-                    (x, 0.85),
-                    ((x + 0.3).min(0.75), 0.55_f32),
-                    Color32::from_gray(150),
-                );
+                ln((x, 0.85), ((x + 0.3).min(0.75), 0.55_f32), Color32::from_gray(150));
             }
             ln((0.55, 0.65), (0.92, 0.12), Y);
             fill(&[(0.5, 0.72), (0.55, 0.62), (0.6, 0.67)], Y);
@@ -1553,10 +1040,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                     ln((0.92, 0.55), (0.62, 0.88), Color32::from_rgb(230, 80, 80));
                 }
                 _ => {
-                    fill(
-                        &[(0.6, 0.55), (0.92, 0.55), (0.92, 0.9), (0.6, 0.9)],
-                        Color32::from_rgb(90, 140, 230),
-                    );
+                    fill(&[(0.6, 0.55), (0.92, 0.55), (0.92, 0.9), (0.6, 0.9)], Color32::from_rgb(90, 140, 230));
                     fill(&[(0.67, 0.55), (0.85, 0.55), (0.85, 0.68), (0.67, 0.68)], W);
                     if id == "bsaveas" {
                         ln((0.66, 0.82), (0.86, 0.82), Y);
@@ -1580,20 +1064,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             p.circle_filled(q(0.25, 0.7), s * 0.06, Y);
         }
         "blib" | "bmanager" => {
-            for (i, (x, y)) in [
-                (0.12_f32, 0.12_f32),
-                (0.55, 0.12),
-                (0.12, 0.55),
-                (0.55, 0.55),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                p.rect_stroke(
-                    Rect::from_min_max(q(x, y), q(x + 0.33, y + 0.33)),
-                    1.0,
-                    Stroke::new(w, if i == 0 { Y } else { G }),
-                );
+            for (i, (x, y)) in [(0.12_f32, 0.12_f32), (0.55, 0.12), (0.12, 0.55), (0.55, 0.55)].into_iter().enumerate() {
+                p.rect_stroke(Rect::from_min_max(q(x, y), q(x + 0.33, y + 0.33)), 1.0, Stroke::new(w, if i == 0 { Y } else { G }));
             }
             circ(0.285, 0.285, 0.09, W);
             ln((0.6, 0.78), (0.83, 0.62), W);
@@ -1604,28 +1076,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "bcount" => {
             poly(&[(0.1, 0.15), (0.45, 0.15), (0.45, 0.5), (0.1, 0.5)], W);
-            p.text(
-                q(0.68, 0.68),
-                egui::Align2::CENTER_CENTER,
-                "Σ",
-                egui::FontId::proportional(s * 0.55),
-                Y,
-            );
+            p.text(q(0.68, 0.68), egui::Align2::CENTER_CENTER, "Σ", egui::FontId::proportional(s * 0.55), Y);
         }
         "burst" => {
-            for (a, b) in [
-                ((0.5, 0.5), (0.12, 0.12)),
-                ((0.5, 0.5), (0.88, 0.12)),
-                ((0.5, 0.5), (0.12, 0.88)),
-                ((0.5, 0.5), (0.88, 0.88)),
-            ] {
+            for (a, b) in [((0.5, 0.5), (0.12, 0.12)), ((0.5, 0.5), (0.88, 0.12)), ((0.5, 0.5), (0.12, 0.88)), ((0.5, 0.5), (0.88, 0.88))] {
                 arrow(a, b, Y);
             }
-            p.rect_stroke(
-                Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.3)),
-                0.0,
-                Stroke::new(w, W),
-            );
+            p.rect_stroke(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.3)), 0.0, Stroke::new(w, W));
         }
         "ncopy" => {
             poly(&[(0.08, 0.1), (0.62, 0.1), (0.62, 0.6), (0.08, 0.6)], W);
@@ -1645,10 +1102,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 ln((0.35, 0.2), (0.62, 0.75), G);
             } else {
                 poly(&[pts[0], pts[1], pts[2]], W);
-                poly(
-                    &[pts[1], pts[3], pts[2]],
-                    if id == "surflist" { G } else { Y },
-                );
+                poly(&[pts[1], pts[3], pts[2]], if id == "surflist" { G } else { Y });
             }
             if id == "surflist" {
                 for y in [0.2_f32, 0.4, 0.6] {
@@ -1660,60 +1114,21 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             pl(&[(0.05, 0.8), (0.3, 0.55), (0.6, 0.7), (0.95, 0.45)], G);
             ln((0.45, 0.62), (0.45, 0.2), W);
             p.circle_filled(q(0.45, 0.62), s * 0.06, Y);
-            p.text(
-                q(0.72, 0.22),
-                egui::Align2::CENTER_CENTER,
-                "Z",
-                egui::FontId::proportional(s * 0.36),
-                Y,
-            );
+            p.text(q(0.72, 0.22), egui::Align2::CENTER_CENTER, "Z", egui::FontId::proportional(s * 0.36), Y);
         }
         "surfpend" | "zpend" | "zfrec" => {
             ln((0.1, 0.85), (0.9, 0.85), G);
             ln((0.1, 0.85), (0.9, 0.3), W);
             arrow((0.25, 0.6), (0.65, 0.33), Y);
-            p.text(
-                q(0.72, 0.68),
-                egui::Align2::CENTER_CENTER,
-                "%",
-                egui::FontId::proportional(s * 0.32),
-                Y,
-            );
+            p.text(q(0.72, 0.68), egui::Align2::CENTER_CENTER, "%", egui::FontId::proportional(s * 0.32), Y);
         }
         "surfsez" => {
-            pl(
-                &[
-                    (0.05, 0.7),
-                    (0.25, 0.5),
-                    (0.45, 0.6),
-                    (0.7, 0.35),
-                    (0.95, 0.45),
-                ],
-                W,
-            );
+            pl(&[(0.05, 0.7), (0.25, 0.5), (0.45, 0.6), (0.7, 0.35), (0.95, 0.45)], W);
             ln((0.05, 0.9), (0.95, 0.2), R);
         }
         "surfdrap" => {
-            pl(
-                &[
-                    (0.05, 0.75),
-                    (0.3, 0.55),
-                    (0.55, 0.65),
-                    (0.8, 0.45),
-                    (0.95, 0.5),
-                ],
-                G,
-            );
-            pl(
-                &[
-                    (0.05, 0.6),
-                    (0.3, 0.4),
-                    (0.55, 0.5),
-                    (0.8, 0.3),
-                    (0.95, 0.35),
-                ],
-                Y,
-            );
+            pl(&[(0.05, 0.75), (0.3, 0.55), (0.55, 0.65), (0.8, 0.45), (0.95, 0.5)], G);
+            pl(&[(0.05, 0.6), (0.3, 0.4), (0.55, 0.5), (0.8, 0.3), (0.95, 0.35)], Y);
             arrow((0.5, 0.1), (0.5, 0.4), B);
         }
         "zvert" | "zliv" | "ztxt" | "zann" => {
@@ -1721,19 +1136,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             for (x, y) in [(0.1_f32, 0.8_f32), (0.4, 0.5), (0.65, 0.65), (0.9, 0.3)] {
                 grip(x, y, B);
             }
-            let t = match id {
-                "zvert" => "Z…",
-                "zliv" => "=",
-                "ztxt" => "T→Z",
-                _ => "1.5",
-            };
-            p.text(
-                q(0.5, 0.18),
-                egui::Align2::CENTER_CENTER,
-                t,
-                egui::FontId::proportional(s * 0.26),
-                Y,
-            );
+            let t = match id { "zvert" => "Z…", "zliv" => "=", "ztxt" => "T→Z", _ => "1.5" };
+            p.text(q(0.5, 0.18), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(s * 0.26), Y);
         }
         "ctgrid" => {
             for t in [0.25_f32, 0.5, 0.75] {
@@ -1748,13 +1152,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "ctcoord" | "ctannpt" => {
             pl(&[(0.1, 0.85), (0.35, 0.45), (0.75, 0.6)], W);
             p.circle_filled(q(0.35, 0.45), s * 0.06, Y);
-            p.text(
-                q(0.6, 0.2),
-                egui::Align2::CENTER_CENTER,
-                if id == "ctcoord" { "X,Y" } else { "N E" },
-                egui::FontId::proportional(s * 0.26),
-                Y,
-            );
+            p.text(q(0.6, 0.2), egui::Align2::CENTER_CENTER, if id == "ctcoord" { "X,Y" } else { "N E" }, egui::FontId::proportional(s * 0.26), Y);
         }
         "ctdedup" => {
             pl(&[(0.1, 0.7), (0.5, 0.4), (0.9, 0.7)], W);
@@ -1766,18 +1164,8 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             for x in [0.15_f32, 0.5, 0.85] {
                 ln((x, 0.55), (x, 0.75), Y);
             }
-            let t = match id {
-                "ctstablk" => "▭",
-                "ctstatxt" => "T",
-                _ => "0+50",
-            };
-            p.text(
-                q(0.5, 0.32),
-                egui::Align2::CENTER_CENTER,
-                t,
-                egui::FontId::proportional(s * 0.28),
-                Y,
-            );
+            let t = match id { "ctstablk" => "▭", "ctstatxt" => "T", _ => "0+50" };
+            p.text(q(0.5, 0.32), egui::Align2::CENTER_CENTER, t, egui::FontId::proportional(s * 0.28), Y);
         }
         "ctchev" => {
             poly(&[(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8)], W);
@@ -1787,10 +1175,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "ctzebra" => {
             for x in [0.12_f32, 0.32, 0.52, 0.72] {
-                fill(
-                    &[(x, 0.15), (x + 0.12, 0.15), (x + 0.12, 0.85), (x, 0.85)],
-                    W,
-                );
+                fill(&[(x, 0.15), (x + 0.12, 0.15), (x + 0.12, 0.85), (x, 0.85)], W);
             }
         }
         "ctbike" => {
@@ -1802,30 +1187,17 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         "scarpata" => {
             ln((0.05, 0.25), (0.95, 0.25), W);
             ln((0.05, 0.85), (0.95, 0.85), G);
-            for (i, x) in [0.12_f32, 0.27, 0.42, 0.57, 0.72, 0.87]
-                .into_iter()
-                .enumerate()
-            {
+            for (i, x) in [0.12_f32, 0.27, 0.42, 0.57, 0.72, 0.87].into_iter().enumerate() {
                 ln((x, 0.25), (x, if i % 2 == 0 { 0.82 } else { 0.55 }), Y);
             }
         }
         "csvtxt" | "csvpt" | "csvpl" | "csvha" | "csvblk" => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.15, 0.08), q(0.85, 0.92)),
-                1.0,
-                Stroke::new(w, W),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.08), q(0.85, 0.92)), 1.0, Stroke::new(w, W));
             for y in [0.3_f32, 0.5, 0.7] {
                 ln((0.25, y), (0.75, y), G);
             }
             ln((0.5, 0.2), (0.5, 0.8), G);
-            p.text(
-                q(0.5, 0.82),
-                egui::Align2::CENTER_CENTER,
-                "CSV",
-                egui::FontId::proportional(s * 0.22),
-                GR,
-            );
+            p.text(q(0.5, 0.82), egui::Align2::CENTER_CENTER, "CSV", egui::FontId::proportional(s * 0.22), GR);
         }
         "veh" => {
             arc(0.1, 0.95, 0.75, 0.0, 1.57, G);
@@ -1841,11 +1213,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             }
         }
         _ => {
-            p.rect_stroke(
-                Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)),
-                2.0,
-                Stroke::new(w, G),
-            );
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)), 2.0, Stroke::new(w, G));
         }
     }
 }
@@ -1853,20 +1221,14 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
 /// Pulsante grande: icona 32 px e scritta sotto (su una o due righe), come i comandi principali di AutoCAD.
 pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
     // la scritta non va mai a capo da sola: il pulsante si allarga quanto la riga più lunga
-    let galley =
-        ui.painter()
-            .layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT);
     let wdt = (galley.size().x + 8.0).max(52.0);
     let (r, resp) = ui.allocate_exact_size(Vec2::new(wdt, 72.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
         p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
     }
-    icon(
-        p,
-        Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0)),
-        id,
-    );
+    icon(p, Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0)), id);
     let gpos = Pos2::new(r.center().x - galley.size().x / 2.0, r.top() + 41.0);
     ui.painter().galley(gpos, galley, TEXT);
     resp.on_hover_text(tip).clicked()
@@ -1875,33 +1237,15 @@ pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
 /// Pulsante piccolo: icona 16 px e scritta a destra.
 pub fn small(ui: &mut Ui, id: &str, label: &str, tip: &str, width: f32) -> bool {
     // la scritta non deve finire sotto la colonna accanto: il pulsante si allarga se serve
-    let tw = if label.is_empty() {
-        0.0
-    } else {
-        ui.painter()
-            .layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), TEXT)
-            .size()
-            .x
-            + 27.0
-    };
+    let tw = if label.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), TEXT).size().x + 27.0 };
     let (r, resp) = ui.allocate_exact_size(Vec2::new(width.max(tw), 22.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
         p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
     }
-    icon(
-        p,
-        Rect::from_min_size(r.min + Vec2::new(3.0, 3.0), Vec2::splat(16.0)),
-        id,
-    );
+    icon(p, Rect::from_min_size(r.min + Vec2::new(3.0, 3.0), Vec2::splat(16.0)), id);
     if !label.is_empty() {
-        p.text(
-            Pos2::new(r.left() + 23.0, r.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::proportional(12.0),
-            TEXT,
-        );
+        p.text(Pos2::new(r.left() + 23.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), TEXT);
     }
     resp.on_hover_text(tip).clicked()
 }
@@ -1923,22 +1267,10 @@ pub fn panel(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
         let w = ui.min_rect().width().max(60.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
         ui.painter().rect_filled(r, 0.0, TITLE_BG);
-        ui.painter().text(
-            r.center(),
-            egui::Align2::CENTER_CENTER,
-            title.to_string(),
-            egui::FontId::proportional(11.5),
-            Color32::from_rgb(190, 196, 205),
-        );
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title.to_string(), egui::FontId::proportional(11.5), Color32::from_rgb(190, 196, 205));
     });
     let r = resp.response.rect;
-    ui.painter().line_segment(
-        [
-            Pos2::new(r.right() + 3.0, r.top() + 4.0),
-            Pos2::new(r.right() + 3.0, r.bottom() - 2.0),
-        ],
-        Stroke::new(1.0_f32, Color32::from_rgb(78, 88, 104)),
-    );
+    ui.painter().line_segment([Pos2::new(r.right() + 3.0, r.top() + 4.0), Pos2::new(r.right() + 3.0, r.bottom() - 2.0)], Stroke::new(1.0_f32, Color32::from_rgb(78, 88, 104)));
     ui.add_space(6.0);
 }
 

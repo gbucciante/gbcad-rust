@@ -28,15 +28,9 @@ fn arithmetic_and_printing() {
 fn lists_and_strings() {
     assert_eq!(run("(cons 1 2)"), "(1 . 2)");
     assert_eq!(run("(append '(1 2) '(3) nil '(4))"), "(1 2 3 4)");
-    assert_eq!(
-        run("(cdr (assoc 8 '((0 . \"LINE\") (8 . \"MURI\"))))"),
-        "\"MURI\""
-    );
+    assert_eq!(run("(cdr (assoc 8 '((0 . \"LINE\") (8 . \"MURI\"))))"), "\"MURI\"");
     assert_eq!(run("(mapcar '+ '(1 2 3) '(10 20 30))"), "(11 22 33)");
-    assert_eq!(
-        run("(mapcar (function (lambda (x) (* x x))) '(1 2 3))"),
-        "(1 4 9)"
-    );
+    assert_eq!(run("(mapcar (function (lambda (x) (* x x))) '(1 2 3))"), "(1 4 9)");
     assert_eq!(run("(vl-sort '(3 1 2 3) '<)"), "(1 2 3)");
     assert_eq!(run("(subst 9 2 '(1 2 3))"), "(1 9 3)");
     assert_eq!(run("(strcat \"a\" \"b\")"), "\"ab\"");
@@ -48,13 +42,7 @@ fn lists_and_strings() {
     assert_eq!(run("(nth 1 '(a b c))"), "B");
     assert_eq!(run("(last '(1 2 3))"), "3");
     assert_eq!(run("(member 2 '(1 2 3))"), "(2 3)");
-    assert_eq!(
-        run("'(a 'b)"),
-        "(A (QUOTE B))"
-            .replace("(QUOTE B)", "'B")
-            .as_str()
-            .to_string()
-    );
+    assert_eq!(run("'(a 'b)"), "(A (QUOTE B))".replace("(QUOTE B)", "'B").as_str().to_string());
 }
 
 #[test]
@@ -73,8 +61,7 @@ fn defun_dynamic_scope_and_errors() {
     assert_eq!(run("(pippo 1)"), "ERR funzione non definita: PIPPO");
     assert_eq!(run("(cond ((= 1 2) 'a) ((= 1 1) 'b))"), "B");
     let mut it = Interp::new(Box::new(NullHost::default()));
-    it.eval_str("(defun c:Ciao () (princ \"ciao\") (princ))")
-        .unwrap();
+    it.eval_str("(defun c:Ciao () (princ \"ciao\") (princ))").unwrap();
     assert_eq!(it.commands, vec!["CIAO".to_string()]);
 }
 
@@ -82,9 +69,6 @@ fn defun_dynamic_scope_and_errors() {
 fn polar_inters_distance() {
     assert_eq!(run("(polar '(0 0) 0 10)"), "(10.0 0.0)");
     assert_eq!(run("(distance '(0 0) '(3 4))"), "5.0");
-    assert_eq!(
-        run("(inters '(0 0) '(10 10) '(0 10) '(10 0))"),
-        "(5.0 5.0 0.0)"
-    );
+    assert_eq!(run("(inters '(0 0) '(10 10) '(0 10) '(10 0))"), "(5.0 5.0 0.0)");
     assert_eq!(run("(angle '(0 0) '(0 5))"), "1.5708");
 }

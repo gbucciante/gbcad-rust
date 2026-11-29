@@ -6,10 +6,7 @@ use crate::{Command, Flow, Input, State, Ucs, Want};
 
 pub fn make(name: &str) -> Option<Box<dyn Command>> {
     Some(match name {
-        "ucs" => Box::new(UcsCmd {
-            step: 0,
-            origin: P2::ZERO,
-        }),
+        "ucs" => Box::new(UcsCmd { step: 0, origin: P2::ZERO }),
         _ => return None,
     })
 }
@@ -30,24 +27,9 @@ fn set(st: &mut State, u: Ucs) {
 
 impl UcsCmd {
     fn ask_main(&self, st: &mut State) {
-        st.msg(format!(
-            "Nome UCS corrente:  *{}*",
-            if st.ucs.is_world() {
-                "GLOBALE"
-            } else {
-                "SENZA NOME"
-            }
-        ));
-        st.ask_pt(
-            "Specificare origine dell'UCS o [Oggetto/Precedente/Globale/Z] <Globale>:",
-            None,
-        );
-        st.kw(&[
-            ("OG", "Oggetto"),
-            ("P", "Precedente"),
-            ("G", "Globale"),
-            ("Z", "Z"),
-        ]);
+        st.msg(format!("Nome UCS corrente:  *{}*", if st.ucs.is_world() { "GLOBALE" } else { "SENZA NOME" }));
+        st.ask_pt("Specificare origine dell'UCS o [Oggetto/Precedente/Globale/Z] <Globale>:", None);
+        st.kw(&[("OG", "Oggetto"), ("P", "Precedente"), ("G", "Globale"), ("Z", "Z")]);
     }
 }
 
@@ -81,10 +63,7 @@ impl Command for UcsCmd {
                 }
                 "Z" => {
                     self.step = 2;
-                    st.ask(
-                        Want::Value,
-                        "Specificare angolo di rotazione attorno all'asse Z <90>:",
-                    );
+                    st.ask(Want::Value, "Specificare angolo di rotazione attorno all'asse Z <90>:");
                     st.prompt.base = Some(st.ucs.origin);
                     Flow::Continue
                 }
@@ -103,13 +82,7 @@ impl Command for UcsCmd {
             }
             (1, Input::Enter) => {
                 let a = st.ucs.angle;
-                set(
-                    st,
-                    Ucs {
-                        origin: self.origin,
-                        angle: a,
-                    },
-                );
+                set(st, Ucs { origin: self.origin, angle: a });
                 Flow::Done
             }
             (1, Input::Point(p)) => {
@@ -118,13 +91,7 @@ impl Command for UcsCmd {
                     st.msg("Il punto deve essere diverso dall'origine.");
                     return Flow::Continue;
                 }
-                set(
-                    st,
-                    Ucs {
-                        origin: self.origin,
-                        angle: d.angle(),
-                    },
-                );
+                set(st, Ucs { origin: self.origin, angle: d.angle() });
                 Flow::Done
             }
             (2, inp) => {
@@ -135,19 +102,11 @@ impl Command for UcsCmd {
                     _ => return Flow::Continue,
                 };
                 let u = st.ucs;
-                set(
-                    st,
-                    Ucs {
-                        origin: u.origin,
-                        angle: geom::norm_ang(u.angle + deg.to_radians()),
-                    },
-                );
+                set(st, Ucs { origin: u.origin, angle: geom::norm_ang(u.angle + deg.to_radians()) });
                 Flow::Done
             }
             (3, Input::Pick(id, at)) => {
-                let Some(e) = st.doc.get(id) else {
-                    return Flow::Continue;
-                };
+                let Some(e) = st.doc.get(id) else { return Flow::Continue };
                 // come AutoCAD: origine nell'estremo più vicino, asse X lungo l'oggetto
                 let (o, x) = match &e.geom {
                     Geom::Line { a, b } => {
@@ -159,11 +118,7 @@ impl Command for UcsCmd {
                     }
                     Geom::Polyline { verts, closed, .. } => {
                         let segs = Geom::poly_segments(verts, *closed);
-                        let best = segs.iter().min_by(|s, t| {
-                            geom::seg_dist(at, s.0, s.1)
-                                .partial_cmp(&geom::seg_dist(at, t.0, t.1))
-                                .unwrap()
-                        });
+                        let best = segs.iter().min_by(|s, t| geom::seg_dist(at, s.0, s.1).partial_cmp(&geom::seg_dist(at, t.0, t.1)).unwrap());
                         match best {
                             Some((a, b, _)) => (*a, *b - *a),
                             None => return Flow::Done,
@@ -171,22 +126,14 @@ impl Command for UcsCmd {
                     }
                     Geom::Circle { c, .. } => (*c, at - *c),
                     Geom::Arc { c, r, a0, .. } => (*c, P2::polar(*r, *a0)),
-                    Geom::Text { p, rot, .. } | Geom::MText { p, rot, .. } => {
-                        (*p, P2::polar(1.0, *rot))
-                    }
+                    Geom::Text { p, rot, .. } | Geom::MText { p, rot, .. } => (*p, P2::polar(1.0, *rot)),
                     Geom::Insert { p, rot, .. } => (*p, P2::polar(1.0, *rot)),
                     _ => {
                         st.msg("Oggetto non adatto per allineare l'UCS.");
                         return Flow::Continue;
                     }
                 };
-                set(
-                    st,
-                    Ucs {
-                        origin: o,
-                        angle: if x.len() > 1e-12 { x.angle() } else { 0.0 },
-                    },
-                );
+                set(st, Ucs { origin: o, angle: if x.len() > 1e-12 { x.angle() } else { 0.0 } });
                 Flow::Done
             }
             _ => Flow::Continue,

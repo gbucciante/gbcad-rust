@@ -8,25 +8,25 @@
 pub mod alias;
 mod annot;
 mod annotate;
-pub mod blocks;
 mod civil;
-pub mod draw;
-pub mod files;
-mod form;
 mod gc;
+mod xref;
+pub mod draw;
+mod form;
+mod tools;
+mod textools;
+pub mod blocks;
+pub mod terrain;
+pub mod files;
+pub mod uicmds;
 mod lisp;
 mod lispdxf;
 mod misc;
 mod modify;
-pub mod parse;
 mod region;
 pub mod solid3d;
-pub mod terrain;
-mod textools;
-mod tools;
 mod ucs;
-pub mod uicmds;
-mod xref;
+pub mod parse;
 
 use gbcad_core::snap::{self, SnapHit, SnapKind, SnapModes};
 use gbcad_core::*;
@@ -59,12 +59,7 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn idle() -> Self {
-        Prompt {
-            text: "Comando:".into(),
-            want: Want::Idle,
-            keywords: vec![],
-            base: None,
-        }
+        Prompt { text: "Comando:".into(), want: Want::Idle, keywords: vec![], base: None }
     }
     pub fn full_text(&self) -> String {
         if self.keywords.is_empty() || self.text.contains('[') {
@@ -152,19 +147,7 @@ pub struct Modes {
 
 impl Default for Modes {
     fn default() -> Self {
-        Modes {
-            ortho: false,
-            polar: true,
-            polar_inc: 45.0,
-            osnap: true,
-            snap_modes: SnapModes::default(),
-            grid: true,
-            grid_spacing: 10.0,
-            snap: false,
-            snap_spacing: 10.0,
-            lwt: false,
-            dyn_input: true,
-        }
+        Modes { ortho: false, polar: true, polar_inc: 45.0, osnap: true, snap_modes: SnapModes::default(), grid: true, grid_spacing: 10.0, snap: false, snap_spacing: 10.0, lwt: false, dyn_input: true }
     }
 }
 
@@ -206,37 +189,7 @@ pub struct Vars {
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars {
-            offset_dist: None,
-            fillet_r: 0.0,
-            chamfer_d1: 0.0,
-            chamfer_d2: 0.0,
-            polygon_sides: 4,
-            text_rot: 0.0,
-            array_rows: 3,
-            array_cols: 4,
-            array_dy: 10.0,
-            array_dx: 10.0,
-            array_n: 6,
-            insert_name: String::new(),
-            insert_scale: 1.0,
-            insert_rot: 0.0,
-            hatch_pattern: "ANSI31".into(),
-            hatch_scale: 1.0,
-            hatch_angle: 0.0,
-            elev: 0.0,
-            show_constraints: true,
-            group_sel: true,
-            grad: Gradient {
-                name: "LINEAR".into(),
-                c2: None,
-                angle: 0.0,
-                centered: true,
-                tint: 0.6,
-            },
-            revcloud_arc: 0.0,
-            wipeout_frame: true,
-        }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), insert_scale: 1.0, insert_rot: 0.0, hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
     }
 }
 
@@ -315,26 +268,13 @@ impl State {
         self.log.push(s.into());
     }
     pub fn ask(&mut self, want: Want, text: &str) {
-        self.prompt = Prompt {
-            text: text.into(),
-            want,
-            keywords: vec![],
-            base: None,
-        };
+        self.prompt = Prompt { text: text.into(), want, keywords: vec![], base: None };
     }
     pub fn ask_pt(&mut self, text: &str, base: Option<P2>) {
-        self.prompt = Prompt {
-            text: text.into(),
-            want: Want::Point,
-            keywords: vec![],
-            base,
-        };
+        self.prompt = Prompt { text: text.into(), want: Want::Point, keywords: vec![], base };
     }
     pub fn kw(&mut self, list: &[(&str, &str)]) {
-        self.prompt.keywords = list
-            .iter()
-            .map(|(a, b)| (a.to_string(), b.to_string()))
-            .collect();
+        self.prompt.keywords = list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     }
     /// Da chiamare prima di ogni modifica al documento (per ANNULLA).
     pub fn checkpoint(&mut self, label: &str) {
@@ -362,10 +302,7 @@ impl State {
         out
     }
     pub fn geoms_of(&self, ids: &[EntityId]) -> Vec<Geom> {
-        ids.iter()
-            .filter_map(|id| self.doc.get(*id))
-            .map(|e| e.geom.clone())
-            .collect()
+        ids.iter().filter_map(|id| self.doc.get(*id)).map(|e| e.geom.clone()).collect()
     }
 }
 
@@ -437,11 +374,7 @@ impl Engine {
     /// Testo da un editor (con gli a capo), senza interpretarlo come comando o coordinata.
     pub fn submit_text_raw(&mut self, t: &str) {
         if self.want() == Want::Text {
-            self.st.log.push(format!(
-                "{} {}",
-                self.st.prompt.text,
-                t.lines().next().unwrap_or("")
-            ));
+            self.st.log.push(format!("{} {}", self.st.prompt.text, t.lines().next().unwrap_or("")));
             self.feed(Input::Text(t.to_string()));
         }
     }
@@ -482,28 +415,15 @@ impl Engine {
         let Some(name) = alias::lookup(typed) else {
             let s = alias::suggest(typed);
             if s.is_empty() {
-                self.st.msg(format!(
-                    "Comando sconosciuto \"{}\". Digitare ? per l'elenco.",
-                    typed.trim()
-                ));
+                self.st.msg(format!("Comando sconosciuto \"{}\". Digitare ? per l'elenco.", typed.trim()));
             } else {
-                self.st.msg(format!(
-                    "Comando sconosciuto \"{}\" — forse {}",
-                    typed.trim(),
-                    s.join(", ")
-                ));
+                self.st.msg(format!("Comando sconosciuto \"{}\" — forse {}", typed.trim(), s.join(", ")));
             }
             return;
         };
         self.cancel_quiet();
         if self.st.doc.bedit.is_some() && blocks::NOT_IN_EDITOR.contains(&name) {
-            let n = self
-                .st
-                .doc
-                .bedit
-                .as_ref()
-                .map(|b| b.name.clone())
-                .unwrap_or_default();
+            let n = self.st.doc.bedit.as_ref().map(|b| b.name.clone()).unwrap_or_default();
             self.st.msg(format!("Editor del blocco «{n}» aperto: {} si fa nel disegno. Salva con SALVABLOCCO, chiudi con CHIUDIBLOCCO e ridai il comando.", typed.trim().to_uppercase()));
             return;
         }
@@ -511,28 +431,10 @@ impl Engine {
             self.st.msg("Questo comando vale dentro l'editor di blocchi: aprilo con EDITABLOCCO (BE) e scegli il blocco da modificare.");
             return;
         }
-        self.st
-            .msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name)
-            .or_else(|| annot::make(name))
-            .or_else(|| civil::make(name))
-            .or_else(|| gc::make(name))
-            .or_else(|| xref::make(name))
-            .or_else(|| region::make(name))
-            .or_else(|| solid3d::make(name))
-            .or_else(|| ucs::make(name))
-            .or_else(|| modify::make(name))
-            .or_else(|| tools::make(name))
-            .or_else(|| annotate::make(name))
-            .or_else(|| textools::make(name))
-            .or_else(|| blocks::make(name))
-            .or_else(|| terrain::make(name))
-            .or_else(|| files::make(name))
-            .or_else(|| uicmds::make(name))
-            .or_else(|| misc::make(name));
+        self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
-            self.st
-                .msg("Comando non ancora disponibile in questa versione.");
+            self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
         };
         if !matches!(name, "undo" | "redo" | "help") {
@@ -580,9 +482,7 @@ impl Engine {
     }
 
     fn feed(&mut self, inp: Input) {
-        let Some(mut cmd) = self.active.take() else {
-            return;
-        };
+        let Some(mut cmd) = self.active.take() else { return };
         // come LASTPOINT di AutoCAD: ogni punto dato diventa il riferimento per @
         let pt = match inp {
             Input::Point(p) => Some(p),
@@ -609,16 +509,10 @@ impl Engine {
         if d.constraints.is_empty() {
             return vec![];
         }
-        let mut ids: Vec<EntityId> = d
-            .constraints
-            .iter()
-            .flat_map(|c| c.refs().map(|r| r.ent).collect::<Vec<_>>())
-            .collect();
+        let mut ids: Vec<EntityId> = d.constraints.iter().flat_map(|c| c.refs().map(|r| r.ent).collect::<Vec<_>>()).collect();
         ids.sort_unstable();
         ids.dedup();
-        ids.into_iter()
-            .filter_map(|id| d.get(id).map(|e| (id, e.geom.clone())))
-            .collect()
+        ids.into_iter().filter_map(|id| d.get(id).map(|e| (id, e.geom.clone()))).collect()
     }
 
     /// Dopo una modifica: gli oggetti vincolati cambiati guidano, gli altri si adattano.
@@ -626,18 +520,13 @@ impl Engine {
         if before.is_empty() {
             return;
         }
-        let drivers: Vec<EntityId> = before
-            .iter()
-            .filter(|(id, g)| self.st.doc.get(*id).is_none_or(|e| &e.geom != g))
-            .map(|(id, _)| *id)
-            .collect();
+        let drivers: Vec<EntityId> = before.iter().filter(|(id, g)| self.st.doc.get(*id).is_none_or(|e| &e.geom != g)).map(|(id, _)| *id).collect();
         if drivers.is_empty() {
             return;
         }
         let bad = gbcad_core::constraint::solve(&mut self.st.doc, &drivers);
         if bad > 0 {
-            self.st
-                .msg(format!("{bad} vincoli non soddisfatti dopo la modifica."));
+            self.st.msg(format!("{bad} vincoli non soddisfatti dopo la modifica."));
         }
     }
 
@@ -672,8 +561,7 @@ impl Engine {
         }
         let want = self.st.prompt.want;
         if want == Want::Text {
-            self.st
-                .msg(format!("{} {}", self.st.prompt.full_text(), text));
+            self.st.msg(format!("{} {}", self.st.prompt.full_text(), text));
             if text.is_empty() {
                 self.feed(Input::Enter)
             } else {
@@ -742,11 +630,7 @@ impl Engine {
             // orto e polare seguono gli assi dell'UCS
             let d = u.vec_to_ucs(raw - b);
             if m.ortho {
-                return b + u.vec_to_world(if d.x.abs() >= d.y.abs() {
-                    p2(d.x, 0.0)
-                } else {
-                    p2(0.0, d.y)
-                });
+                return b + u.vec_to_world(if d.x.abs() >= d.y.abs() { p2(d.x, 0.0) } else { p2(0.0, d.y) });
             }
             if m.polar && d.len() > 1e-12 {
                 let inc = geom::rad(m.polar_inc.max(1.0));
@@ -777,14 +661,7 @@ impl Engine {
             };
             if let Some(m) = modes {
                 let ents = self.st.doc.ents();
-                if let Some(h) = snap::find_snap(
-                    &self.st.doc,
-                    ents,
-                    raw,
-                    aperture,
-                    &m,
-                    self.st.prompt.base.or(self.st.last_point),
-                ) {
+                if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, self.st.prompt.base.or(self.st.last_point)) {
                     return (h.p, Some(h));
                 }
             }
@@ -816,12 +693,7 @@ impl Engine {
             let mut extra = Vec::new();
             for g in &self.st.doc.groups {
                 if g.ids.iter().any(|i| ids.contains(i)) {
-                    extra.extend(
-                        g.ids
-                            .iter()
-                            .copied()
-                            .filter(|i| self.st.doc.get(*i).is_some()),
-                    );
+                    extra.extend(g.ids.iter().copied().filter(|i| self.st.doc.get(*i).is_some()));
                 }
             }
             ids.extend(extra);

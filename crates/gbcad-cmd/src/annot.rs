@@ -16,11 +16,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
 pub fn boundary_segments(st: &State) -> (Vec<(P2, P2)>, f64) {
     let doc = &st.doc;
     let bb = doc.extents(doc.space);
-    let tol = if bb.is_empty() {
-        0.01
-    } else {
-        (bb.width() + bb.height()) * 2e-5
-    };
+    let tol = if bb.is_empty() { 0.01 } else { (bb.width() + bb.height()) * 2e-5 };
     let mut segs = Vec::new();
     for e in doc.ents() {
         if !doc.is_visible(e) {
@@ -33,12 +29,7 @@ pub fn boundary_segments(st: &State) -> (Vec<(P2, P2)>, f64) {
         doc.flatten(e, &mut flat, 0);
         for f in flat {
             match f.geom {
-                Geom::Text { .. }
-                | Geom::MText { .. }
-                | Geom::Hatch { .. }
-                | Geom::Point { .. }
-                | Geom::Viewport { .. }
-                | Geom::Dim { .. } => continue,
+                Geom::Text { .. } | Geom::MText { .. } | Geom::Hatch { .. } | Geom::Point { .. } | Geom::Viewport { .. } | Geom::Dim { .. } => continue,
                 ref g => {
                     for pl in gbcad_core::tess::tessellate(g, tol * 2.0) {
                         for w in pl.windows(2) {
@@ -65,38 +56,20 @@ impl HatchCmd {
         let v = &st.vars;
         let t = format!("Selezionare punto interno o [Seleziona oggetti/Motivo/Scala/Angolo] <{} sc. {} ang. {}°>:", v.hatch_pattern, crate::draw::fmt(v.hatch_scale), crate::draw::fmt(deg(v.hatch_angle)));
         st.ask_pt(&t, None);
-        st.kw(&[
-            ("S", "Seleziona oggetti"),
-            ("M", "Motivo"),
-            ("SC", "Scala"),
-            ("A", "Angolo"),
-        ]);
+        st.kw(&[("S", "Seleziona oggetti"), ("M", "Motivo"), ("SC", "Scala"), ("A", "Angolo")]);
     }
     fn current(&self, st: &State) -> Option<Geom> {
         if self.loops.is_empty() {
             return None;
         }
-        Some(hatch::make_hatch(
-            self.loops.clone(),
-            &st.vars.hatch_pattern,
-            st.vars.hatch_scale,
-            st.vars.hatch_angle,
-        ))
+        Some(hatch::make_hatch(self.loops.clone(), &st.vars.hatch_pattern, st.vars.hatch_scale, st.vars.hatch_angle))
     }
     fn finish(&mut self, st: &mut State) -> Flow {
         if let Some(g) = self.current(st) {
             st.checkpoint("Tratteggio");
-            let area = if let Geom::Hatch { loops, .. } = &g {
-                hatch::hatch_area(loops)
-            } else {
-                0.0
-            };
+            let area = if let Geom::Hatch { loops, .. } = &g { hatch::hatch_area(loops) } else { 0.0 };
             st.add(g);
-            st.msg(format!(
-                "Tratteggio {} creato, area = {}.",
-                st.vars.hatch_pattern,
-                crate::draw::fmt(area)
-            ));
+            st.msg(format!("Tratteggio {} creato, area = {}.", st.vars.hatch_pattern, crate::draw::fmt(area)));
         }
         Flow::Done
     }
@@ -123,18 +96,9 @@ impl Command for HatchCmd {
                     Some(lp) => {
                         let n = lp.len();
                         for l in lp {
-                            self.loops
-                                .push(l.into_iter().map(|p| Vertex { p, bulge: 0.0 }).collect());
+                            self.loops.push(l.into_iter().map(|p| Vertex { p, bulge: 0.0 }).collect());
                         }
-                        st.msg(format!(
-                            "Contorno trovato ({} {}).",
-                            n,
-                            if n == 1 {
-                                "contorno"
-                            } else {
-                                "contorni, isole comprese"
-                            }
-                        ));
+                        st.msg(format!("Contorno trovato ({} {}).", n, if n == 1 { "contorno" } else { "contorni, isole comprese" }));
                     }
                     None => st.msg("Impossibile trovare un contorno chiuso attorno al punto."),
                 }
@@ -210,3 +174,4 @@ impl Command for HatchCmd {
         self.current(st).into_iter().collect()
     }
 }
+

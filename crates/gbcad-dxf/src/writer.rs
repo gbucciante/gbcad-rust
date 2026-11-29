@@ -51,16 +51,7 @@ impl W {
 }
 
 fn layer_name(s: &str) -> String {
-    let t: String = s
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "_-$".contains(c) {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let t: String = s.chars().map(|c| if c.is_ascii_alphanumeric() || "_-$".contains(c) { c.to_ascii_uppercase() } else { '_' }).collect();
     if t.is_empty() {
         "0".into()
     } else {
@@ -73,15 +64,9 @@ fn layer_name(s: &str) -> String {
 pub fn write_dxf_r12(doc: &Document) -> String {
     let prepared = crate::for_export(doc);
     let doc = &prepared;
-    let mut w = W {
-        s: String::with_capacity(1 << 16),
-    };
+    let mut w = W { s: String::with_capacity(1 << 16) };
     let bb = doc.extents(Space::Model);
-    let (mn, mx) = if bb.is_empty() {
-        (P2::ZERO, P2::new(420.0, 297.0))
-    } else {
-        (bb.min, bb.max)
-    };
+    let (mn, mx) = if bb.is_empty() { (P2::ZERO, P2::new(420.0, 297.0)) } else { (bb.min, bb.max) };
     w.p(999, "GB-CAD (Rust)");
     w.p(0, "SECTION");
     w.p(2, "HEADER");
@@ -158,25 +143,13 @@ pub fn write_dxf_r12(doc: &Document) -> String {
     w.p(0, "SECTION");
     w.p(2, "BLOCKS");
     for b in doc.blocks.values() {
-        if b.name.starts_with('*')
-            && !b.name.to_ascii_uppercase().starts_with("*D")
-            && !b.name.to_ascii_uppercase().starts_with("*U")
-        {
+        if b.name.starts_with('*') && !b.name.to_ascii_uppercase().starts_with("*D") && !b.name.to_ascii_uppercase().starts_with("*U") {
             continue;
         }
         w.p(0, "BLOCK");
         w.p(8, "0");
         w.p(2, &b.name);
-        w.p(
-            70,
-            if b.name.starts_with('*') {
-                1
-            } else if b.xref.is_some() {
-                4
-            } else {
-                0
-            },
-        );
+        w.p(70, if b.name.starts_with('*') { 1 } else if b.xref.is_some() { 4 } else { 0 });
         w.pt(10, b.base);
         w.p(3, &b.name);
         if let Some(x) = &b.xref {
@@ -195,12 +168,7 @@ pub fn write_dxf_r12(doc: &Document) -> String {
     for e in &doc.model {
         write_entity(&mut w, doc, e, false);
     }
-    for e in doc
-        .layouts
-        .first()
-        .map(|l| l.entities.as_slice())
-        .unwrap_or(&[])
-    {
+    for e in doc.layouts.first().map(|l| l.entities.as_slice()).unwrap_or(&[]) {
         if !matches!(e.geom, Geom::Viewport { .. }) {
             write_entity(&mut w, doc, e, true);
         }
@@ -236,11 +204,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
             w.f(20, p.y);
             w.f(30, *z);
         }
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => {
+        Geom::Polyline { verts, closed, width } => {
             w.common("POLYLINE", pr, paper);
             w.p(66, 1);
             let d3 = pr.is_3d();
@@ -264,29 +228,10 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
         Geom::Ellipse { .. } | Geom::Spline { .. } => {
             for pl in tess::tessellate(&e.geom, 0.01) {
                 let g = Geom::polyline(&pl, false);
-                write_entity(
-                    w,
-                    doc,
-                    &Entity {
-                        id: 0,
-                        props: pr.clone(),
-                        geom: g,
-                    },
-                    paper,
-                );
+                write_entity(w, doc, &Entity { id: 0, props: pr.clone(), geom: g }, paper);
             }
         }
-        Geom::Text {
-            p,
-            align_pt,
-            height,
-            rot,
-            value,
-            h,
-            v,
-            width_factor,
-            ..
-        } => {
+        Geom::Text { p, align_pt, height, rot, value, h, v, width_factor, .. } => {
             w.common("TEXT", pr, paper);
             w.ptz(10, *p, pr.elev);
             w.f(40, *height);
@@ -314,13 +259,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 w.p(73, vj);
             }
         }
-        Geom::MText { .. }
-        | Geom::Dim { .. }
-        | Geom::Hatch { .. }
-        | Geom::Region { .. }
-        | Geom::Leader { .. }
-        | Geom::Table { .. }
-        | Geom::Wipeout { .. } => {
+        Geom::MText { .. } | Geom::Dim { .. } | Geom::Hatch { .. } | Geom::Region { .. } | Geom::Leader { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {
             if let Some(parts) = modify::explode(doc, e) {
                 for s in parts {
                     write_entity(w, doc, &s, paper);
@@ -335,14 +274,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 }
             }
         }
-        Geom::Insert {
-            name,
-            p,
-            sx,
-            sy,
-            rot,
-            ..
-        } => {
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
             let atts = doc.insert_attribs(&e.geom);
             w.common("INSERT", pr, paper);
             if !atts.is_empty() {
@@ -361,16 +293,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
             }
             if !atts.is_empty() {
                 for (tag, t) in &atts {
-                    let Geom::Text {
-                        p,
-                        height,
-                        rot,
-                        value,
-                        ..
-                    } = t
-                    else {
-                        continue;
-                    };
+                    let Geom::Text { p, height, rot, value, .. } = t else { continue };
                     w.common("ATTRIB", pr, paper);
                     w.pt(10, *p);
                     w.f(40, *height);
@@ -384,15 +307,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 w.common("SEQEND", pr, paper);
             }
         }
-        Geom::AttDef {
-            p,
-            height,
-            rot,
-            tag,
-            prompt,
-            value,
-            ..
-        } => {
+        Geom::AttDef { p, height, rot, tag, prompt, value, .. } => {
             w.common("ATTDEF", pr, paper);
             w.pt(10, *p);
             w.f(40, *height);
@@ -444,16 +359,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
         }
         Geom::Image { .. } => {
             if let Some(fr) = tess::image_frame(&e.geom) {
-                write_entity(
-                    w,
-                    doc,
-                    &Entity {
-                        id: 0,
-                        props: pr.clone(),
-                        geom: Geom::polyline(&fr[..4], true),
-                    },
-                    paper,
-                );
+                write_entity(w, doc, &Entity { id: 0, props: pr.clone(), geom: Geom::polyline(&fr[..4], true) }, paper);
             }
         }
         Geom::Solid { pts } => {

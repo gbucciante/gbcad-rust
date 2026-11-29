@@ -83,29 +83,12 @@ pub fn any(_: &Geom) -> bool {
 }
 
 pub fn form(name: &'static str, steps: Vec<Step>, run: Run) -> Box<dyn Command> {
-    Box::new(Form {
-        name,
-        steps,
-        ans: vec![],
-        run,
-        preview: None,
-    })
+    Box::new(Form { name, steps, ans: vec![], run, preview: None })
 }
 
 /// Come `form`, con l'anteprima elastica mentre si sceglie un punto.
-pub fn form_p(
-    name: &'static str,
-    steps: Vec<Step>,
-    run: Run,
-    preview: Preview,
-) -> Box<dyn Command> {
-    Box::new(Form {
-        name,
-        steps,
-        ans: vec![],
-        run,
-        preview: Some(preview),
-    })
+pub fn form_p(name: &'static str, steps: Vec<Step>, run: Run, preview: Preview) -> Box<dyn Command> {
+    Box::new(Form { name, steps, ans: vec![], run, preview: Some(preview) })
 }
 
 impl Form {
@@ -126,10 +109,7 @@ impl Form {
                 }
                 Step::Sel(p, f) => {
                     if !st.sel.is_empty() {
-                        let ids: Vec<EntityId> = std::mem::take(&mut st.sel)
-                            .into_iter()
-                            .filter(|i| st.doc.get(*i).is_some_and(|e| f(&e.geom)))
-                            .collect();
+                        let ids: Vec<EntityId> = std::mem::take(&mut st.sel).into_iter().filter(|i| st.doc.get(*i).is_some_and(|e| f(&e.geom))).collect();
                         if !ids.is_empty() {
                             self.ans.push(Ans::Sel(ids));
                             continue;
@@ -144,23 +124,10 @@ impl Form {
                     st.ask_pt(&p, b);
                 }
                 Step::Num(p, d) => st.ask(Want::Value, &format!("{p} <{}>:", crate::draw::fmt(d))),
-                Step::Text(p, d) => st.ask(
-                    Want::Text,
-                    &if d.is_empty() {
-                        format!("{p}:")
-                    } else {
-                        format!("{p} <{d}>:")
-                    },
-                ),
+                Step::Text(p, d) => st.ask(Want::Text, &if d.is_empty() { format!("{p}:") } else { format!("{p} <{d}>:") }),
                 Step::Kw(p, k, d) => {
                     let label = k.iter().find(|x| x.0 == d).map(|x| x.1).unwrap_or(d);
-                    st.ask(
-                        Want::Value,
-                        &format!(
-                            "{p} [{}] <{label}>:",
-                            k.iter().map(|x| x.1).collect::<Vec<_>>().join("/")
-                        ),
-                    );
+                    st.ask(Want::Value, &format!("{p} [{}] <{label}>:", k.iter().map(|x| x.1).collect::<Vec<_>>().join("/")));
                     st.kw(&k);
                 }
             }
@@ -183,15 +150,10 @@ impl Command for Form {
         self.ask(st)
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
-        let Some(step) = self.steps.get(self.ans.len()).cloned() else {
-            return Flow::Done;
-        };
+        let Some(step) = self.steps.get(self.ans.len()).cloned() else { return Flow::Done };
         let a = match (step, inp) {
             (Step::Sel(_, f), Input::Enter) => {
-                let ids: Vec<EntityId> = std::mem::take(&mut st.sel)
-                    .into_iter()
-                    .filter(|i| st.doc.get(*i).is_some_and(|e| f(&e.geom)))
-                    .collect();
+                let ids: Vec<EntityId> = std::mem::take(&mut st.sel).into_iter().filter(|i| st.doc.get(*i).is_some_and(|e| f(&e.geom))).collect();
                 if ids.is_empty() {
                     st.msg("Nessun oggetto adatto selezionato.");
                     return Flow::Done;

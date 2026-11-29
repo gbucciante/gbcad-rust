@@ -36,11 +36,7 @@ pub fn decode_dxf_text(s: &str) -> String {
             i += 3;
             continue;
         }
-        if c == '\\'
-            && i + 6 < ch.len() + 0
-            && (ch[i + 1] == 'U' || ch[i + 1] == 'u')
-            && ch[i + 2] == '+'
-        {
+        if c == '\\' && i + 6 < ch.len() + 0 && (ch[i + 1] == 'U' || ch[i + 1] == 'u') && ch[i + 2] == '+' {
             let hex: String = ch[i + 3..(i + 7).min(ch.len())].iter().collect();
             if let Ok(n) = u32::from_str_radix(&hex, 16) {
                 if let Some(cc) = char::from_u32(n) {

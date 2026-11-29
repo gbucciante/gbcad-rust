@@ -12,11 +12,7 @@ pub fn grips(g: &Geom) -> Vec<P2> {
             // il grip centrale del tratteggio, come in AutoCAD
             let polys = crate::hatch::loop_polys(loops, 0.0);
             let bb = crate::hatch::loops_bbox(&polys);
-            if bb.is_empty() {
-                vec![]
-            } else {
-                vec![bb.center()]
-            }
+            if bb.is_empty() { vec![] } else { vec![bb.center()] }
         }
         Geom::Circle { c, r } => {
             let mut v = vec![*c];
@@ -24,18 +20,11 @@ pub fn grips(g: &Geom) -> Vec<P2> {
             v
         }
         Geom::Arc { c, r, a0, a1 } => {
-            let arc = ArcGeom {
-                c: *c,
-                r: *r,
-                a0: *a0,
-                a1: *a1,
-            };
+            let arc = ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 };
             vec![arc.start(), arc.end(), arc.mid(), *c]
         }
         Geom::Polyline { verts, .. } => verts.iter().map(|v| v.p).collect(),
-        Geom::Ellipse {
-            c, major, ratio, ..
-        } => {
+        Geom::Ellipse { c, major, ratio, .. } => {
             let mut v = vec![*c];
             v.extend((0..4).map(|k| ellipse_point(*c, *major, *ratio, k as f64 * FRAC_PI_2)));
             v
@@ -62,9 +51,7 @@ pub fn grips(g: &Geom) -> Vec<P2> {
 /// La geometria con il grip `i` portato in `np`.
 pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
     let gp = grips(g);
-    let Some(&old) = gp.get(i) else {
-        return g.clone();
-    };
+    let Some(&old) = gp.get(i) else { return g.clone() };
     let translate = |g: &Geom| g.transformed(&Affine::translate(np - old));
     match g {
         Geom::Line { a, b } => match i {
@@ -76,19 +63,11 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
             if i == 0 {
                 translate(g)
             } else {
-                Geom::Circle {
-                    c: *c,
-                    r: c.dist(np).max(1e-9),
-                }
+                Geom::Circle { c: *c, r: c.dist(np).max(1e-9) }
             }
         }
         Geom::Arc { c, r, a0, a1 } => {
-            let arc = ArcGeom {
-                c: *c,
-                r: *r,
-                a0: *a0,
-                a1: *a1,
-            };
+            let arc = ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 };
             let (s, m, e) = (arc.start(), arc.mid(), arc.end());
             let tri = match i {
                 0 => Some((np, m, e)),
@@ -97,38 +76,19 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
                 _ => None,
             };
             match tri.and_then(|(x, y, z)| arc_from_3(x, y, z)) {
-                Some(a) => Geom::Arc {
-                    c: a.c,
-                    r: a.r,
-                    a0: a.a0,
-                    a1: a.a1,
-                },
+                Some(a) => Geom::Arc { c: a.c, r: a.r, a0: a.a0, a1: a.a1 },
                 None if i == 3 => translate(g),
                 None => g.clone(),
             }
         }
-        Geom::Polyline {
-            verts,
-            closed,
-            width,
-        } => {
+        Geom::Polyline { verts, closed, width } => {
             let mut v = verts.clone();
             if let Some(x) = v.get_mut(i) {
                 x.p = np;
             }
-            Geom::Polyline {
-                verts: v,
-                closed: *closed,
-                width: *width,
-            }
+            Geom::Polyline { verts: v, closed: *closed, width: *width }
         }
-        Geom::Ellipse {
-            c,
-            major,
-            ratio,
-            t0,
-            t1,
-        } => {
+        Geom::Ellipse { c, major, ratio, t0, t1 } => {
             if i == 0 {
                 return translate(g);
             }
@@ -137,50 +97,20 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
                 let nm = if i == 1 { np - *c } else { *c - np };
                 let l = nm.len().max(1e-9);
                 if minor_len <= l {
-                    Geom::Ellipse {
-                        c: *c,
-                        major: nm,
-                        ratio: minor_len / l,
-                        t0: *t0,
-                        t1: *t1,
-                    }
+                    Geom::Ellipse { c: *c, major: nm, ratio: minor_len / l, t0: *t0, t1: *t1 }
                 } else {
-                    Geom::Ellipse {
-                        c: *c,
-                        major: nm.perp().norm() * minor_len * -1.0,
-                        ratio: l / minor_len,
-                        t0: *t0,
-                        t1: *t1,
-                    }
+                    Geom::Ellipse { c: *c, major: nm.perp().norm() * minor_len * -1.0, ratio: l / minor_len, t0: *t0, t1: *t1 }
                 }
             } else {
                 let d = (np - *c).dot(major.perp().norm()).abs().max(1e-9);
                 if d <= major.len() {
-                    Geom::Ellipse {
-                        c: *c,
-                        major: *major,
-                        ratio: d / major.len(),
-                        t0: *t0,
-                        t1: *t1,
-                    }
+                    Geom::Ellipse { c: *c, major: *major, ratio: d / major.len(), t0: *t0, t1: *t1 }
                 } else {
-                    Geom::Ellipse {
-                        c: *c,
-                        major: major.perp().norm() * d,
-                        ratio: major.len() / d,
-                        t0: *t0,
-                        t1: *t1,
-                    }
+                    Geom::Ellipse { c: *c, major: major.perp().norm() * d, ratio: major.len() / d, t0: *t0, t1: *t1 }
                 }
             }
         }
-        Geom::Spline {
-            degree,
-            ctrl,
-            knots,
-            fit,
-            closed,
-        } => {
+        Geom::Spline { degree, ctrl, knots, fit, closed } => {
             let (mut c2, mut f2) = (ctrl.clone(), fit.clone());
             if fit.is_empty() {
                 if let Some(x) = c2.get_mut(i) {
@@ -189,13 +119,7 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
             } else if let Some(x) = f2.get_mut(i) {
                 *x = np;
             }
-            Geom::Spline {
-                degree: *degree,
-                ctrl: c2,
-                knots: knots.clone(),
-                fit: f2,
-                closed: *closed,
-            }
+            Geom::Spline { degree: *degree, ctrl: c2, knots: knots.clone(), fit: f2, closed: *closed }
         }
         Geom::Solid { pts } => {
             let mut p = *pts;
@@ -204,68 +128,30 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
             }
             Geom::Solid { pts: p }
         }
-        Geom::Dim {
-            kind,
-            p1,
-            p2,
-            dim_pt,
-            text,
-            height,
-            style,
-        } => {
+        Geom::Dim { kind, p1, p2, dim_pt, text, height, style } => {
             let (mut a, mut b, mut d) = (*p1, *p2, *dim_pt);
             match i {
                 0 => a = np,
                 1 => b = np,
                 _ => d = np,
             }
-            Geom::Dim {
-                kind: *kind,
-                p1: a,
-                p2: b,
-                dim_pt: d,
-                text: text.clone(),
-                height: *height,
-                style: style.clone(),
-            }
+            Geom::Dim { kind: *kind, p1: a, p2: b, dim_pt: d, text: text.clone(), height: *height, style: style.clone() }
         }
-        Geom::Leader {
-            pts,
-            text,
-            height,
-            style,
-            arrow,
-        } => {
+        Geom::Leader { pts, text, height, style, arrow } => {
             let mut v = pts.clone();
             if let Some(x) = v.get_mut(i) {
                 *x = np;
             }
-            Geom::Leader {
-                pts: v,
-                text: text.clone(),
-                height: *height,
-                style: style.clone(),
-                arrow: *arrow,
-            }
+            Geom::Leader { pts: v, text: text.clone(), height: *height, style: style.clone(), arrow: *arrow }
         }
         Geom::Wipeout { pts, frame } => {
             let mut v = pts.clone();
             if let Some(x) = v.get_mut(i) {
                 *x = np;
             }
-            Geom::Wipeout {
-                pts: v,
-                frame: *frame,
-            }
+            Geom::Wipeout { pts: v, frame: *frame }
         }
-        Geom::Table {
-            p,
-            cols,
-            rows,
-            cells,
-            height,
-            style,
-        } if i > 0 => {
+        Geom::Table { p, cols, rows, cells, height, style } if i > 0 => {
             // grip dei bordi: cambia la larghezza della colonna o l'altezza della riga
             let (mut c2, mut r2) = (cols.clone(), rows.clone());
             let nc = cols.len();
@@ -283,14 +169,7 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
                 c2.iter_mut().for_each(|c| *c *= kx);
                 r2.iter_mut().for_each(|r| *r *= ky);
             }
-            Geom::Table {
-                p: *p,
-                cols: c2,
-                rows: r2,
-                cells: cells.clone(),
-                height: *height,
-                style: style.clone(),
-            }
+            Geom::Table { p: *p, cols: c2, rows: r2, cells: cells.clone(), height: *height, style: style.clone() }
         }
         _ => translate(g),
     }

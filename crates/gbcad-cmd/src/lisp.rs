@@ -85,21 +85,12 @@ impl Session {
             .stack_size(64 << 20)
             .spawn(move || {
                 let rx_w = Rc::new(rx_w);
-                let host = ChanHost {
-                    tx: tx_w.clone(),
-                    rx: rx_w.clone(),
-                    abort: ab.clone(),
-                };
+                let host = ChanHost { tx: tx_w.clone(), rx: rx_w.clone(), abort: ab.clone() };
                 let mut it = Interp::new(Box::new(host));
                 while let Ok(m) = rx_w.recv() {
                     let res = match m {
-                        ToLisp::Eval(src, echo) => {
-                            it.eval_str(&src)
-                                .map(|v| if echo { show(&v, true) } else { String::new() })
-                        }
-                        ToLisp::Call(name) => {
-                            it.call_function(&name, vec![]).map(|v| show(&v, true))
-                        }
+                        ToLisp::Eval(src, echo) => it.eval_str(&src).map(|v| if echo { show(&v, true) } else { String::new() }),
+                        ToLisp::Call(name) => it.call_function(&name, vec![]).map(|v| show(&v, true)),
                         ToLisp::Resp(_) => continue,
                     };
                     ab.store(false, Ordering::SeqCst);
@@ -110,19 +101,7 @@ impl Session {
                 }
             })
             .expect("thread LISP");
-        Session {
-            tx,
-            rx,
-            abort,
-            commands: vec![],
-            busy: false,
-            line: String::new(),
-            vars: HashMap::new(),
-            pause_rest: None,
-            touched: false,
-            prev_ss: vec![],
-            loaded: vec![],
-        }
+        Session { tx, rx, abort, commands: vec![], busy: false, line: String::new(), vars: HashMap::new(), pause_rest: None, touched: false, prev_ss: vec![], loaded: vec![] }
     }
 
     fn print(&mut self, s: &str, log: &mut Vec<String>) {
@@ -167,10 +146,7 @@ fn kw_pairs(kws: &[String]) -> Vec<(String, String)> {
         if w.starts_with('_') {
             break; // parole chiave globali (inglesi): ignorate
         }
-        let up: String = w
-            .chars()
-            .take_while(|c| c.is_uppercase() || c.is_ascii_digit())
-            .collect();
+        let up: String = w.chars().take_while(|c| c.is_uppercase() || c.is_ascii_digit()).collect();
         let key = if up.is_empty() { w.to_uppercase() } else { up };
         out.push((key, w.clone()));
     }
@@ -183,11 +159,7 @@ impl LispWait {
         Flow::Done
     }
     fn label_of(&self, key: &str) -> String {
-        self.kws
-            .iter()
-            .find(|k| k.0 == key)
-            .map(|k| k.1.clone())
-            .unwrap_or_else(|| key.to_string())
+        self.kws.iter().find(|k| k.0 == key).map(|k| k.1.clone()).unwrap_or_else(|| key.to_string())
     }
     fn reask(&self, st: &mut State, text: &str) {
         let want = st.prompt.want;
@@ -204,9 +176,7 @@ impl Command for LispWait {
     fn start(&mut self, st: &mut State) -> Flow {
         let text = if self.prompt.trim().is_empty() {
             match &self.kind {
-                Wait::Get(InKind::Point) | Wait::Get(InKind::Corner) => {
-                    "Specificare punto:".to_string()
-                }
+                Wait::Get(InKind::Point) | Wait::Get(InKind::Corner) => "Specificare punto:".to_string(),
                 Wait::Select(_) => "Selezionare oggetti:".to_string(),
                 Wait::Get(InKind::EntSel) => "Selezionare oggetto:".to_string(),
                 _ => ":".to_string(),
@@ -264,19 +234,11 @@ impl Command for LispWait {
                         st.msg("Il valore deve essere positivo.");
                         return Flow::Continue;
                     }
-                    self.reply(DV::Real(if k == InKind::Angle {
-                        v.to_radians()
-                    } else {
-                        v
-                    }))
+                    self.reply(DV::Real(if k == InKind::Angle { v.to_radians() } else { v }))
                 }
                 Input::Point(p) => match self.base.or(self.first) {
                     Some(b) => {
-                        let v = if k == InKind::Angle {
-                            geom::norm_ang((p - b).angle())
-                        } else {
-                            b.dist(p)
-                        };
+                        let v = if k == InKind::Angle { geom::norm_ang((p - b).angle()) } else { b.dist(p) };
                         self.reply(DV::Real(v))
                     }
                     None => {
@@ -302,11 +264,7 @@ impl Command for LispWait {
                         st.msg("Il valore deve essere positivo.");
                         return Flow::Continue;
                     }
-                    self.reply(if k == InKind::Int {
-                        DV::Int(v as i64)
-                    } else {
-                        DV::Real(v)
-                    })
+                    self.reply(if k == InKind::Int { DV::Int(v as i64) } else { DV::Real(v) })
                 }
                 _ => {
                     st.msg("È richiesto un numero.");
@@ -315,11 +273,7 @@ impl Command for LispWait {
             },
             Wait::Get(InKind::Str(cr)) => match inp {
                 Input::Text(t) => {
-                    let t = if cr {
-                        t
-                    } else {
-                        t.split_whitespace().next().unwrap_or("").to_string()
-                    };
+                    let t = if cr { t } else { t.split_whitespace().next().unwrap_or("").to_string() };
                     self.reply(DV::Str(t))
                 }
                 _ => Flow::Continue,
@@ -338,9 +292,7 @@ impl Command for LispWait {
                 _ => Flow::Continue,
             },
             Wait::Get(InKind::EntSel) => match inp {
-                Input::Pick(id, p) => {
-                    self.reply(DV::list(vec![DV::Ename(id), DV::pt(p.x, p.y, 0.0)]))
-                }
+                Input::Pick(id, p) => self.reply(DV::list(vec![DV::Ename(id), DV::pt(p.x, p.y, 0.0)])),
                 _ => Flow::Continue,
             },
             Wait::Select(_) => Flow::Continue,
@@ -353,12 +305,7 @@ fn filter_ids(doc: &Document, ids: Vec<EntityId>, filter: &DV) -> Vec<EntityId> 
         return ids;
     }
     let paper = doc.space != Space::Model;
-    ids.into_iter()
-        .filter(|id| {
-            doc.get(*id)
-                .is_some_and(|e| filter_ok(&ent_to_list(doc, e, paper), filter))
-        })
-        .collect()
+    ids.into_iter().filter(|id| doc.get(*id).is_some_and(|e| filter_ok(&ent_to_list(doc, e, paper), filter))).collect()
 }
 
 fn p_of(d: &DV) -> Option<P2> {
@@ -367,18 +314,7 @@ fn p_of(d: &DV) -> Option<P2> {
 
 fn snap_bits(m: &snap::SnapModes) -> i64 {
     let mut b = 0;
-    for (bit, k) in [
-        (1, SnapKind::End),
-        (2, SnapKind::Mid),
-        (4, SnapKind::Center),
-        (8, SnapKind::Node),
-        (16, SnapKind::Quadrant),
-        (32, SnapKind::Intersection),
-        (64, SnapKind::Insertion),
-        (128, SnapKind::Perpendicular),
-        (256, SnapKind::Tangent),
-        (512, SnapKind::Nearest),
-    ] {
+    for (bit, k) in [(1, SnapKind::End), (2, SnapKind::Mid), (4, SnapKind::Center), (8, SnapKind::Node), (16, SnapKind::Quadrant), (32, SnapKind::Intersection), (64, SnapKind::Insertion), (128, SnapKind::Perpendicular), (256, SnapKind::Tangent), (512, SnapKind::Nearest)] {
         if m.get(k) {
             b |= bit;
         }
@@ -386,18 +322,7 @@ fn snap_bits(m: &snap::SnapModes) -> i64 {
     b
 }
 fn set_snap_bits(m: &mut snap::SnapModes, b: i64) {
-    for (bit, k) in [
-        (1, SnapKind::End),
-        (2, SnapKind::Mid),
-        (4, SnapKind::Center),
-        (8, SnapKind::Node),
-        (16, SnapKind::Quadrant),
-        (32, SnapKind::Intersection),
-        (64, SnapKind::Insertion),
-        (128, SnapKind::Perpendicular),
-        (256, SnapKind::Tangent),
-        (512, SnapKind::Nearest),
-    ] {
+    for (bit, k) in [(1, SnapKind::End), (2, SnapKind::Mid), (4, SnapKind::Center), (8, SnapKind::Node), (16, SnapKind::Quadrant), (32, SnapKind::Intersection), (64, SnapKind::Insertion), (128, SnapKind::Perpendicular), (256, SnapKind::Tangent), (512, SnapKind::Nearest)] {
         m.set(k, b & bit != 0);
     }
 }
@@ -420,40 +345,19 @@ fn table_entry(doc: &Document, table: &str, name: &str) -> DV {
             None => DV::Nil,
         },
         "LTYPE" => match doc.linetypes.iter().find(|l| l.name.to_uppercase() == n) {
-            Some(l) => DV::list(vec![
-                g(0, DV::Str("LTYPE".into())),
-                g(2, DV::Str(l.name.clone())),
-                g(70, DV::Int(0)),
-                g(3, DV::Str(l.description.clone())),
-            ]),
+            Some(l) => DV::list(vec![g(0, DV::Str("LTYPE".into())), g(2, DV::Str(l.name.clone())), g(70, DV::Int(0)), g(3, DV::Str(l.description.clone()))]),
             None => DV::Nil,
         },
         "STYLE" => match doc.text_styles.iter().find(|s| s.name.to_uppercase() == n) {
-            Some(s) => DV::list(vec![
-                g(0, DV::Str("STYLE".into())),
-                g(2, DV::Str(s.name.clone())),
-                g(70, DV::Int(0)),
-                g(40, DV::Real(s.height)),
-                g(41, DV::Real(s.width_factor)),
-                g(3, DV::Str(s.font.clone())),
-            ]),
+            Some(s) => DV::list(vec![g(0, DV::Str("STYLE".into())), g(2, DV::Str(s.name.clone())), g(70, DV::Int(0)), g(40, DV::Real(s.height)), g(41, DV::Real(s.width_factor)), g(3, DV::Str(s.font.clone()))]),
             None => DV::Nil,
         },
         "BLOCK" => match doc.blocks.values().find(|b| b.name.to_uppercase() == n) {
-            Some(b) => DV::list(vec![
-                g(0, DV::Str("BLOCK".into())),
-                g(2, DV::Str(b.name.clone())),
-                g(70, DV::Int(0)),
-                g(10, DV::pt(b.base.x, b.base.y, 0.0)),
-            ]),
+            Some(b) => DV::list(vec![g(0, DV::Str("BLOCK".into())), g(2, DV::Str(b.name.clone())), g(70, DV::Int(0)), g(10, DV::pt(b.base.x, b.base.y, 0.0))]),
             None => DV::Nil,
         },
         "DIMSTYLE" => match doc.dim_styles.iter().find(|s| s.name.to_uppercase() == n) {
-            Some(s) => DV::list(vec![
-                g(0, DV::Str("DIMSTYLE".into())),
-                g(2, DV::Str(s.name.clone())),
-                g(70, DV::Int(0)),
-            ]),
+            Some(s) => DV::list(vec![g(0, DV::Str("DIMSTYLE".into())), g(2, DV::Str(s.name.clone())), g(70, DV::Int(0))]),
             None => DV::Nil,
         },
         _ => DV::Nil,
@@ -478,10 +382,7 @@ impl Engine {
 
     /// I comandi definiti dai programmi LISP caricati (senza "C:").
     pub fn lisp_commands(&self) -> Vec<String> {
-        self.lisp
-            .as_ref()
-            .map(|s| s.commands.clone())
-            .unwrap_or_default()
+        self.lisp.as_ref().map(|s| s.commands.clone()).unwrap_or_default()
     }
     pub fn lisp_busy(&self) -> bool {
         self.lisp.as_ref().is_some_and(|s| s.busy)
@@ -500,18 +401,11 @@ impl Engine {
         let s = self.lisp_sess();
         s.loaded.retain(|f| f.0 != name);
         s.loaded.push((name.to_string(), src.to_string()));
-        let new: Vec<String> = self
-            .lisp_commands()
-            .into_iter()
-            .filter(|c| !before.contains(c))
-            .collect();
+        let new: Vec<String> = self.lisp_commands().into_iter().filter(|c| !before.contains(c)).collect();
         if new.is_empty() {
             self.st.msg(format!("{name} caricato."));
         } else {
-            self.st.msg(format!(
-                "{name} caricato. Nuovi comandi: {}",
-                new.join(", ")
-            ));
+            self.st.msg(format!("{name} caricato. Nuovi comandi: {}", new.join(", ")));
         }
     }
 
@@ -589,9 +483,7 @@ impl Engine {
     }
 
     fn lisp_pump(&mut self) {
-        let Some(mut s) = self.lisp.take() else {
-            return;
-        };
+        let Some(mut s) = self.lisp.take() else { return };
         let mut waited = 0;
         loop {
             match s.rx.recv_timeout(Duration::from_millis(500)) {
@@ -657,22 +549,8 @@ impl Engine {
     fn lisp_handle(&mut self, s: &mut Session, r: Req) -> Option<Resp> {
         let paper = self.st.doc.space != Space::Model;
         match r {
-            Req::Input {
-                kind,
-                prompt,
-                base,
-                kws,
-                bits,
-            } => {
-                let w = LispWait {
-                    kind: Wait::Get(kind),
-                    prompt,
-                    base: base.map(|(x, y, _)| p2(x, y)),
-                    bits,
-                    kws: kw_pairs(&kws),
-                    first: None,
-                    slot: self.lisp_slot.clone(),
-                };
+            Req::Input { kind, prompt, base, kws, bits } => {
+                let w = LispWait { kind: Wait::Get(kind), prompt, base: base.map(|(x, y, _)| p2(x, y)), bits, kws: kw_pairs(&kws), first: None, slot: self.lisp_slot.clone() };
                 self.wait_for(w);
                 None
             }
@@ -690,25 +568,11 @@ impl Engine {
                     }
                 }
             }
-            Req::EntGet(id) => Some(Ok(self
-                .st
-                .doc
-                .get(id)
-                .map(|e| ent_to_list(&self.st.doc, e, paper))
-                .unwrap_or(DV::Nil))),
+            Req::EntGet(id) => Some(Ok(self.st.doc.get(id).map(|e| ent_to_list(&self.st.doc, e, paper)).unwrap_or(DV::Nil))),
             Req::EntMod(list) => {
-                let id = list
-                    .items()
-                    .into_iter()
-                    .filter_map(|g| g.as_group())
-                    .find(|(c, _)| *c == -1)
-                    .and_then(|(_, v)| if let DV::Ename(e) = v { Some(*e) } else { None });
-                let Some(id) = id else {
-                    return Some(Ok(DV::Nil));
-                };
-                let Some(base) = self.st.doc.get(id).cloned() else {
-                    return Some(Ok(DV::Nil));
-                };
+                let id = list.items().into_iter().filter_map(|g| g.as_group()).find(|(c, _)| *c == -1).and_then(|(_, v)| if let DV::Ename(e) = v { Some(*e) } else { None });
+                let Some(id) = id else { return Some(Ok(DV::Nil)) };
+                let Some(base) = self.st.doc.get(id).cloned() else { return Some(Ok(DV::Nil)) };
                 match list_to_entity(&self.st.doc, &list, Some(&base)) {
                     Ok(e) => {
                         self.lisp_touch(s);
@@ -744,65 +608,29 @@ impl Engine {
                 }
                 Some(Ok(DV::Nil))
             }
-            Req::EntLast => Some(Ok(self
-                .st
-                .doc
-                .ents()
-                .last()
-                .map(|e| DV::Ename(e.id))
-                .unwrap_or(DV::Nil))),
-            Req::EntNext(None) => Some(Ok(self
-                .st
-                .doc
-                .ents()
-                .first()
-                .map(|e| DV::Ename(e.id))
-                .unwrap_or(DV::Nil))),
+            Req::EntLast => Some(Ok(self.st.doc.ents().last().map(|e| DV::Ename(e.id)).unwrap_or(DV::Nil))),
+            Req::EntNext(None) => Some(Ok(self.st.doc.ents().first().map(|e| DV::Ename(e.id)).unwrap_or(DV::Nil))),
             Req::EntNext(Some(id)) => {
                 let ents = self.st.doc.ents();
                 let i = ents.iter().position(|e| e.id == id);
-                Some(Ok(i
-                    .and_then(|i| ents.get(i + 1))
-                    .map(|e| DV::Ename(e.id))
-                    .unwrap_or(DV::Nil)))
+                Some(Ok(i.and_then(|i| ents.get(i + 1)).map(|e| DV::Ename(e.id)).unwrap_or(DV::Nil)))
             }
             Req::Handent(h) => {
                 let id = u64::from_str_radix(h.trim(), 16).ok();
-                Some(Ok(id
-                    .filter(|id| self.st.doc.get(*id).is_some())
-                    .map(DV::Ename)
-                    .unwrap_or(DV::Nil)))
+                Some(Ok(id.filter(|id| self.st.doc.get(*id).is_some()).map(DV::Ename).unwrap_or(DV::Nil)))
             }
             Req::SsGet { mode, a, b, filter } => {
                 let doc = &self.st.doc;
-                let all = || {
-                    doc.ents()
-                        .iter()
-                        .filter(|e| doc.is_visible(e))
-                        .map(|e| e.id)
-                        .collect::<Vec<_>>()
-                };
+                let all = || doc.ents().iter().filter(|e| doc.is_visible(e)).map(|e| e.id).collect::<Vec<_>>();
                 let ids: Vec<EntityId> = match mode.as_deref() {
                     None | Some(":S") | Some(":E") | Some("") => {
-                        let w = LispWait {
-                            kind: Wait::Select(filter),
-                            prompt: String::new(),
-                            base: None,
-                            bits: 0,
-                            kws: vec![],
-                            first: None,
-                            slot: self.lisp_slot.clone(),
-                        };
+                        let w = LispWait { kind: Wait::Select(filter), prompt: String::new(), base: None, bits: 0, kws: vec![], first: None, slot: self.lisp_slot.clone() };
                         // la preselezione (PICKFIRST) vale come risposta immediata
                         if !self.st.sel.is_empty() {
-                            let ids = filter_ids(
-                                &self.st.doc,
-                                std::mem::take(&mut self.st.sel),
-                                match &w.kind {
-                                    Wait::Select(f) => f,
-                                    _ => &DV::Nil,
-                                },
-                            );
+                            let ids = filter_ids(&self.st.doc, std::mem::take(&mut self.st.sel), match &w.kind {
+                                Wait::Select(f) => f,
+                                _ => &DV::Nil,
+                            });
                             s.prev_ss = ids.clone();
                             return Some(Ok(if ids.is_empty() { DV::Nil } else { DV::Ss(ids) }));
                         }
@@ -858,16 +686,9 @@ impl Engine {
             Req::TblNext(t, rewind) => {
                 let key = format!("\u{1}tbl:{t}");
                 let names = table_names(&self.st.doc, &t);
-                let idx = if rewind {
-                    0
-                } else {
-                    s.vars.get(&key).and_then(|v| v.num()).unwrap_or(0.0) as usize
-                };
+                let idx = if rewind { 0 } else { s.vars.get(&key).and_then(|v| v.num()).unwrap_or(0.0) as usize };
                 s.vars.insert(key, DV::Int(idx as i64 + 1));
-                Some(Ok(names
-                    .get(idx)
-                    .map(|n| table_entry(&self.st.doc, &t, n))
-                    .unwrap_or(DV::Nil)))
+                Some(Ok(names.get(idx).map(|n| table_entry(&self.st.doc, &t, n)).unwrap_or(DV::Nil)))
             }
             Req::Alert(t) => {
                 self.st.msg(format!("** {t} **"));
@@ -929,9 +750,7 @@ impl Engine {
                     } else {
                         // (ename punto), come restituisce ENTSEL
                         let it = t.items();
-                        if let (Some(DV::Ename(id)), Some(p)) =
-                            (it.first(), it.get(1).and_then(|x| p_of(x)))
-                        {
+                        if let (Some(DV::Ename(id)), Some(p)) = (it.first(), it.get(1).and_then(|x| p_of(x))) {
                             self.lisp_give_ents(&[*id], Some(p));
                         }
                     }
@@ -946,14 +765,7 @@ impl Engine {
         match self.want() {
             Want::Entity => {
                 if let Some(&id) = ids.first() {
-                    let p = at
-                        .or_else(|| {
-                            self.st
-                                .doc
-                                .get(id)
-                                .map(|e| self.st.doc.entity_bbox(e).center())
-                        })
-                        .unwrap_or(P2::ZERO);
+                    let p = at.or_else(|| self.st.doc.get(id).map(|e| self.st.doc.entity_bbox(e).center())).unwrap_or(P2::ZERO);
                     self.feed(Input::Pick(id, p));
                 }
             }
@@ -972,21 +784,14 @@ impl Engine {
                 Color::ByBlock => "BYBLOCK".into(),
                 c => c.to_aci_code().to_string(),
             }),
-            "CELTYPE" => DV::Str(
-                st.doc
-                    .current_linetype
-                    .clone()
-                    .unwrap_or_else(|| "BYLAYER".into()),
-            ),
+            "CELTYPE" => DV::Str(st.doc.current_linetype.clone().unwrap_or_else(|| "BYLAYER".into())),
             "TEXTSTYLE" => DV::Str(st.doc.current_text_style.clone()),
             "DIMSTYLE" => DV::Str(st.doc.current_dim_style.clone()),
             "TEXTSIZE" => DV::Real(st.doc.header.textsize),
             "LTSCALE" => DV::Real(st.doc.header.ltscale),
             "DIMSCALE" => DV::Real(st.doc.dim_style(&st.doc.current_dim_style).scale),
             "DIMTXT" => DV::Real(st.doc.dim_style(&st.doc.current_dim_style).txt),
-            "OSMODE" => {
-                DV::Int(snap_bits(&st.modes.snap_modes) | if st.modes.osnap { 0 } else { 16384 })
-            }
+            "OSMODE" => DV::Int(snap_bits(&st.modes.snap_modes) | if st.modes.osnap { 0 } else { 16384 }),
             "ORTHOMODE" => b(st.modes.ortho),
             "SNAPMODE" => b(st.modes.snap),
             "GRIDMODE" => b(st.modes.grid),
@@ -1004,19 +809,11 @@ impl Engine {
             "PDMODE" => DV::Int(st.doc.header.pdmode as i64),
             "PDSIZE" => DV::Real(st.doc.header.pdsize),
             "INSUNITS" => DV::Int(st.doc.header.insunits as i64),
-            "LASTPOINT" => st
-                .last_point
-                .map(|p| DV::pt(p.x, p.y, 0.0))
-                .unwrap_or(DV::pt(0.0, 0.0, 0.0)),
+            "LASTPOINT" => st.last_point.map(|p| DV::pt(p.x, p.y, 0.0)).unwrap_or(DV::pt(0.0, 0.0, 0.0)),
             "TILEMODE" => b(st.doc.space == Space::Model),
             "CTAB" => DV::Str(match st.doc.space {
                 Space::Model => "Model".into(),
-                Space::Layout(k) => st
-                    .doc
-                    .layouts
-                    .get(k)
-                    .map(|l| l.name.clone())
-                    .unwrap_or_default(),
+                Space::Layout(k) => st.doc.layouts.get(k).map(|l| l.name.clone()).unwrap_or_default(),
             }),
             "EXTMIN" | "EXTMAX" => {
                 let e = st.doc.extents(st.doc.space);
@@ -1032,22 +829,10 @@ impl Engine {
             "PRODUCT" => DV::Str("GB-CAD".into()),
             "PLATFORM" => DV::Str(std::env::consts::OS.into()),
             "PICKFIRST" => DV::Int(1),
-            "MILLISECS" => DV::Int(
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_millis() as i64 % 1_000_000_000)
-                    .unwrap_or(0),
-            ),
+            "MILLISECS" => DV::Int(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64 % 1_000_000_000).unwrap_or(0)),
             "DATE" | "CDATE" => {
-                let secs = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_secs_f64())
-                    .unwrap_or(0.0);
-                DV::Real(if n == "DATE" {
-                    2440587.5 + secs / 86400.0
-                } else {
-                    secs
-                })
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                DV::Real(if n == "DATE" { 2440587.5 + secs / 86400.0 } else { secs })
             }
             _ => s.vars.get(n).cloned().unwrap_or(match n {
                 "LUPREC" => DV::Int(4),
@@ -1088,11 +873,7 @@ impl Engine {
             }
             "CELTYPE" => {
                 if let Some(c) = v.as_str() {
-                    st.doc.current_linetype = if c.eq_ignore_ascii_case("BYLAYER") {
-                        None
-                    } else {
-                        Some(c.to_string())
-                    };
+                    st.doc.current_linetype = if c.eq_ignore_ascii_case("BYLAYER") { None } else { Some(c.to_string()) };
                 }
             }
             "TEXTSTYLE" => {
@@ -1133,9 +914,7 @@ impl Engine {
                 }
             }
             "HPSCALE" => st.vars.hatch_scale = num.unwrap_or(st.vars.hatch_scale),
-            "HPANG" => {
-                st.vars.hatch_angle = num.map(|x| x.to_degrees()).unwrap_or(st.vars.hatch_angle)
-            }
+            "HPANG" => st.vars.hatch_angle = num.map(|x| x.to_degrees()).unwrap_or(st.vars.hatch_angle),
             "PDMODE" => st.doc.header.pdmode = num.unwrap_or(0.0) as i32,
             "PDSIZE" => st.doc.header.pdsize = num.unwrap_or(0.0),
             _ => {

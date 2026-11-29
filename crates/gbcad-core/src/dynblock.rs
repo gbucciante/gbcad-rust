@@ -48,26 +48,11 @@ pub struct DynInst {
 
 impl DynInst {
     pub fn is_default(&self) -> bool {
-        self.dx == 0.0
-            && self.dy == 0.0
-            && !self.fx
-            && !self.fy
-            && self.nx <= 1
-            && self.ny <= 1
-            && self.st.is_empty()
+        self.dx == 0.0 && self.dy == 0.0 && !self.fx && !self.fy && self.nx <= 1 && self.ny <= 1 && self.st.is_empty()
     }
     /// Testo compatto per i dati estesi del DXF: "dx;dy;fx;fy;nx;ny;stato".
     pub fn encode(&self) -> String {
-        format!(
-            "{};{};{};{};{};{};{}",
-            self.dx,
-            self.dy,
-            self.fx as u8,
-            self.fy as u8,
-            self.nx.max(1),
-            self.ny.max(1),
-            self.st.replace(';', ",")
-        )
+        format!("{};{};{};{};{};{};{}", self.dx, self.dy, self.fx as u8, self.fy as u8, self.nx.max(1), self.ny.max(1), self.st.replace(';', ","))
     }
     pub fn decode(s: &str) -> Option<DynInst> {
         let v: Vec<&str> = s.splitn(7, ';').collect();
@@ -89,29 +74,18 @@ impl DynInst {
 
 impl DynDef {
     pub fn is_empty(&self) -> bool {
-        self.sx.is_none()
-            && self.sy.is_none()
-            && self.fx.is_none()
-            && self.fy.is_none()
-            && self.ar.is_none()
-            && self.states.is_empty()
+        self.sx.is_none() && self.sy.is_none() && self.fx.is_none() && self.fy.is_none() && self.ar.is_none() && self.states.is_empty()
     }
 
     /// Lo stato effettivo di un'istanza (il primo se il nome manca o non esiste).
     pub fn state<'a>(&'a self, st: &str) -> Option<&'a (String, Vec<String>)> {
-        self.states
-            .iter()
-            .find(|s| s.0.eq_ignore_ascii_case(st))
-            .or(self.states.first())
+        self.states.iter().find(|s| s.0.eq_ignore_ascii_case(st)).or(self.states.first())
     }
 
     /// Se un'entità del blocco (sul livello `layer`) si vede nello stato `st`.
     pub fn visible(&self, layer: &str, st: &str) -> bool {
         let Some(s) = self.state(st) else { return true };
-        let used = self
-            .states
-            .iter()
-            .any(|x| x.1.iter().any(|l| l.eq_ignore_ascii_case(layer)));
+        let used = self.states.iter().any(|x| x.1.iter().any(|l| l.eq_ignore_ascii_case(layer)));
         !used || s.1.iter().any(|l| l.eq_ignore_ascii_case(layer))
     }
 
@@ -136,17 +110,11 @@ impl DynDef {
             }
             let mut g = e.geom.clone();
             if let (Some(sx), true) = (self.sx, i.dx != 0.0) {
-                let bb = BBox {
-                    min: p2(sx + 1e-12, -big),
-                    max: p2(big, big),
-                };
+                let bb = BBox { min: p2(sx + 1e-12, -big), max: p2(big, big) };
                 g = modify::stretch(&g, &bb, p2(i.dx, 0.0));
             }
             if let (Some(sy), true) = (self.sy, i.dy != 0.0) {
-                let bb = BBox {
-                    min: p2(-big, sy + 1e-12),
-                    max: p2(big, big),
-                };
+                let bb = BBox { min: p2(-big, sy + 1e-12), max: p2(big, big) };
                 g = modify::stretch(&g, &bb, p2(0.0, i.dy));
             }
             if let (Some(fx), true) = (self.fx, i.fx) {
@@ -155,11 +123,7 @@ impl DynDef {
             if let (Some(fy), true) = (self.fy, i.fy) {
                 g = g.transformed(&Affine::mirror(p2(0.0, fy), p2(1.0, fy)));
             }
-            base.push(Entity {
-                id: e.id,
-                props: e.props.clone(),
-                geom: g,
-            });
+            base.push(Entity { id: e.id, props: e.props.clone(), geom: g });
         }
         let (nx, ny) = self.counts(i);
         let Some(a) = &self.ar else { return base };
@@ -171,15 +135,7 @@ impl DynDef {
             for iy in 0..ny {
                 let m = Affine::translate(p2(ix as f64 * a.dx, iy as f64 * a.dy));
                 for e in &base {
-                    out.push(Entity {
-                        id: e.id,
-                        props: e.props.clone(),
-                        geom: if ix == 0 && iy == 0 {
-                            e.geom.clone()
-                        } else {
-                            e.geom.transformed(&m)
-                        },
-                    });
+                    out.push(Entity { id: e.id, props: e.props.clone(), geom: if ix == 0 && iy == 0 { e.geom.clone() } else { e.geom.transformed(&m) } });
                 }
             }
         }
@@ -189,10 +145,7 @@ impl DynDef {
     /// Le maniglie dinamiche di un'istanza, nel sistema del blocco: (tipo, punto).
     /// Tipi: 'X' allungamento orizzontale, 'Y' verticale, 'F'/'G' ribaltamenti, 'A' serie, 'S' stato.
     pub fn grips(&self, ext: Option<BBox>, base: P2, i: &DynInst) -> Vec<(char, P2)> {
-        let bb = ext.unwrap_or(BBox {
-            min: base,
-            max: base,
-        });
+        let bb = ext.unwrap_or(BBox { min: base, max: base });
         let mid = bb.center();
         let mut v = Vec::new();
         if let Some(sx) = self.sx {
@@ -210,10 +163,7 @@ impl DynDef {
         if let Some(a) = &self.ar {
             // in fondo all'ultima copia della serie
             let (nx, ny) = self.counts(i);
-            v.push((
-                'A',
-                bb.max + p2(a.dx * (nx - 1) as f64, a.dy * (ny - 1) as f64),
-            ));
+            v.push(('A', bb.max + p2(a.dx * (nx - 1) as f64, a.dy * (ny - 1) as f64)));
         }
         if !self.states.is_empty() {
             v.push(('S', p2(bb.min.x, bb.max.y)));
@@ -236,36 +186,19 @@ pub fn encode_def(d: &DynDef) -> Vec<String> {
 
 pub fn decode_def(v: &[String]) -> Option<DynDef> {
     let first = v.first()?;
-    let f: Vec<Option<f64>> = first
-        .split(';')
-        .map(|s| s.trim().parse::<f64>().ok())
-        .collect();
+    let f: Vec<Option<f64>> = first.split(';').map(|s| s.trim().parse::<f64>().ok()).collect();
     let g = |i: usize| f.get(i).copied().flatten();
     let ar = v.get(1).and_then(|s| {
         let a: Vec<f64> = s.split(';').filter_map(|x| x.trim().parse().ok()).collect();
-        (a.len() == 3).then(|| DynArray {
-            dx: a[0],
-            dy: a[1],
-            max: a[2] as u32,
-        })
+        (a.len() == 3).then(|| DynArray { dx: a[0], dy: a[1], max: a[2] as u32 })
     });
-    let d = DynDef {
-        sx: g(0),
-        sy: g(1),
-        fx: g(2),
-        fy: g(3),
-        ar,
-        states: v.get(2).map(|s| parse_states(s)).unwrap_or_default(),
-    };
+    let d = DynDef { sx: g(0), sy: g(1), fx: g(2), fy: g(3), ar, states: v.get(2).map(|s| parse_states(s)).unwrap_or_default() };
     (!d.is_empty()).then_some(d)
 }
 
 /// «Nome: livello1, livello2; Nome2: livello3»
 pub fn states_str(sts: &[(String, Vec<String>)]) -> String {
-    sts.iter()
-        .map(|(n, l)| format!("{n}: {}", l.join(", ")))
-        .collect::<Vec<_>>()
-        .join("; ")
+    sts.iter().map(|(n, l)| format!("{n}: {}", l.join(", "))).collect::<Vec<_>>().join("; ")
 }
 
 pub fn parse_states(s: &str) -> Vec<(String, Vec<String>)> {
@@ -282,13 +215,7 @@ pub fn parse_states(s: &str) -> Vec<(String, Vec<String>)> {
         if n.is_empty() || o.iter().any(|x| x.0 == n) {
             continue;
         }
-        o.push((
-            n.to_string(),
-            l.split(',')
-                .map(|x| x.trim().to_string())
-                .filter(|x| !x.is_empty())
-                .collect(),
-        ));
+        o.push((n.to_string(), l.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()));
     }
     o
 }
@@ -300,47 +227,16 @@ mod tests {
 
     #[test]
     fn allungamento_ribaltamento_serie_stati() {
-        let mut a = Entity::new(Geom::Line {
-            a: p2(0.0, 0.0),
-            b: p2(10.0, 0.0),
-        });
+        let mut a = Entity::new(Geom::Line { a: p2(0.0, 0.0), b: p2(10.0, 0.0) });
         a.props.layer = "APERTA".into();
-        let mut b = Entity::new(Geom::Line {
-            a: p2(0.0, 0.0),
-            b: p2(0.0, 5.0),
-        });
+        let mut b = Entity::new(Geom::Line { a: p2(0.0, 0.0), b: p2(0.0, 5.0) });
         b.props.layer = "CHIUSA".into();
-        let d = DynDef {
-            sx: Some(5.0),
-            fx: Some(0.0),
-            ar: Some(DynArray {
-                dx: 20.0,
-                dy: 0.0,
-                max: 10,
-            }),
-            states: parse_states("Aperta: APERTA; Chiusa: CHIUSA"),
-            ..Default::default()
-        };
-        let i = DynInst {
-            dx: 4.0,
-            ..Default::default()
-        };
+        let d = DynDef { sx: Some(5.0), fx: Some(0.0), ar: Some(DynArray { dx: 20.0, dy: 0.0, max: 10 }), states: parse_states("Aperta: APERTA; Chiusa: CHIUSA"), ..Default::default() };
+        let i = DynInst { dx: 4.0, ..Default::default() };
         let r = d.apply(&[a.clone(), b.clone()], &i);
         assert_eq!(r.len(), 1);
-        assert_eq!(
-            r[0].geom,
-            Geom::Line {
-                a: p2(0.0, 0.0),
-                b: p2(14.0, 0.0)
-            }
-        );
-        let i = DynInst {
-            fx: true,
-            nx: 3,
-            ny: 1,
-            st: "Chiusa".into(),
-            ..Default::default()
-        };
+        assert_eq!(r[0].geom, Geom::Line { a: p2(0.0, 0.0), b: p2(14.0, 0.0) });
+        let i = DynInst { fx: true, nx: 3, ny: 1, st: "Chiusa".into(), ..Default::default() };
         let r = d.apply(&[a, b], &i);
         assert_eq!(r.len(), 3);
         assert!(matches!(r[2].geom, Geom::Line { a, .. } if (a.x - 40.0).abs() < 1e-9));

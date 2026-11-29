@@ -17,20 +17,10 @@ fn le16(b: &[u8], i: usize) -> Option<u32> {
     Some(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?]) as u32)
 }
 fn be32(b: &[u8], i: usize) -> Option<u32> {
-    Some(u32::from_be_bytes([
-        *b.get(i)?,
-        *b.get(i + 1)?,
-        *b.get(i + 2)?,
-        *b.get(i + 3)?,
-    ]))
+    Some(u32::from_be_bytes([*b.get(i)?, *b.get(i + 1)?, *b.get(i + 2)?, *b.get(i + 3)?]))
 }
 fn le32(b: &[u8], i: usize) -> Option<u32> {
-    Some(u32::from_le_bytes([
-        *b.get(i)?,
-        *b.get(i + 1)?,
-        *b.get(i + 2)?,
-        *b.get(i + 3)?,
-    ]))
+    Some(u32::from_le_bytes([*b.get(i)?, *b.get(i + 1)?, *b.get(i + 2)?, *b.get(i + 3)?]))
 }
 
 pub fn px_of(b: &[u8]) -> Option<(u32, u32)> {

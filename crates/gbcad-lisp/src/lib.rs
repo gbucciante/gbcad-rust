@@ -27,11 +27,7 @@ pub struct LErr {
 
 impl LErr {
     pub fn msg(m: impl Into<String>) -> Self {
-        LErr {
-            msg: m.into(),
-            exit: false,
-            handled: false,
-        }
+        LErr { msg: m.into(), exit: false, handled: false }
     }
 }
 
@@ -88,11 +84,7 @@ impl DV {
         if !(2..=3).contains(&it.len()) {
             return None;
         }
-        Some((
-            it[0].num()?,
-            it[1].num()?,
-            if it.len() == 3 { it[2].num()? } else { 0.0 },
-        ))
+        Some((it[0].num()?, it[1].num()?, if it.len() == 3 { it[2].num()? } else { 0.0 }))
     }
     /// Per un gruppo DXF (codice . valore): il codice e il valore (per i punti, la lista).
     pub fn as_group(&self) -> Option<(i64, &DV)> {
@@ -135,13 +127,7 @@ pub enum InKind {
 pub enum Req {
     /// Input dall'utente. `bits` come INITGET (1 niente Invio, 2 niente zero, 4 niente negativi…),
     /// `kws` le parole chiave ammesse.
-    Input {
-        kind: InKind,
-        prompt: String,
-        base: Option<(f64, f64, f64)>,
-        kws: Vec<String>,
-        bits: i64,
-    },
+    Input { kind: InKind, prompt: String, base: Option<(f64, f64, f64)>, kws: Vec<String>, bits: i64 },
     /// (command …): gli argomenti già valutati.
     Command(Vec<DV>),
     EntGet(u64),
@@ -151,12 +137,7 @@ pub enum Req {
     EntLast,
     EntNext(Option<u64>),
     /// (ssget [modo] [pt1] [pt2] [filtro]); modo None = selezione interattiva.
-    SsGet {
-        mode: Option<String>,
-        a: DV,
-        b: DV,
-        filter: DV,
-    },
+    SsGet { mode: Option<String>, a: DV, b: DV, filter: DV },
     SsSetFirst(Vec<u64>),
     SsGetFirst,
     GetVar(String),
@@ -214,15 +195,7 @@ pub(crate) fn sym(s: &str) -> Rc<str> {
 
 impl Interp {
     pub fn new(host: Box<dyn Host>) -> Self {
-        let mut it = Interp {
-            globals: HashMap::new(),
-            host,
-            initget: (0, vec![]),
-            depth: 0,
-            ticks: 0,
-            catching: 0,
-            commands: vec![],
-        };
+        let mut it = Interp { globals: HashMap::new(), host, initget: (0, vec![]), depth: 0, ticks: 0, catching: 0, commands: vec![] };
         it.globals.insert(sym("T"), V::t());
         it.globals.insert(sym("PI"), V::Real(std::f64::consts::PI));
         it.globals.insert(sym("PAUSE"), V::str("\\"));
@@ -265,10 +238,7 @@ impl Interp {
     pub fn call_function(&mut self, name: &str, args: Vec<V>) -> Result<V, LErr> {
         let f = self.get(&name.to_uppercase());
         if f.is_nil() {
-            return Err(LErr::msg(format!(
-                "funzione non definita: {}",
-                name.to_uppercase()
-            )));
+            return Err(LErr::msg(format!("funzione non definita: {}", name.to_uppercase())));
         }
         match self.apply(&f, args) {
             Ok(v) => Ok(v),
@@ -292,15 +262,10 @@ impl Interp {
 
     fn call_error_handler(&mut self, e: &LErr) {
         let h = self.get("*ERROR*");
-        let msg = if e.exit {
-            "quit / exit abort".to_string()
-        } else {
-            e.msg.clone()
-        };
+        let msg = if e.exit { "quit / exit abort".to_string() } else { e.msg.clone() };
         if matches!(h, V::Lambda(_)) {
             if let Err(e2) = self.apply(&h, vec![V::str(&msg)]) {
-                self.host
-                    .print(&format!("\n; errore in *error*: {}\n", e2.msg));
+                self.host.print(&format!("\n; errore in *error*: {}\n", e2.msg));
             }
         } else if !e.exit {
             self.host.print(&format!("\n; errore: {msg}\n"));
@@ -371,10 +336,7 @@ impl Interp {
                 let l = make_lambda(&f.cdr().car(), &f.cdr().cdr(), None)?;
                 self.call_lambda(Rc::new(l), args)
             }
-            other => Err(LErr::msg(format!(
-                "funzione non valida: {}",
-                show(other, true)
-            ))),
+            other => Err(LErr::msg(format!("funzione non valida: {}", show(other, true)))),
         }
     }
 
@@ -435,12 +397,7 @@ impl Interp {
                 }
                 let mut r = V::Nil;
                 for p in it.chunks(2) {
-                    let V::Sym(s) = &p[0] else {
-                        return Err(LErr::msg(format!(
-                            "setq: simbolo atteso, trovato {}",
-                            show(&p[0], true)
-                        )));
-                    };
+                    let V::Sym(s) = &p[0] else { return Err(LErr::msg(format!("setq: simbolo atteso, trovato {}", show(&p[0], true)))) };
                     if &**s == "T" || &**s == "PI" {
                         // AutoCAD lo permette ma avvisa; noi lo impediamo per T
                         if &**s == "T" {
@@ -470,11 +427,7 @@ impl Interp {
                     let t = self.eval(&cl.car())?;
                     if t.truthy() {
                         let body = cl.cdr();
-                        return if body.is_nil() {
-                            Ok(t)
-                        } else {
-                            self.progn(&body)
-                        };
+                        return if body.is_nil() { Ok(t) } else { self.progn(&body) };
                     }
                 }
                 Ok(V::Nil)
@@ -491,12 +444,7 @@ impl Interp {
             })(),
             "REPEAT" => (|| {
                 let n = self.eval(&a.car())?;
-                let V::Int(n) = n else {
-                    return Err(LErr::msg(format!(
-                        "argomento non valido: repeat {}",
-                        show(&n, true)
-                    )));
-                };
+                let V::Int(n) = n else { return Err(LErr::msg(format!("argomento non valido: repeat {}", show(&n, true)))) };
                 let mut r = V::Nil;
                 for _ in 0..n.max(0) {
                     r = self.progn(&a.cdr())?;
@@ -504,9 +452,7 @@ impl Interp {
                 Ok(r)
             })(),
             "FOREACH" => (|| {
-                let V::Sym(var) = a.car() else {
-                    return Err(LErr::msg("foreach: simbolo atteso"));
-                };
+                let V::Sym(var) = a.car() else { return Err(LErr::msg("foreach: simbolo atteso")) };
                 let l = self.eval(&a.cdr().car())?;
                 let body = a.cdr().cdr();
                 let saved = self.globals.get(&var).cloned();
@@ -546,9 +492,7 @@ impl Interp {
                 Ok(V::Nil)
             })(),
             "DEFUN" | "DEFUN-Q" => (|| {
-                let V::Sym(nm) = a.car() else {
-                    return Err(LErr::msg("defun: nome della funzione atteso"));
-                };
+                let V::Sym(nm) = a.car() else { return Err(LErr::msg("defun: nome della funzione atteso")) };
                 let l = make_lambda(&a.cdr().car(), &a.cdr().cdr(), Some(nm.clone()))?;
                 self.set(nm.clone(), V::Lambda(Rc::new(l)));
                 if let Some(c) = nm.strip_prefix("C:") {
@@ -578,20 +522,10 @@ fn make_lambda(params: &V, body: &V, name: Option<Rc<str>>) -> Result<Lambda, LE
                     p.push(s)
                 }
             }
-            other => {
-                return Err(LErr::msg(format!(
-                    "parametro non valido: {}",
-                    show(&other, true)
-                )))
-            }
+            other => return Err(LErr::msg(format!("parametro non valido: {}", show(&other, true)))),
         }
     }
-    Ok(Lambda {
-        params: p,
-        locals: loc,
-        body: body.clone(),
-        name,
-    })
+    Ok(Lambda { params: p, locals: loc, body: body.clone(), name })
 }
 
 /// Conversioni fra i valori dell'interprete e quelli dell'ospite.

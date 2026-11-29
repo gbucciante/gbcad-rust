@@ -22,10 +22,7 @@ impl P2 {
         Self { x, y }
     }
     pub fn polar(len: f64, ang: f64) -> Self {
-        Self {
-            x: len * ang.cos(),
-            y: len * ang.sin(),
-        }
+        Self { x: len * ang.cos(), y: len * ang.sin() }
     }
     pub fn len(self) -> f64 {
         self.x.hypot(self.y)
@@ -66,10 +63,7 @@ impl P2 {
     }
     /// Perpendicolare a sinistra (rotazione di +90°).
     pub fn perp(self) -> P2 {
-        P2 {
-            x: -self.y,
-            y: self.x,
-        }
+        P2 { x: -self.y, y: self.x }
     }
     pub fn lerp(self, o: P2, t: f64) -> P2 {
         self + (o - self) * t
@@ -80,10 +74,7 @@ impl P2 {
     pub fn rotate_about(self, c: P2, ang: f64) -> P2 {
         let (s, co) = ang.sin_cos();
         let d = self - c;
-        c + P2 {
-            x: d.x * co - d.y * s,
-            y: d.x * s + d.y * co,
-        }
+        c + P2 { x: d.x * co - d.y * s, y: d.x * s + d.y * co }
     }
     pub fn approx_eq(self, o: P2, tol: f64) -> bool {
         (self - o).len() <= tol
@@ -96,10 +87,7 @@ impl P2 {
 impl Add for P2 {
     type Output = P2;
     fn add(self, o: P2) -> P2 {
-        P2 {
-            x: self.x + o.x,
-            y: self.y + o.y,
-        }
+        P2 { x: self.x + o.x, y: self.y + o.y }
     }
 }
 impl AddAssign for P2 {
@@ -111,10 +99,7 @@ impl AddAssign for P2 {
 impl Sub for P2 {
     type Output = P2;
     fn sub(self, o: P2) -> P2 {
-        P2 {
-            x: self.x - o.x,
-            y: self.y - o.y,
-        }
+        P2 { x: self.x - o.x, y: self.y - o.y }
     }
 }
 impl SubAssign for P2 {
@@ -126,28 +111,19 @@ impl SubAssign for P2 {
 impl Mul<f64> for P2 {
     type Output = P2;
     fn mul(self, k: f64) -> P2 {
-        P2 {
-            x: self.x * k,
-            y: self.y * k,
-        }
+        P2 { x: self.x * k, y: self.y * k }
     }
 }
 impl Div<f64> for P2 {
     type Output = P2;
     fn div(self, k: f64) -> P2 {
-        P2 {
-            x: self.x / k,
-            y: self.y / k,
-        }
+        P2 { x: self.x / k, y: self.y / k }
     }
 }
 impl Neg for P2 {
     type Output = P2;
     fn neg(self) -> P2 {
-        P2 {
-            x: -self.x,
-            y: -self.y,
-        }
+        P2 { x: -self.x, y: -self.y }
     }
 }
 
@@ -201,64 +177,29 @@ impl Default for Affine {
 }
 
 impl Affine {
-    pub const IDENTITY: Affine = Affine {
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 1.0,
-        e: 0.0,
-        f: 0.0,
-    };
+    pub const IDENTITY: Affine = Affine { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 };
     pub fn translate(v: P2) -> Self {
-        Affine {
-            e: v.x,
-            f: v.y,
-            ..Self::IDENTITY
-        }
+        Affine { e: v.x, f: v.y, ..Self::IDENTITY }
     }
     pub fn rotate(ang: f64) -> Self {
         let (s, c) = ang.sin_cos();
-        Affine {
-            a: c,
-            b: s,
-            c: -s,
-            d: c,
-            e: 0.0,
-            f: 0.0,
-        }
+        Affine { a: c, b: s, c: -s, d: c, e: 0.0, f: 0.0 }
     }
     pub fn scale(sx: f64, sy: f64) -> Self {
-        Affine {
-            a: sx,
-            d: sy,
-            ..Self::IDENTITY
-        }
+        Affine { a: sx, d: sy, ..Self::IDENTITY }
     }
     pub fn rotate_about(c: P2, ang: f64) -> Self {
-        Self::translate(c)
-            .then_pre(Self::rotate(ang))
-            .then_pre(Self::translate(-c))
+        Self::translate(c).then_pre(Self::rotate(ang)).then_pre(Self::translate(-c))
     }
     pub fn scale_about(c: P2, k: f64) -> Self {
-        Self::translate(c)
-            .then_pre(Self::scale(k, k))
-            .then_pre(Self::translate(-c))
+        Self::translate(c).then_pre(Self::scale(k, k)).then_pre(Self::translate(-c))
     }
     /// Specchiatura rispetto alla retta per p1-p2.
     pub fn mirror(p1: P2, p2: P2) -> Self {
         let ang = p1.angle_to(p2);
         let (s, c) = (2.0 * ang).sin_cos();
-        let refl = Affine {
-            a: c,
-            b: s,
-            c: s,
-            d: -c,
-            e: 0.0,
-            f: 0.0,
-        };
-        Self::translate(p1)
-            .then_pre(refl)
-            .then_pre(Self::translate(-p1))
+        let refl = Affine { a: c, b: s, c: s, d: -c, e: 0.0, f: 0.0 };
+        Self::translate(p1).then_pre(refl).then_pre(Self::translate(-p1))
     }
     /// self ∘ q  (prima q, poi self).
     pub fn then_pre(self, q: Affine) -> Affine {
@@ -273,16 +214,10 @@ impl Affine {
         }
     }
     pub fn apply(&self, p: P2) -> P2 {
-        P2 {
-            x: self.a * p.x + self.c * p.y + self.e,
-            y: self.b * p.x + self.d * p.y + self.f,
-        }
+        P2 { x: self.a * p.x + self.c * p.y + self.e, y: self.b * p.x + self.d * p.y + self.f }
     }
     pub fn apply_vec(&self, v: P2) -> P2 {
-        P2 {
-            x: self.a * v.x + self.c * v.y,
-            y: self.b * v.x + self.d * v.y,
-        }
+        P2 { x: self.a * v.x + self.c * v.y, y: self.b * v.x + self.d * v.y }
     }
     pub fn det(&self) -> f64 {
         self.a * self.d - self.b * self.c
@@ -321,20 +256,11 @@ pub struct BBox {
 
 impl BBox {
     pub const EMPTY: BBox = BBox {
-        min: P2 {
-            x: f64::INFINITY,
-            y: f64::INFINITY,
-        },
-        max: P2 {
-            x: f64::NEG_INFINITY,
-            y: f64::NEG_INFINITY,
-        },
+        min: P2 { x: f64::INFINITY, y: f64::INFINITY },
+        max: P2 { x: f64::NEG_INFINITY, y: f64::NEG_INFINITY },
     };
     pub fn from_pts(a: P2, b: P2) -> Self {
-        BBox {
-            min: p2(a.x.min(b.x), a.y.min(b.y)),
-            max: p2(a.x.max(b.x), a.y.max(b.y)),
-        }
+        BBox { min: p2(a.x.min(b.x), a.y.min(b.y)), max: p2(a.x.max(b.x), a.y.max(b.y)) }
     }
     pub fn is_empty(&self) -> bool {
         !(self.min.x <= self.max.x && self.min.y <= self.max.y)
@@ -358,16 +284,10 @@ impl BBox {
         !o.is_empty() && self.contains(o.min) && self.contains(o.max)
     }
     pub fn intersects(&self, o: &BBox) -> bool {
-        !(o.min.x > self.max.x
-            || o.max.x < self.min.x
-            || o.min.y > self.max.y
-            || o.max.y < self.min.y)
+        !(o.min.x > self.max.x || o.max.x < self.min.x || o.min.y > self.max.y || o.max.y < self.min.y)
     }
     pub fn inflate(&self, d: f64) -> BBox {
-        BBox {
-            min: self.min - p2(d, d),
-            max: self.max + p2(d, d),
-        }
+        BBox { min: self.min - p2(d, d), max: self.max + p2(d, d) }
     }
     pub fn center(&self) -> P2 {
         self.min.mid(self.max)
@@ -435,25 +355,9 @@ pub fn bulge_arc(p1: P2, p2: P2, b: f64) -> Option<(ArcGeom, bool)> {
     let a_s = c.angle_to(p1);
     let a_e = c.angle_to(p2);
     if b > 0.0 {
-        Some((
-            ArcGeom {
-                c,
-                r,
-                a0: a_s,
-                a1: a_e,
-            },
-            false,
-        ))
+        Some((ArcGeom { c, r, a0: a_s, a1: a_e }, false))
     } else {
-        Some((
-            ArcGeom {
-                c,
-                r,
-                a0: a_e,
-                a1: a_s,
-            },
-            true,
-        ))
+        Some((ArcGeom { c, r, a0: a_e, a1: a_s }, true))
     }
 }
 
@@ -463,11 +367,7 @@ pub fn bulge_from_3(p1: P2, pm: P2, p2: P2) -> f64 {
         None => 0.0,
         Some((c, _r)) => {
             let ccw = (pm - p1).cross(p2 - pm) > 0.0;
-            let (a0, a1) = if ccw {
-                (c.angle_to(p1), c.angle_to(p2))
-            } else {
-                (c.angle_to(p2), c.angle_to(p1))
-            };
+            let (a0, a1) = if ccw { (c.angle_to(p1), c.angle_to(p2)) } else { (c.angle_to(p2), c.angle_to(p1)) };
             let sw = sweep_ccw(a0, a1);
             let b = (sw / 4.0).tan();
             if ccw {
@@ -517,11 +417,7 @@ pub fn circle_from_3(a: P2, b: P2, c: P2) -> Option<(P2, f64)> {
 pub fn arc_from_3(p1: P2, pm: P2, p2: P2) -> Option<ArcGeom> {
     let (c, r) = circle_from_3(p1, pm, p2)?;
     let ccw = (pm - p1).cross(p2 - pm) > 0.0;
-    let (a0, a1) = if ccw {
-        (c.angle_to(p1), c.angle_to(p2))
-    } else {
-        (c.angle_to(p2), c.angle_to(p1))
-    };
+    let (a0, a1) = if ccw { (c.angle_to(p1), c.angle_to(p2)) } else { (c.angle_to(p2), c.angle_to(p1)) };
     Some(ArcGeom { c, r, a0, a1 })
 }
 

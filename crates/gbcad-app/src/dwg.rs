@@ -13,10 +13,7 @@ fn search_dirs() -> Vec<PathBuf> {
         v.push(d.join("bin"));
         v.push(d);
     }
-    if let Some(exe_dir) = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
         v.push(exe_dir.join("libredwg").join("bin"));
         v.push(exe_dir.join("libredwg"));
         v.push(exe_dir);
@@ -34,11 +31,7 @@ fn tool_cmd(exe: &Path) -> Command {
     if let Some(root) = exe.parent().and_then(|b| b.parent()) {
         let lib = root.join("lib");
         if lib.is_dir() {
-            let var = if cfg!(target_os = "macos") {
-                "DYLD_LIBRARY_PATH"
-            } else {
-                "LD_LIBRARY_PATH"
-            };
+            let var = if cfg!(target_os = "macos") { "DYLD_LIBRARY_PATH" } else { "LD_LIBRARY_PATH" };
             let mut paths = vec![lib.clone()];
             if let Some(old) = std::env::var_os(var) {
                 paths.extend(std::env::split_paths(&old));
@@ -74,10 +67,7 @@ fn which(name: &str) -> Option<PathBuf> {
 
 /// Il programma ODA File Converter: variabile GBCAD_ODA, poi i percorsi d'installazione abituali.
 fn oda() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("GBCAD_ODA")
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-    {
+    if let Some(p) = std::env::var_os("GBCAD_ODA").map(PathBuf::from).filter(|p| p.is_file()) {
         return Some(p);
     }
     if let Some(p) = which("ODAFileConverter") {
@@ -94,14 +84,9 @@ fn oda() -> Option<PathBuf> {
         }
         v
     } else if cfg!(target_os = "macos") {
-        vec![PathBuf::from(
-            "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
-        )]
+        vec![PathBuf::from("/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter")]
     } else {
-        vec![
-            PathBuf::from("/usr/bin/ODAFileConverter"),
-            PathBuf::from("/opt/ODAFileConverter/ODAFileConverter"),
-        ]
+        vec![PathBuf::from("/usr/bin/ODAFileConverter"), PathBuf::from("/opt/ODAFileConverter/ODAFileConverter")]
     };
     candidates.into_iter().find(|p| p.is_file())
 }
@@ -126,12 +111,7 @@ pub fn dwg_to_dxf(dwg: &Path) -> Result<Vec<u8>, String> {
         let inp = temp_dir("in").map_err(|e| e.to_string())?;
         let out = temp_dir("out").map_err(|e| e.to_string())?;
         std::fs::copy(dwg, inp.join("disegno.dwg")).map_err(|e| e.to_string())?;
-        let st = Command::new(conv)
-            .arg(&inp)
-            .arg(&out)
-            .args(["ACAD2018", "DXF", "0", "1", "*.DWG"])
-            .status()
-            .map_err(|e| e.to_string())?;
+        let st = Command::new(conv).arg(&inp).arg(&out).args(["ACAD2018", "DXF", "0", "1", "*.DWG"]).status().map_err(|e| e.to_string())?;
         let f = out.join("disegno.dxf");
         if !st.success() || !f.is_file() {
             return Err("la conversione con ODA File Converter non è riuscita".into());
@@ -139,24 +119,10 @@ pub fn dwg_to_dxf(dwg: &Path) -> Result<Vec<u8>, String> {
         return std::fs::read(f).map_err(|e| e.to_string());
     }
     if let Some(conv) = which("dwg2dxf") {
-        let out = temp_dir("out")
-            .map_err(|e| e.to_string())?
-            .join("disegno.dxf");
-        let o = tool_cmd(&conv)
-            .arg("-y")
-            .arg("-o")
-            .arg(&out)
-            .arg(dwg)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let out = temp_dir("out").map_err(|e| e.to_string())?.join("disegno.dxf");
+        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(dwg).output().map_err(|e| e.to_string())?;
         if !out.is_file() {
-            return Err(format!(
-                "dwg2dxf non è riuscito: {}",
-                String::from_utf8_lossy(&o.stderr)
-                    .lines()
-                    .last()
-                    .unwrap_or("")
-            ));
+            return Err(format!("dwg2dxf non è riuscito: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
         }
         return std::fs::read(out).map_err(|e| e.to_string());
     }
@@ -169,12 +135,7 @@ pub fn dxf_to_dwg(dxf: &str, dwg: &Path) -> Result<(), String> {
         let inp = temp_dir("in").map_err(|e| e.to_string())?;
         let out = temp_dir("out").map_err(|e| e.to_string())?;
         std::fs::write(inp.join("disegno.dxf"), dxf).map_err(|e| e.to_string())?;
-        let st = Command::new(conv)
-            .arg(&inp)
-            .arg(&out)
-            .args(["ACAD2018", "DWG", "0", "1", "*.DXF"])
-            .status()
-            .map_err(|e| e.to_string())?;
+        let st = Command::new(conv).arg(&inp).arg(&out).args(["ACAD2018", "DWG", "0", "1", "*.DXF"]).status().map_err(|e| e.to_string())?;
         let f = out.join("disegno.dwg");
         if !st.success() || !f.is_file() {
             return Err("la conversione con ODA File Converter non è riuscita".into());
@@ -183,26 +144,12 @@ pub fn dxf_to_dwg(dxf: &str, dwg: &Path) -> Result<(), String> {
         return Ok(());
     }
     if let Some(conv) = which("dxf2dwg") {
-        let tmp = temp_dir("in")
-            .map_err(|e| e.to_string())?
-            .join("disegno.dxf");
+        let tmp = temp_dir("in").map_err(|e| e.to_string())?.join("disegno.dxf");
         std::fs::write(&tmp, dxf).map_err(|e| e.to_string())?;
         let out = tmp.with_extension("dwg");
-        let o = tool_cmd(&conv)
-            .arg("-y")
-            .arg("-o")
-            .arg(&out)
-            .arg(&tmp)
-            .output()
-            .map_err(|e| e.to_string())?;
+        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(&tmp).output().map_err(|e| e.to_string())?;
         if !out.is_file() {
-            return Err(format!(
-                "dxf2dwg non è riuscito: {}",
-                String::from_utf8_lossy(&o.stderr)
-                    .lines()
-                    .last()
-                    .unwrap_or("")
-            ));
+            return Err(format!("dxf2dwg non è riuscito: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
         }
         std::fs::copy(&out, dwg).map_err(|e| e.to_string())?;
         return Ok(());
@@ -221,14 +168,8 @@ mod tests {
             return;
         }
         let mut doc = gbcad_core::Document::new();
-        doc.add(gbcad_core::Geom::Line {
-            a: gbcad_core::P2::new(0.0, 0.0),
-            b: gbcad_core::P2::new(100.0, 50.0),
-        });
-        doc.add(gbcad_core::Geom::Circle {
-            c: gbcad_core::P2::new(50.0, 50.0),
-            r: 25.0,
-        });
+        doc.add(gbcad_core::Geom::Line { a: gbcad_core::P2::new(0.0, 0.0), b: gbcad_core::P2::new(100.0, 50.0) });
+        doc.add(gbcad_core::Geom::Circle { c: gbcad_core::P2::new(50.0, 50.0), r: 25.0 });
         let dxf = gbcad_dxf::write_dxf_2000(&doc);
         let dir = std::env::temp_dir().join(format!("gbcad-dwgtest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -237,12 +178,7 @@ mod tests {
         assert!(std::fs::metadata(&dwg).unwrap().len() > 1000);
         let back = super::dwg_to_dxf(&dwg).unwrap();
         let (d2, _) = gbcad_dxf::read_dxf_bytes(&back).unwrap();
-        assert!(d2
-            .model
-            .iter()
-            .any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
-        assert!(d2.model.iter().any(
-            |e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)
-        ));
+        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
+        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)));
     }
 }

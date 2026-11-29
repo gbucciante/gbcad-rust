@@ -44,9 +44,7 @@ pub fn parse_pgp(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];
     for l in text.lines() {
         let l = l.split(';').next().unwrap_or("").trim();
-        let Some((a, c)) = l.split_once(',') else {
-            continue;
-        };
+        let Some((a, c)) = l.split_once(',') else { continue };
         let a = a.trim().to_uppercase();
         let c = c.trim().trim_start_matches('*').trim().to_string();
         if a.is_empty() || c.is_empty() || a.contains(char::is_whitespace) {
@@ -59,9 +57,7 @@ pub fn parse_pgp(text: &str) -> Vec<(String, String)> {
 }
 
 pub fn format_pgp(list: &[(String, String)]) -> String {
-    let mut s = String::from(
-        ";  Alias personali di GB-CAD (stesso formato di acad.pgp).\n;  <alias>,*<comando>\n\n",
-    );
+    let mut s = String::from(";  Alias personali di GB-CAD (stesso formato di acad.pgp).\n;  <alias>,*<comando>\n\n");
     for (a, c) in list {
         s.push_str(&format!("{a},\t*{}\n", c.to_uppercase()));
     }
@@ -90,12 +86,7 @@ pub fn save_aliases(list: &[(String, String)]) -> Result<PathBuf, String> {
 
 pub fn load_qat() -> Vec<String> {
     match read("barra-rapida.txt") {
-        Some(t) => t
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with(';'))
-            .map(String::from)
-            .collect(),
+        Some(t) => t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with(';')).map(String::from).collect(),
         None => QAT_DEFAULT.iter().map(|s| s.to_string()).collect(),
     }
 }
@@ -111,13 +102,7 @@ mod tests {
     #[test]
     fn pgp() {
         let l = parse_pgp("; commento\nPP, *PLINE\nq,*QSAVE ; salva\nnon valido\nPP, *POLYGON\n");
-        assert_eq!(
-            l,
-            vec![
-                ("Q".to_string(), "QSAVE".to_string()),
-                ("PP".to_string(), "POLYGON".to_string())
-            ]
-        );
+        assert_eq!(l, vec![("Q".to_string(), "QSAVE".to_string()), ("PP".to_string(), "POLYGON".to_string())]);
         assert_eq!(parse_pgp(&format_pgp(&l)), l);
     }
 }

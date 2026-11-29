@@ -15,22 +15,10 @@ fn is_vp(g: &Geom) -> bool {
 }
 
 /// Unità di inserimento ($INSUNITS) proposte da UNITA.
-pub const UNITS: [(i32, &str, &str); 7] = [
-    (0, "S", "Senza unità"),
-    (1, "P", "Pollici"),
-    (2, "PI", "Piedi"),
-    (4, "MM", "Millimetri"),
-    (5, "CM", "Centimetri"),
-    (6, "M", "Metri"),
-    (7, "KM", "Chilometri"),
-];
+pub const UNITS: [(i32, &str, &str); 7] = [(0, "S", "Senza unità"), (1, "P", "Pollici"), (2, "PI", "Piedi"), (4, "MM", "Millimetri"), (5, "CM", "Centimetri"), (6, "M", "Metri"), (7, "KM", "Chilometri")];
 
 pub fn units_name(u: i32) -> &'static str {
-    UNITS
-        .iter()
-        .find(|x| x.0 == u)
-        .map(|x| x.2)
-        .unwrap_or("Altro")
+    UNITS.iter().find(|x| x.0 == u).map(|x| x.2).unwrap_or("Altro")
 }
 
 /// "1:100", "100", "1/50", "2:1" → unità di modello per unità di carta.
@@ -222,28 +210,14 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
 }
 
 fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
-    let find = |st: &State, n: &str| {
-        st.doc
-            .layouts
-            .iter()
-            .position(|l| l.name.eq_ignore_ascii_case(n))
-    };
+    let find = |st: &State, n: &str| st.doc.layouts.iter().position(|l| l.name.eq_ignore_ascii_case(n));
     match op {
         "?" => {
-            let list: Vec<String> = st
-                .doc
-                .layouts
-                .iter()
-                .map(|l| format!("{} ({:.0} x {:.0} mm)", l.name, l.paper_w, l.paper_h))
-                .collect();
+            let list: Vec<String> = st.doc.layouts.iter().map(|l| format!("{} ({:.0} x {:.0} mm)", l.name, l.paper_w, l.paper_h)).collect();
             st.msg(format!("Layout: {}", list.join(", ")));
         }
         "N" | "C" => {
-            let (src, newname) = if op == "N" {
-                (None, name)
-            } else {
-                (find(st, name), name2)
-            };
+            let (src, newname) = if op == "N" { (None, name) } else { (find(st, name), name2) };
             if op == "C" && src.is_none() {
                 st.msg(format!("Layout «{name}» non trovato."));
                 return;
@@ -255,12 +229,7 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
             st.checkpoint("Layout");
             let mut l = match src {
                 Some(i) => st.doc.layouts[i].clone(),
-                None => Layout {
-                    name: String::new(),
-                    paper_w: 420.0,
-                    paper_h: 297.0,
-                    entities: vec![],
-                },
+                None => Layout { name: String::new(), paper_w: 420.0, paper_h: 297.0, entities: vec![] },
             };
             l.name = newname.to_string();
             if src.is_some() {
@@ -288,11 +257,7 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
                 st.doc.layouts.remove(i);
                 if let Space::Layout(k) = st.doc.space {
                     if k >= i {
-                        st.space_request = Some(if k == i {
-                            Space::Model
-                        } else {
-                            Space::Layout(k - 1)
-                        });
+                        st.space_request = Some(if k == i { Space::Model } else { Space::Layout(k - 1) });
                         st.doc.space = Space::Model;
                     }
                 }
@@ -302,9 +267,7 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
         },
         _ => match find(st, name) {
             Some(i) => st.space_request = Some(Space::Layout(i)),
-            None if name.eq_ignore_ascii_case("modello") || name.eq_ignore_ascii_case("model") => {
-                st.space_request = Some(Space::Model)
-            }
+            None if name.eq_ignore_ascii_case("modello") || name.eq_ignore_ascii_case("model") => st.space_request = Some(Space::Model),
             None => st.msg(format!("Layout «{name}» non trovato.")),
         },
     }
