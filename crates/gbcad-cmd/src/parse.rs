@@ -52,6 +52,21 @@ pub fn parse_point(s: &str, last: Option<P2>, base: Option<P2>, cursor: P2) -> O
     None
 }
 
+/// La Z di una coordinata digitata "x,y,z" (assoluta) o "@dx,dy,dz" (relativa: si somma alla quota corrente
+/// solo nei comandi che la usano, qui si restituisce il valore digitato).
+pub fn typed_z(s: &str) -> Option<f64> {
+    let t = s.trim().trim_start_matches(['@', '#']);
+    if t.contains('<') {
+        return None;
+    }
+    let parts: Vec<&str> = t.split(',').collect();
+    if parts.len() == 3 {
+        num(parts[2])
+    } else {
+        None
+    }
+}
+
 /// Riconosce una parola chiave: la parte maiuscola ("C" per Chiudi) o l'intera parola, senza badare a maiuscole.
 pub fn match_keyword(s: &str, kws: &[(String, String)]) -> Option<String> {
     let up = s.trim().to_uppercase();

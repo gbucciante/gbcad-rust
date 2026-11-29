@@ -6,9 +6,11 @@
 use gbcad_core::modify;
 use gbcad_core::*;
 
+pub mod ctb;
 mod pdf;
 mod svg;
 
+pub use ctb::{Pen, PenTable};
 pub use pdf::write_pdf;
 pub use svg::write_svg;
 
@@ -44,11 +46,13 @@ pub struct PlotSettings {
     pub monochrome: bool,
     pub lineweights: bool,
     pub margin: f64,
+    /// tabella degli stili di stampa (CTB/PCP): colore e spessore di stampa per colore ACI
+    pub pens: Option<PenTable>,
 }
 
 impl Default for PlotSettings {
     fn default() -> Self {
-        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0 }
+        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0, pens: None }
     }
 }
 
@@ -64,10 +68,18 @@ fn plot_rgb(doc: &Document, e: &Entity, s: &PlotSettings) -> [u8; 3] {
     }
     let c = doc.rgb_of(e);
     // il bianco/nero (colore 7) si stampa nero, come il colore "foreground" di AutoCAD
-    if c == [255, 255, 255] {
-        [0, 0, 0]
-    } else {
-        c
+    let c = if c == [255, 255, 255] { [0, 0, 0] } else { c };
+    match &s.pens {
+        Some(t) => t.apply_rgb(doc.aci_of(e), c),
+        None => c,
+    }
+}
+
+fn plot_width(doc: &Document, e: &Entity, s: &PlotSettings) -> f64 {
+    let w = if s.lineweights { doc.lineweight_mm(e) } else { 0.18 };
+    match &s.pens {
+        Some(t) => t.apply_width(doc.aci_of(e), w),
+        None => w,
     }
 }
 
@@ -80,7 +92,7 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
             continue;
         }
         let rgb = plot_rgb(doc, &f, s);
-        let width = if s.lineweights { doc.lineweight_mm(&f) } else { 0.18 };
+        let width = plot_width(doc, &f, s);
         match &f.geom {
             Geom::Viewport { .. } => {}
             Geom::MText { .. } => {
@@ -99,6 +111,37 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
             Geom::Solid { pts } => {
                 let q: Vec<P2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|p| m.apply(*p)).collect();
                 out.push(Prim::Fill { loops: vec![q], rgb });
+            }
+            Geom::Wipeout { pts, frame } => {
+                let q: Vec<P2> = pts.iter().map(|p| m.apply(*p)).collect();
+                out.push(Prim::Fill { loops: vec![q.clone()], rgb: [255, 255, 255] });
+                if *frame {
+                    let mut c = q.clone();
+                    if let Some(f0) = q.first() {
+                        c.push(*f0);
+                    }
+                    out.push(Prim::Stroke { pts: c, rgb, width });
+                }
+            }
+            g @ Geom::Hatch { grad: Some(_), .. } => {
+                // sfumatura: righe sottili perpendicolari alla direzione, a pezzi di 1 mm col loro colore
+                let tg = g.transformed(m);
+                if let Geom::Hatch { loops, grad: Some(gr), .. } = &tg {
+                    let polys = hatch::loop_polys(loops, 0.02);
+                    let bb = hatch::loops_bbox(&polys);
+                    let step = 0.25;
+                    let lines = vec![PatLine { angle: gr.angle + std::f64::consts::FRAC_PI_2, base: P2::ZERO, offset: P2::polar(step, gr.angle + std::f64::consts::PI), dashes: vec![] }];
+                    let c1 = doc.rgb_of(&f);
+                    if let Some(segs) = hatch::hatch_segments(&polys, &lines, 0.05, 200_000) {
+                        for (a, b) in segs {
+                            let n = (((b - a).len() / 1.0).ceil() as usize).max(1);
+                            for k in 0..n {
+                                let (s0, s1) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
+                                out.push(Prim::Stroke { pts: vec![s0, s1], rgb: gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max), width: step * 1.3 });
+                            }
+                        }
+                    }
+                }
             }
             g @ Geom::Hatch { .. } => {
                 let tg = g.transformed(m);
@@ -166,9 +209,15 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     let m = Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
                     prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
                     // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
+                    let frozen = doc.vp_frozen.get(&e.id);
+                    doc.anno_vp.set(Some(view_h / h));
                     for me in &doc.model {
+                        if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
+                            continue;
+                        }
                         add_entity(&mut prims, doc, me, &m, s, 1.0);
                     }
+                    doc.anno_vp.set(None);
                     prims.push(Prim::ClipEnd);
                     // il bordo della finestra, se il suo layer si stampa
                     let lay = doc.entity_layer(e);
@@ -188,6 +237,23 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabella_di_stampa_colore_e_spessore() {
+        let mut d = Document::new();
+        d.add_with(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) }, Props { color: Color::Aci(1), ..Default::default() });
+        d.add_with(Geom::Line { a: p2(0.0, 10.0), b: p2(100.0, 10.0) }, Props { color: Color::Rgb(0, 200, 0), ..Default::default() });
+        let strokes = |s: &PlotSettings| -> Vec<([u8; 3], f64)> {
+            plot(&d, s).prims.iter().filter_map(|p| if let Prim::Stroke { rgb, width, .. } = p { Some((*rgb, *width)) } else { None }).collect()
+        };
+        let mut t = PenTable::monochrome();
+        t.pens[1].as_mut().unwrap().width = Some(0.7);
+        let s = PlotSettings { pens: Some(t), ..Default::default() };
+        let v = strokes(&s);
+        assert_eq!(v[0], ([0, 0, 0], 0.7));
+        // i colori RGB non hanno un indice ACI: restano come sono
+        assert_eq!(v[1].0, [0, 200, 0]);
+    }
 
     #[test]
     fn plot_model_and_layout_to_pdf_and_svg() {

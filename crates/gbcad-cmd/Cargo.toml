@@ -8,3 +8,4 @@ publish.workspace = true
 [dependencies]
 gbcad-core.workspace = true
 gbcad-lisp.workspace = true
+gbcad-dxf.workspace = true

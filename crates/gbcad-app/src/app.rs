@@ -17,6 +17,9 @@ enum Pending {
     Quit,
 }
 
+/// Le configurazioni di FINESTRE nel menu Visualizza e nella barra multifunzione.
+const VP_CONFIGS: [(&str, &str); 10] = [("Singola", "vp_1"), ("Due: verticale", "vp_2v"), ("Due: orizzontale", "vp_2h"), ("Tre: destra", "vp_3d"), ("Tre: sinistra", "vp_3s"), ("Tre: sopra", "vp_3a"), ("Tre: sotto", "vp_3b"), ("Tre: verticale", "vp_3v"), ("Tre: orizzontale", "vp_3h"), ("Quattro: uguale", "vp_4")];
+
 pub struct App {
     pub eng: Engine,
     views: HashMap<Space, View>,
@@ -29,6 +32,14 @@ pub struct App {
     box_start: Option<(P2, Pos2)>,
     grip: Option<(EntityId, usize)>,
     canvas: Rect,
+    /// tutta l'area di disegno (con le finestre affiancate `canvas` è solo quella corrente)
+    canvas_full: Rect,
+    /// GBCAD_BENCH=N: misura N fotogrammi di zoom e pan automatici, scrive i tempi ed esce
+    bench: Option<(usize, Vec<f64>, Instant)>,
+    /// Disegno in cache dello spazio modello (linee nella scheda grafica, riquadri per lo scarto).
+    dcache: crate::display::Cache,
+    /// Ultima vista disegnata e quando è cambiata: a vista ferma la cache si ritessella allo zoom giusto.
+    last_view: (View, Instant),
     fit_pending: bool,
     confirm: Option<Pending>,
     allow_close: bool,
@@ -42,16 +53,45 @@ pub struct App {
     cmd_height: f32,
     tab: crate::ribbon::Tab,
     save_r12: bool,
+    save_dwg: crate::dwg::DwgVer,
+    pub prefs: crate::prefs::Prefs,
+    saved_modes: gbcad_cmd::Modes,
+    options: Option<crate::options::OptionsUi>,
+    /// menu del tasto destro aperto in questo punto dello schermo
+    rc_menu: Option<Pos2>,
     show_dimstyle: bool,
     show_textstyle: bool,
     ds_sel: String,
     ts_sel: String,
     text_buf: Option<String>,
     plot_dlg: Option<crate::plotdlg::PlotDlg>,
+    plot_tables: Option<(Vec<gbcad_plot::PenTable>, Option<usize>)>,
+    pdf_dlg: Option<crate::pdfunder::PdfDlg>,
+    /// schermo pulito (Ctrl+0): senza barra multifunzione e pannelli
+    clean: bool,
+    /// comandi della barra di accesso rapido
+    qat: Vec<String>,
+    /// barre degli strumenti e area di lavoro (multifunzione o classica)
+    bars: crate::toolbars::Toolbars,
+    show_qat: bool,
+    /// Libreria dei motivi di tratteggio (MOTIVI): aperta e filtro per nome.
+    show_patterns: Option<String>,
+    spell: Option<SpellUi>,
+    qat_new: String,
+    /// finestra degli alias personali: copia in modifica, alias e comando nuovi, messaggio
+    alias_edit: Option<(Vec<(String, String)>, String, String, String)>,
     /// spazio modello attivo dentro una finestra di layout (layout, id della finestra)
     mspace: Option<(usize, EntityId)>,
     show_lisp: bool,
     lisp_buf: String,
+    /// texture delle immagini raster collegate, per percorso
+    images: HashMap<String, Option<egui::TextureHandle>>,
+    /// vista 3D attiva (3DORBITA)
+    orbit: Option<crate::view3d::Orbit>,
+    /// l'editor di blocchi era aperto al fotogramma precedente
+    bedit_seen: bool,
+    blk_mgr: crate::blockpanels::Manager,
+    blk_lib: crate::blockpanels::Library,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -95,6 +135,8 @@ impl App {
         v.widgets.hovered.weak_bg_fill = crate::ribbon::HOVER;
         v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
         cc.egui_ctx.set_visuals(v);
+        crate::settings::load_saved_patterns();
+        crate::settings::init_spell();
         let mut app = App {
             eng: Engine::new(),
             views: HashMap::new(),
@@ -107,6 +149,10 @@ impl App {
             box_start: None,
             grip: None,
             canvas: Rect::NOTHING,
+            canvas_full: Rect::NOTHING,
+            dcache: crate::display::Cache::new(),
+            last_view: (View::default(), Instant::now()),
+            bench: std::env::var("GBCAD_BENCH").ok().and_then(|v| v.parse().ok()).map(|n| (n, vec![], Instant::now())),
             fit_pending: false,
             confirm: None,
             allow_close: false,
@@ -120,16 +166,40 @@ impl App {
             cmd_height: 112.0,
             tab: crate::ribbon::Tab::Home,
             save_r12: false,
+            save_dwg: crate::settings::load_dwg_version(),
+            prefs: Default::default(),
+            saved_modes: Default::default(),
+            options: None,
+            rc_menu: None,
             show_dimstyle: false,
             show_textstyle: false,
             ds_sel: String::new(),
             ts_sel: String::new(),
             text_buf: None,
             plot_dlg: None,
+            plot_tables: None,
+            pdf_dlg: None,
+            clean: false,
+            qat: crate::settings::load_qat(),
+            bars: crate::toolbars::Toolbars::load(),
+            show_qat: false,
+            show_patterns: None,
+            spell: None,
+            qat_new: String::new(),
+            alias_edit: None,
             mspace: None,
             show_lisp: false,
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
+            images: HashMap::new(),
+            orbit: None,
+            bedit_seen: false,
+            blk_mgr: Default::default(),
+            blk_lib: Default::default(),
         };
+        app.eng.st.user_aliases = crate::settings::load_aliases();
+        app.prefs = crate::prefs::Prefs::load(&mut app.eng.st.modes);
+        app.saved_modes = app.eng.st.modes.clone();
+        app.apply_prefs(&cc.egui_ctx);
         app.eng.st.doc.layouts[0].entities.clear();
         if let Some(f) = file {
             app.load(PathBuf::from(f));
@@ -139,7 +209,187 @@ impl App {
         app
     }
 
+    /// Mette in opera le opzioni che non si leggono a ogni disegno (scala dell'interfaccia, icona UCS).
+    fn apply_prefs(&mut self, ctx: &egui::Context) {
+        ctx.set_zoom_factor(self.prefs.ui_scale);
+        render::UCS_ICON.with(|c| c.set(self.prefs.ucs));
+    }
+
+    fn open_options(&mut self) {
+        let doc = &self.eng.st.doc;
+        let ds = doc.dim_style(&doc.current_dim_style);
+        self.options = Some(crate::options::OptionsUi {
+            tab: self.options.as_ref().map(|o| o.tab).unwrap_or(crate::options::Tab::Display),
+            prefs: self.prefs.clone(),
+            modes: self.eng.st.modes.clone(),
+            save_r12: self.save_r12,
+            dwg: self.save_dwg,
+            ws: self.bars.ws,
+            menubar: self.bars.menubar,
+            ltscale: doc.header.ltscale,
+            dimtxt: ds.txt,
+            dimdec: ds.dec,
+            dimstyle: ds.name.clone(),
+            polar_text: format!("{}", self.eng.st.modes.polar_inc),
+        });
+    }
+
+    fn apply_options(&mut self, ctx: &egui::Context, u: &crate::options::OptionsUi) {
+        self.prefs = u.prefs.clone();
+        let mut m = u.modes.clone();
+        match u.polar_text.trim().replace(',', ".").parse::<f64>() {
+            Ok(v) if v > 0.0 && v <= 180.0 => m.polar_inc = v,
+            _ => self.eng.st.msg(format!("Angolo di incremento polare non valido (da 0 a 180): resta {}°.", m.polar_inc)),
+        }
+        self.eng.st.modes = m;
+        self.save_r12 = u.save_r12;
+        if u.dwg != self.save_dwg {
+            self.save_dwg = u.dwg;
+            crate::settings::save_dwg_version(u.dwg);
+        }
+        if u.ws != self.bars.ws {
+            self.bars.set_workspace(u.ws, &mut self.eng);
+        }
+        if u.menubar != self.bars.menubar {
+            self.bars.menubar = u.menubar;
+            self.bars.save(&mut self.eng);
+        }
+        let doc = &self.eng.st.doc;
+        let ds = doc.dim_style(&doc.current_dim_style).clone();
+        if (u.ltscale - doc.header.ltscale).abs() > 1e-12 || (u.dimtxt - ds.txt).abs() > 1e-12 || u.dimdec != ds.dec {
+            self.eng.st.checkpoint("Opzioni del disegno");
+            let doc = &mut self.eng.st.doc;
+            if u.ltscale > 0.0 {
+                doc.header.ltscale = u.ltscale;
+            }
+            let name = doc.current_dim_style.clone();
+            if let Some(d) = doc.dim_style_mut(&name) {
+                if u.dimtxt > 0.0 {
+                    d.txt = u.dimtxt;
+                }
+                d.dec = u.dimdec.min(8);
+            }
+            doc.touch();
+        }
+        self.apply_prefs(ctx);
+        self.save_prefs();
+    }
+
+    fn save_prefs(&mut self) {
+        self.saved_modes = self.eng.st.modes.clone();
+        if let Err(e) = self.prefs.save(&self.eng.st.modes) {
+            self.eng.st.msg(format!("Opzioni non salvate: {e}"));
+        }
+    }
+
+    fn options_window(&mut self, ctx: &egui::Context) {
+        use crate::options::Action;
+        let Some(mut u) = self.options.take() else { return };
+        let cfg = crate::settings::config_dir().map(|d| d.display().to_string()).unwrap_or_else(|| "(non trovata)".into());
+        let dn = gbcad_core::spell::dict_names();
+        let dicts = if dn.is_empty() { "Nessun dizionario caricato".to_string() } else { format!("Caricati: {}", dn.iter().map(|d| d.0.as_str()).collect::<Vec<_>>().join(", ")) };
+        let act = crate::options::show(ctx, &mut u, &cfg, &dicts, crate::dwg::oda_available());
+        let mut keep = true;
+        match act {
+            Some(Action::Ok) => {
+                self.apply_options(ctx, &u);
+                self.eng.st.msg("Opzioni salvate.");
+                keep = false;
+            }
+            Some(Action::Apply) => self.apply_options(ctx, &u),
+            Some(Action::Cancel) => keep = false,
+            Some(Action::Defaults) => {
+                let mut m = gbcad_cmd::Modes::default();
+                m.grid_spacing = u.modes.grid_spacing;
+                m.snap_spacing = u.modes.snap_spacing;
+                u.prefs = crate::prefs::Prefs::default();
+                u.polar_text = format!("{}", m.polar_inc);
+                u.modes = m;
+            }
+            Some(Action::Patterns) => self.show_patterns = Some(String::new()),
+            Some(Action::Dicts) => {
+                if let Some(p) = rfd::FileDialog::new().set_title("Dizionario Hunspell (.dic con il suo .aff) o elenco di parole").add_filter("Dizionari", &["dic", "DIC", "txt", "TXT"]).pick_file() {
+                    match gbcad_core::spell::load_dict_file(&p) {
+                        Some(n) => {
+                            crate::settings::remember_dict_path(&p);
+                            self.eng.st.msg(format!("Dizionario «{n}» caricato."));
+                        }
+                        None => self.eng.st.msg(format!("«{}» non contiene parole.", p.display())),
+                    }
+                }
+            }
+            Some(Action::Qat) => self.show_qat = true,
+            Some(Action::Aliases) => self.eng.run("aliasedit"),
+            Some(Action::Toolbars) => self.bars.open_editor(0),
+            Some(Action::OpenFolder) => {
+                if let Some(d) = crate::settings::config_dir() {
+                    let _ = std::fs::create_dir_all(&d);
+                    let opener = if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+                    if std::process::Command::new(opener).arg(&d).spawn().is_err() {
+                        self.eng.st.msg(format!("Cartella delle impostazioni: {}", d.display()));
+                    }
+                }
+            }
+            Some(Action::Export) => {
+                self.apply_options(ctx, &u);
+                if let Some(p) = rfd::FileDialog::new().add_filter("Configurazione GB-CAD", &["txt"]).set_file_name("GB-CAD-configurazione.txt").save_file() {
+                    match std::fs::write(&p, crate::prefs::export_config()) {
+                        Ok(_) => self.eng.st.msg(format!("Configurazione esportata in {}.", p.display())),
+                        Err(e) => self.eng.st.msg(format!("Esportazione non riuscita: {e}")),
+                    }
+                }
+            }
+            Some(Action::Import) => {
+                if let Some(p) = rfd::FileDialog::new().add_filter("Configurazione GB-CAD", &["txt"]).pick_file() {
+                    match std::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| crate::prefs::import_config(&t)) {
+                        Ok(n) => {
+                            self.prefs = crate::prefs::Prefs::load(&mut self.eng.st.modes);
+                            self.saved_modes = self.eng.st.modes.clone();
+                            self.eng.st.user_aliases = crate::settings::load_aliases();
+                            self.save_dwg = crate::settings::load_dwg_version();
+                            crate::settings::load_saved_patterns();
+                            self.apply_prefs(ctx);
+                            self.eng.st.msg(format!("Configurazione importata ({n} file). Barre e barra di accesso rapido valgono dal prossimo avvio."));
+                            self.open_options();
+                            return;
+                        }
+                        Err(e) => self.eng.st.msg(format!("Importazione non riuscita: {e}")),
+                    }
+                }
+            }
+            None => {}
+        }
+        if keep {
+            self.options = Some(u);
+        }
+    }
+
     /// Lo spazio che si vede: con MSPAZIO attivo è il layout, anche se si lavora nel modello.
+    /// Aggiorna il disegno in cache dello spazio modello: subito se il documento è cambiato,
+    /// a vista ferma se lo zoom è lontano da quello con cui si era tessellato.
+    fn update_cache(&mut self, ctx: &egui::Context) {
+        if self.space() != Space::Model {
+            return;
+        }
+        let v = self.view();
+        let now = Instant::now();
+        if v != self.last_view.0 {
+            self.last_view = (v, now);
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        let idle = now.duration_since(self.last_view.1).as_millis() >= 250;
+        let st = render::Style { paper_white: false, lwt: self.eng.st.modes.lwt };
+        let key = crate::display::key_of(&self.eng.st.doc, &st);
+        if self.dcache.stale(key, v.s, idle) {
+            self.dcache.build(&self.eng.st.doc, &st, key, v.s, v.c);
+        }
+    }
+
+    /// Le entità dello spazio corrente vicine a `q`: dalla cache se è aggiornata, altrimenti tutte.
+    fn near(&self, q: P2, tol: f64) -> std::borrow::Cow<'_, [Entity]> {
+        near_in(&self.dcache, &self.eng.st.doc, self.eng.st.modes.lwt, self.space() == Space::Model, q, tol)
+    }
+
     fn space(&self) -> Space {
         match self.mspace {
             Some((i, _)) => Space::Layout(i),
@@ -190,7 +440,29 @@ impl App {
         }
     }
 
+    /// Finestre affiancate attive nello spazio modello (FINESTRE).
+    fn tiled(&self) -> bool {
+        self.mspace.is_none() && self.eng.st.doc.space == Space::Model && self.eng.st.doc.tiles.len() > 1 && self.orbit.is_none()
+    }
+
+    /// Rettangolo sullo schermo della finestra affiancata `i`.
+    fn tile_rect(&self, i: usize) -> Rect {
+        let f = self.canvas_full;
+        let t = &self.eng.st.doc.tiles[i];
+        let (w, h) = (f.width(), f.height());
+        Rect::from_min_max(egui::pos2(f.left() + t.ll.x as f32 * w, f.bottom() - t.ur.y as f32 * h), egui::pos2(f.left() + t.ur.x as f32 * w, f.bottom() - t.ll.y as f32 * h))
+    }
+
+    fn tile_view(&self, i: usize) -> View {
+        let t = &self.eng.st.doc.tiles[i];
+        let ph = self.tile_rect(i).height().max(1.0) as f64;
+        View { c: t.c, s: if t.h > 0.0 { ph / t.h } else { 2.0 } }
+    }
+
     fn view(&self) -> View {
+        if self.tiled() {
+            return self.tile_view(self.eng.st.doc.tile_active.min(self.eng.st.doc.tiles.len() - 1));
+        }
         let s = self.space();
         self.views.get(&s).copied().unwrap_or_else(|| match s {
             Space::Model => View { c: P2::new(210.0, 148.5), s: 2.0 },
@@ -202,6 +474,14 @@ impl App {
     }
 
     fn set_view(&mut self, v: View) {
+        if self.tiled() {
+            let i = self.eng.st.doc.tile_active.min(self.eng.st.doc.tiles.len() - 1);
+            let ph = self.tile_rect(i).height().max(1.0) as f64;
+            let t = &mut self.eng.st.doc.tiles[i];
+            t.c = v.c;
+            t.h = ph / v.s.max(1e-12);
+            return;
+        }
         let s = self.space();
         self.views.insert(s, v);
     }
@@ -281,6 +561,8 @@ impl App {
                         self.eng.st.msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
                     }
                     self.file = Some(path);
+                    self.reload_xrefs();
+                    self.images.clear();
                     self.views.clear();
                     self.view_prev.clear();
                     self.fit_pending = true;
@@ -291,13 +573,66 @@ impl App {
         }
     }
 
+    /// Percorso di un file collegato (immagine o riferimento): com'è, o accanto al disegno.
+    fn resolve(&self, p: &str) -> PathBuf {
+        let pb = PathBuf::from(p);
+        if pb.exists() {
+            return pb;
+        }
+        if let Some(dir) = self.file.as_ref().and_then(|f| f.parent()) {
+            let rel = dir.join(&pb);
+            if rel.exists() {
+                return rel;
+            }
+            if let Some(name) = pb.file_name() {
+                return dir.join(name);
+            }
+        }
+        pb
+    }
+
+    fn reload_xrefs(&mut self) {
+        let dir_res: Vec<(String, PathBuf)> = self.eng.st.doc.blocks.values().filter_map(|b| b.xref.clone()).map(|p| (p.clone(), self.resolve(&p))).collect();
+        if dir_res.is_empty() {
+            return;
+        }
+        self.eng.reload_xrefs(|p| {
+            let real = dir_res.iter().find(|(a, _)| a == p).map(|(_, r)| r.clone()).unwrap_or_else(|| PathBuf::from(p));
+            let b = std::fs::read(&real).map_err(|e| e.to_string())?;
+            gbcad_dxf::read_dxf_bytes(&b).map(|(d, _)| d).map_err(|e| e.to_string())
+        });
+    }
+
+    /// Texture di un'immagine collegata (caricata una volta; None se il file manca).
+    fn image_texture(&mut self, ctx: &egui::Context, path: &str) -> Option<egui::TextureHandle> {
+        if let Some(t) = self.images.get(path) {
+            return t.clone();
+        }
+        let real = self.resolve(path);
+        let tex = image::open(&real).ok().map(|img| {
+            // le immagini molto grandi si riducono per la memoria video
+            let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
+            let rgba = img.to_rgba8();
+            let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+            ctx.load_texture(path, ci, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..egui::TextureOptions::LINEAR })
+        });
+        if tex.is_none() {
+            self.eng.st.msg(format!("Immagine non trovata: {path}"));
+        }
+        self.images.insert(path.to_string(), tex.clone());
+        tex
+    }
+
     fn save_to(&mut self, path: PathBuf) {
         let path = if path.extension().is_none() { path.with_extension("dxf") } else { path };
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let r12 = self.save_r12;
         let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
-        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
-        let fmt = if ext == "dwg" { "DWG" } else if r12 { "DXF R12" } else { "DXF 2000" };
+        // il DWG si scrive dal DXF 2000 anche se per il DXF è scelto R12
+        let s = if ext == "dwg" && r12 { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) } else { s };
+        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path, self.save_dwg).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
+        let dwg_fmt = format!("DWG {}", self.save_dwg.year());
+        let fmt = if ext == "dwg" { dwg_fmt.as_str() } else if r12 { "DXF R12" } else { "DXF 2000" };
         match res {
             Ok(_) => {
                 self.eng.st.msg(format!("Salvato {} ({fmt}).", path.display()));
@@ -310,7 +645,7 @@ impl App {
 
     fn save(&mut self, force_ask: bool) -> bool {
         let target = if force_ask || self.file.is_none() {
-            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (convertitore esterno)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
+            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter(&format!("AutoCAD {} Disegno (*.dwg)", self.save_dwg.year()), &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
         } else {
             self.file.clone()
         };
@@ -355,6 +690,7 @@ impl App {
     }
 
     fn handle_requests(&mut self, ctx: &egui::Context) {
+        self.eng.st.active_vp = self.mspace.map(|(_, id)| id);
         if let Some(r) = self.eng.st.file_request.take() {
             match r {
                 FileRequest::New => self.request(ctx, Pending::New),
@@ -366,10 +702,100 @@ impl App {
                     self.save(true);
                 }
                 FileRequest::Quit => self.request(ctx, Pending::Quit),
-                FileRequest::Plot(f) => self.plot_dlg = Some(crate::plotdlg::PlotDlg::new(f, self.space())),
+                FileRequest::Plot(f) => {
+                    let mut d = crate::plotdlg::PlotDlg::new(f, self.space());
+                    // la tabella scelta l'ultima volta, e quelle caricate, restano per la stampa successiva
+                    if let Some((tables, sel)) = &self.plot_tables {
+                        d.tables = tables.clone();
+                        d.table = *sel;
+                    }
+                    self.plot_dlg = Some(d);
+                }
                 FileRequest::AppLoad => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("AutoLISP", &["lsp", "LSP"]).add_filter("Tutti i file", &["*"]).set_title("Carica applicazioni").pick_file() {
                         self.load_lisp(&path);
+                    }
+                }
+                FileRequest::ImageAttach => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Immagini", &["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file immagine").pick_file() {
+                        match image::image_dimensions(&path) {
+                            Ok((w, h)) => self.eng.attach_image(&path.to_string_lossy(), w, h),
+                            Err(e) => self.eng.st.msg(format!("Immagine non leggibile: {e}")),
+                        }
+                    }
+                }
+                FileRequest::XrefAttach => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Disegno DXF", &["dxf", "DXF"]).set_title("Seleziona file di riferimento").pick_file() {
+                        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| gbcad_dxf::read_dxf_bytes(&b).map_err(|e| e.to_string())) {
+                            Ok((x, _)) => self.eng.attach_xref(&path.to_string_lossy(), &x),
+                            Err(e) => self.eng.st.msg(format!("Impossibile caricare il riferimento: {e}")),
+                        }
+                    }
+                }
+                FileRequest::XrefReload => self.reload_xrefs(),
+                FileRequest::ExportText => {
+                    let bin = self.eng.st.export_bin.take();
+                    if let Some((name, text)) = bin.or_else(|| self.eng.st.export_text.take().map(|(n, t)| (n, t.into_bytes()))) {
+                        let ext = std::path::Path::new(&name).extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_else(|| "txt".into());
+                        if let Some(path) = rfd::FileDialog::new().set_file_name(&name).add_filter(ext.to_uppercase(), &[ext.as_str()]).set_title("Salva").save_file() {
+                            match std::fs::write(&path, &text) {
+                                Ok(_) => self.eng.st.msg(format!("Salvato {}", path.display())),
+                                Err(e) => self.eng.st.msg(format!("Impossibile salvare: {e}")),
+                            }
+                        }
+                    }
+                }
+                FileRequest::StlImport => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("STL", &["stl", "STL"]).set_title("Importa STL")) {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                gbcad_cmd::solid3d::stl_import(&mut self.eng.st, &b, &name);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    }
+                }
+                FileRequest::DimImport => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Stili di quota", &["dim", "DIM"]).set_title("Importa stili di quota")) {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                gbcad_cmd::files::dim_import(&mut self.eng.st, &b, &path.to_string_lossy());
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    }
+                }
+                FileRequest::PdfAttach => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]).set_title("Seleziona il file PDF")) {
+                        match crate::pdfunder::PdfDlg::open(path) {
+                            Ok(d) => self.pdf_dlg = Some(d),
+                            Err(e) => self.eng.st.alert = Some(format!("PDF non inserito: {e}")),
+                        }
+                    }
+                }
+                FileRequest::TextFile => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Testo (txt, csv)", &["txt", "csv", "TXT", "CSV"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file").pick_file() {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let text = String::from_utf8_lossy(&b).into_owned();
+                                gbcad_cmd::terrain::text_file_done(&mut self.eng.st, &text);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    } else {
+                        self.eng.st.text_target = None;
+                    }
+                }
+                FileRequest::ImportPoints => {
+                    if let Some(path) = rfd::FileDialog::new().add_filter("Punti (txt, csv, xyz)", &["txt", "csv", "xyz", "pnt", "TXT", "CSV", "XYZ"]).add_filter("Tutti i file", &["*"]).set_title("Importa punti").pick_file() {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let text = String::from_utf8_lossy(&b).into_owned();
+                                self.eng.import_points(&text);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
                     }
                 }
             }
@@ -397,8 +823,38 @@ impl App {
                 ViewRequest::Center(c, s) => self.set_view(View { c, s }),
             }
         }
+        if let Some(sp) = self.eng.st.space_request.take() {
+            self.switch_space(sp);
+        }
         if let Some(p) = self.eng.st.panel_request.take() {
             match p {
+                "cleanscreen" => self.clean = !self.clean,
+                "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
+                "qatcust" => self.show_qat = true,
+                "hatchpatterns" => self.show_patterns = Some(String::new()),
+                "spell" => {
+                    if !gbcad_core::spell::has_dicts() {
+                        crate::settings::load_saved_dicts();
+                    }
+                    let sel = std::mem::take(&mut self.eng.st.sel);
+                    self.spell = Some(SpellUi { wh: if sel.is_empty() { Where::All } else { Where::Selected }, sel, ..Default::default() });
+                }
+                "ws_ribbon" => self.bars.set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
+                "ws_classic" => self.bars.set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
+                "toolbar" => self.bars.open_editor(0),
+                "ribbon" => {
+                    self.bars.ws = crate::toolbars::Workspace::Ribbon;
+                    self.bars.ribbon_closed = false;
+                    self.bars.save(&mut self.eng);
+                }
+                "ribbonclose" => {
+                    self.bars.ribbon_closed = true;
+                    self.bars.save(&mut self.eng);
+                }
+                "menubar_on" | "menubar_off" => {
+                    self.bars.menubar = p == "menubar_on";
+                    self.bars.save(&mut self.eng);
+                }
                 "layers" => self.show_layers = true,
                 "props" => self.show_props = true,
                 "mspace" => {
@@ -415,9 +871,31 @@ impl App {
                 }
                 "pspace" => self.exit_mspace(),
                 "dimstyle" => self.show_dimstyle = true,
+                "bmanager" => self.blk_mgr.open = true,
+                "blib" => self.blk_lib.open = true,
                 "textstyle" => self.show_textstyle = true,
                 "lisp" => self.show_lisp = true,
+                "orbit" => {
+                    let keep = self.orbit.map(|o| (o.shaded, o.persp, o.zscale));
+                    let mut o = crate::view3d::Orbit::fit(&self.eng.st.doc);
+                    if let Some((sh, pe, zs)) = keep {
+                        (o.shaded, o.persp, o.zscale) = (sh, pe, zs);
+                    }
+                    self.orbit = Some(o);
+                    self.eng.st.msg("Trascinare per ruotare la vista. Esc o PIANTA per tornare alla pianta.");
+                }
+                "plan" => self.orbit = None,
+                "vs_shade" | "vs_wire" => {
+                    let o = self.orbit.get_or_insert_with(|| crate::view3d::Orbit::fit(&self.eng.st.doc));
+                    o.shaded = p == "vs_shade";
+                }
+                "persp" => {
+                    if let Some(o) = &mut self.orbit {
+                        o.persp = !o.persp;
+                    }
+                }
                 "osnap" => self.show_osnap = true,
+                "options" => self.open_options(),
                 "help" => self.show_help = true,
                 _ => {}
             }
@@ -452,6 +930,10 @@ impl App {
             }
             esc = i.consume_key(Modifiers::NONE, Key::Escape);
         });
+        if esc && self.orbit.is_some() && self.eng.is_idle() {
+            self.orbit = None;
+            self.eng.st.msg("Vista in pianta.");
+        }
         if esc {
             self.grip = None;
             self.box_start = None;
@@ -531,6 +1013,13 @@ impl App {
         if f2 {
             self.show_help = !self.show_help;
         }
+        if ctx.input(|i| i.key_pressed(Key::F12)) {
+            self.eng.st.modes.dyn_input = !self.eng.st.modes.dyn_input;
+            self.eng.st.msg(if self.eng.st.modes.dyn_input { "<Input dinamico attivato>" } else { "<Input dinamico disattivato>" });
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num0)) {
+            self.clean = !self.clean;
+        }
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num1)) {
             self.show_props = !self.show_props;
         }
@@ -571,12 +1060,37 @@ impl App {
                 if resp.on_hover_text("GB-CAD").clicked() {
                     go = Some("open");
                 }
-                for (id, tip) in [("new", "Nuovo (Ctrl+N)"), ("open", "Apri (Ctrl+O)"), ("save", "Salva (Ctrl+S)"), ("saveas", "Salva con nome"), ("plot", "Stampa"), ("undo", "Annulla (Ctrl+Z)"), ("redo", "Ripristina (Ctrl+Y)")] {
-                    if crate::ribbon::tool(ui, id, tip) {
-                        go = Some(id);
+                for id in self.qat.clone() {
+                    let tip = match id.as_str() {
+                        "new" => "Nuovo (Ctrl+N)".to_string(),
+                        "open" => "Apri (Ctrl+O)".to_string(),
+                        "save" => "Salva (Ctrl+S)".to_string(),
+                        "undo" => "Annulla (Ctrl+Z)".to_string(),
+                        "redo" => "Ripristina (Ctrl+Y)".to_string(),
+                        c => crate::settings::QAT_CHOICES.iter().find(|q| q.0 == c).map(|q| q.1.to_string()).unwrap_or_else(|| {
+                            let d = gbcad_cmd::alias::description(gbcad_cmd::alias::lookup(c).unwrap_or(c));
+                            if d.is_empty() { c.to_uppercase() } else { format!("{d} ({})", c.to_uppercase()) }
+                        }),
+                    };
+                    if crate::ribbon::tool(ui, &id, &tip) {
+                        // i nomi della barra sono 'static solo se sono comandi noti: gli altri passano dalla riga di comando
+                        match gbcad_cmd::alias::lookup(&id).or(["new", "open", "save", "saveas", "plot", "undo", "redo", "props", "zoomext"].into_iter().find(|x| *x == id)) {
+                            Some(c) => go = Some(c),
+                            None => self.run(&id),
+                        }
                     }
                 }
+                // freccia a tendina in fondo alla barra, come in AutoCAD
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(14.0, 22.0), Sense::click());
+                let c = if resp.hovered() { Color32::WHITE } else { Color32::from_gray(190) };
+                let m = r.center();
+                ui.painter().line_segment([egui::pos2(r.left() + 3.0, r.top() + 6.0), egui::pos2(r.right() - 3.0, r.top() + 6.0)], Stroke::new(1.0_f32, c));
+                ui.painter().add(egui::Shape::convex_polygon(vec![egui::pos2(m.x - 4.0, m.y - 1.0), egui::pos2(m.x + 4.0, m.y - 1.0), egui::pos2(m.x, m.y + 4.0)], c, Stroke::NONE));
+                if resp.on_hover_text("Personalizza la barra di accesso rapido").clicked() {
+                    self.show_qat = !self.show_qat;
+                }
                 ui.separator();
+                if self.bars.menubar {
                 ui.menu_button("File", |ui| {
                     for (l, c) in [("Nuovo   Ctrl+N", "new"), ("Apri…   Ctrl+O", "open"), ("Salva   Ctrl+S", "save"), ("Salva con nome…", "saveas")] {
                         if ui.button(l).clicked() {
@@ -588,6 +1102,18 @@ impl App {
                     ui.label("Formato di salvataggio DXF:");
                     ui.radio_value(&mut self.save_r12, false, "AutoCAD 2000 (consigliato)");
                     ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
+                    ui.separator();
+                    ui.label("Formato di salvataggio DWG:");
+                    let oda = crate::dwg::oda_available();
+                    let before = self.save_dwg;
+                    for v in crate::dwg::DwgVer::ALL {
+                        let label = if v == crate::dwg::DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };
+                        let ok = v == crate::dwg::DwgVer::R2000 || oda;
+                        ui.add_enabled_ui(ok, |ui| ui.radio_value(&mut self.save_dwg, v, label)).response.on_disabled_hover_text("Serve ODA File Converter installato (o la variabile GBCAD_ODA)");
+                    }
+                    if self.save_dwg != before {
+                        crate::settings::save_dwg_version(self.save_dwg);
+                    }
                     ui.separator();
                     if ui.button("Esci").clicked() {
                         go = Some("quit");
@@ -609,6 +1135,14 @@ impl App {
                             ui.close_menu();
                         }
                     }
+                    ui.menu_button("Finestre", |ui| {
+                        for (l, c) in VP_CONFIGS {
+                            if ui.button(l).clicked() {
+                                go = Some(c);
+                                ui.close_menu();
+                            }
+                        }
+                    });
                     ui.separator();
                     ui.checkbox(&mut self.show_layers, "Pannello Livelli");
                     ui.checkbox(&mut self.show_props, "Pannello Proprietà");
@@ -630,6 +1164,10 @@ impl App {
                     }
                 });
                 ui.menu_button("Strumenti", |ui| {
+                    if ui.button("Opzioni…").clicked() {
+                        go = Some("options");
+                        ui.close_menu();
+                    }
                     if ui.button("Impostazioni snap ad oggetto…").clicked() {
                         self.show_osnap = true;
                         ui.close_menu();
@@ -639,6 +1177,23 @@ impl App {
                             go = Some(c);
                             ui.close_menu();
                         }
+                    }
+                    ui.separator();
+                    ui.menu_button("Aree di lavoro", |ui| self.workspace_menu(ui));
+                    ui.menu_button("Barre degli strumenti", |ui| {
+                        let mut ch = false;
+                        self.bars.context(ui, None, &mut ch);
+                        if ch {
+                            self.bars.save(&mut self.eng);
+                        }
+                    });
+                    if ui.button("Personalizza barra di accesso rapido…").clicked() {
+                        self.show_qat = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Alias dei comandi…").clicked() {
+                        go = Some("aliasedit");
+                        ui.close_menu();
                     }
                 });
                 ui.menu_button("Disegna", |ui| {
@@ -700,8 +1255,9 @@ impl App {
                         ui.close_menu();
                     }
                 });
+                }
                 if let Some(c) = go {
-                    self.run(c);
+                    self.ribbon_go(c);
                 }
             });
         });
@@ -713,10 +1269,22 @@ impl App {
         egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                for t in Tab::ALL {
+                // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
+                let bed = self.eng.st.doc.bedit.is_some();
+                if bed && !self.bedit_seen {
+                    self.tab = Tab::BlockEditor;
+                } else if !bed && self.tab == Tab::BlockEditor {
+                    self.tab = Tab::Home;
+                }
+                self.bedit_seen = bed;
+                let tabs: Vec<Tab> = Tab::ALL.into_iter().chain(bed.then_some(Tab::BlockEditor)).collect();
+                for t in tabs {
                     let sel = self.tab == t;
-                    let (r, resp) = ui.allocate_exact_size(egui::vec2(82.0, 26.0), Sense::click());
-                    if sel {
+                    let w = if t == Tab::BlockEditor { 124.0 } else { 82.0 };
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), Sense::click());
+                    if t == Tab::BlockEditor {
+                        ui.painter().rect_filled(r.shrink2(egui::vec2(1.0, 0.0)), egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, if sel { Color32::from_rgb(52, 110, 62) } else { Color32::from_rgb(40, 82, 48) });
+                    } else if sel {
                         ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
                     } else if resp.hovered() {
                         ui.painter().rect_filled(r, 3.0, rb::HOVER);
@@ -834,12 +1402,27 @@ impl App {
                                             }
                                         }
                                     });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("laylck", "Blocca il layer di un oggetto (LAYLCK)"), ("layulk", "Sblocca tutti i layer (LAYULK)"), ("laywalk", "Esplora layer (LAYWALK)"), ("laymrg", "Unisci layer (LAYMRG)"), ("laydel", "Elimina layer e oggetti (LAYDEL)"), ("layerstate", "Gestore stati layer (LAYERSTATE)"), ("vpfrz", "Congela nella finestra corrente (VPFRZ)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
                                 });
                             });
                             rb::panel(ui, "Blocco", |ui| {
                                 b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
                                 rb::column(ui, |ui| {
                                     sm(ui, &mut g2, "block", "Crea", "Crea blocco (B)");
+                                });
+                            });
+                            rb::panel(ui, "Gruppi", |ui| {
+                                b(ui, "group", "Gruppo", "Crea un gruppo (G)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ungroup", "Separa", "Separa il gruppo (SGRUPPA)");
+                                    sm(ui, &mut g2, "groupedit", "Elenco gruppi", "Gruppi del disegno (GRUPPI)");
+                                    sm(ui, &mut g2, "pickstyle", "Selezione gruppo", "Selezione per gruppi sì/no (PICKSTYLE)");
                                 });
                             });
                             rb::panel(ui, "Proprietà", |ui| {
@@ -856,6 +1439,7 @@ impl App {
                                     sm(ui, &mut g2, "area", "Area", "Area (AA)");
                                     sm(ui, &mut g2, "list", "Elenca", "Elenca (LI)");
                                     sm(ui, &mut g2, "id", "Punto ID", "Coordinate di un punto (ID)");
+                                    sm(ui, &mut g2, "qselect", "Selezione rapida", "Selezione rapida per tipo, layer, colore (QSELECT)");
                                 });
                             });
                             if g2.is_some() {
@@ -863,10 +1447,26 @@ impl App {
                             }
                         }
                         Tab::Insert => {
+                            let mut g2: Option<&'static str> = None;
                             rb::panel(ui, "Blocco", |ui| {
                                 b(ui, "insert", "Inserisci", "Inserisci blocco (I)");
                                 b(ui, "block", "Crea", "Crea blocco (B)");
+                                b(ui, "bedit", "Editor\nblocchi", "Apre la definizione del blocco nell'editor (BEDIT)");
+                                b(ui, "attdef", "Definisci\nattributi", "Definizione attributo (ATT)");
+                                b(ui, "attedit", "Modifica\nattributi", "Modifica i valori degli attributi (ATE)");
                             });
+                            rb::panel(ui, "Definizione blocchi", |ui| {
+                                b(ui, "bmanager", "Gestione\nblocchi", "Elenco dei blocchi: anteprima, istanze, inserisci, modifica, rinomina, elimina");
+                                b(ui, "blib", "Libreria", "Libreria di blocchi: una cartella di DXF, un simbolo per file (BLIB)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bdynprop", "Prop. dinamiche", "Allungamento, ribaltamento, serie e stato di un blocco dinamico");
+                                    sm(ui, &mut g2, "blkrepl", "Sostituisci", "Sostituisci tutte le istanze di un blocco con un altro (BLOCKREPLACE)");
+                                    sm(ui, &mut g2, "bcount", "Conta", "Conta i blocchi (BCOUNT)");
+                                });
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
                             rb::panel(ui, "Riferimento", |ui| {
                                 b(ui, "xref", "Allega", "Allega riferimento esterno DXF (XA)");
                                 b(ui, "image", "Immagine", "Allega immagine raster (IMAGEATTACH)");
@@ -897,11 +1497,324 @@ impl App {
                                     sm(ui, &mut g2, "dimstyle", "Stile quota", "Stili di quota (D)");
                                 });
                             });
+                            rb::panel(ui, "Direttrici", |ui| {
+                                b(ui, "mleader", "Direttrice\nmultipla", "Direttrice multipla con testo (MLEADER)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "textedit", "Modifica testo", "Modifica il testo di una direttrice o di una cella (DDEDIT)");
+                                });
+                            });
+                            rb::panel(ui, "Tabelle", |ui| {
+                                b(ui, "table", "Tabella", "Inserisci una tabella (TABELLA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "tableedit", "Scrivi celle", "Scrive nelle celle, una dopo l'altra (MODIFICATABELLA)");
+                                    sm(ui, &mut g2, "tableexport", "Esporta CSV", "Esporta la tabella in CSV (ESPORTATABELLA)");
+                                });
+                            });
+                            rb::panel(ui, "Revisione", |ui| {
+                                b(ui, "revcloud", "Nuvola", "Nuvola di revisione (REVCLOUD)");
+                                b(ui, "wipeout", "Copertura", "Copertura che nasconde gli oggetti sotto (WIPEOUT)");
+                            });
                             rb::panel(ui, "Tratteggio", |ui| {
                                 b(ui, "hatch", "Tratteggio", "Tratteggio (H)");
+                                b(ui, "gradient", "Sfumatura", "Riempimento sfumato (GD)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "hatchedit", "Modifica", "Modifica motivo, scala, angolo (HE)");
+                                    sm(ui, &mut g2, "gradset", "Imposta sfum.", "Tipo, colori e angolo della sfumatura (IMPOSTASFUMATURA)");
+                                });
+                            });
+                            rb::panel(ui, "Scala annotazione", |ui| {
+                                b(ui, "annoscale", "Scala", "Scala di annotazione del modello (CANNOSCALE)");
+                                b(ui, "annotative", "Annotativo", "Rende annotativi testi, quote, direttrici, tabelle (ANNOTATIVO)");
                             });
                             if g2.is_some() {
                                 go.set(g2);
+                            }
+                        }
+                        Tab::Parametric => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Geometrico", |ui| {
+                                b(ui, "gccoincident", "Coinci-\ndente", "Vincolo coincidente (GCCOINCIDENTE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gchorizontal", "Orizzontale", "Vincolo orizzontale (GCORIZZONTALE)");
+                                    sm(ui, &mut g2, "gcvertical", "Verticale", "Vincolo verticale (GCVERTICALE)");
+                                    sm(ui, &mut g2, "gcfix", "Fisso", "Vincolo fisso (GCFISSO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcparallel", "Parallelo", "Vincolo parallelo (GCPARALLELO)");
+                                    sm(ui, &mut g2, "gcperpendicular", "Perpendic.", "Vincolo perpendicolare (GCPERPENDICOLARE)");
+                                    sm(ui, &mut g2, "gcequal", "Uguale", "Vincolo uguale (GCUGUALE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcconcentric", "Concentrico", "Vincolo concentrico (GCCONCENTRICO)");
+                                    sm(ui, &mut g2, "gctangent", "Tangente", "Vincolo tangente (GCTANGENTE)");
+                                    sm(ui, &mut g2, "gccollinear", "Collineare", "Vincolo collineare (GCCOLLINEARE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gcsymmetric", "Simmetrico", "Vincolo simmetrico rispetto a una linea (GCSIMMETRICO)");
+                                    sm(ui, &mut g2, "constraintbar", "Mostra/Nascondi", "Barre dei vincoli (VINCBARRE)");
+                                });
+                                b(ui, "autoconstrain", "Autovincola", "Vincoli automatici sugli oggetti selezionati (AUTOVINCOLA)");
+                            });
+                            rb::panel(ui, "Dimensionale", |ui| {
+                                b(ui, "dcaligned", "Allineato", "Vincolo di distanza fra due punti (DCALLINEATO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dchorizontal", "Orizzontale", "Distanza orizzontale (DCORIZZONTALE)");
+                                    sm(ui, &mut g2, "dcvertical", "Verticale", "Distanza verticale (DCVERTICALE)");
+                                    sm(ui, &mut g2, "dcangular", "Angolare", "Angolo fra due linee (DCANGOLARE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dcradius", "Raggio", "Raggio di un cerchio o arco (DCRAGGIO)");
+                                    sm(ui, &mut g2, "dcdiameter", "Diametro", "Diametro di un cerchio o arco (DCDIAMETRO)");
+                                    sm(ui, &mut g2, "dcedit", "Parametri", "Cambia il valore di d1, ang1… (PARAMETRI)");
+                                });
+                            });
+                            rb::panel(ui, "Gestisci", |ui| {
+                                b(ui, "delconstraint", "Elimina\nvincoli", "Elimina i vincoli degli oggetti selezionati (ELIMVINC)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::BlockEditor => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Apri/Salva", |ui| {
+                                b(ui, "bedit", "Modifica\nblocco", "Apri un altro blocco (chiude prima questo)");
+                                b(ui, "bsave", "Salva\nblocco", "Riscrive la definizione: tutte le istanze si aggiornano (BSAVE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bsaveas", "Salva con nome", "Salva come blocco nuovo (BSAVEAS)");
+                                    sm(ui, &mut g2, "bbase", "Punto base", "Punto base del blocco: le istanze restano dove sono (PUNTOBASE)");
+                                });
+                            });
+                            rb::panel(ui, "Geometrico", |ui| {
+                                b(ui, "autoconstrain", "Autovincola", "Vincoli automatici (AUTOCONSTRAIN)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "gccoincident", "Coincidente", "Vincolo coincidente");
+                                    sm(ui, &mut g2, "gchorizontal", "Orizzontale", "Vincolo orizzontale");
+                                    sm(ui, &mut g2, "gcvertical", "Verticale", "Vincolo verticale");
+                                });
+                            });
+                            rb::panel(ui, "Parametri dinamici", |ui| {
+                                b(ui, "bparam", "Parametri", "Allungamento, ribaltamento, serie e stati di visibilità (BPARAMETER)");
+                                b(ui, "attdef", "Definisci\nattributo", "Aggiunge un attributo al blocco (ATT)");
+                            });
+                            rb::panel(ui, "Chiudi", |ui| {
+                                b(ui, "bclose", "Chiudi editor\nblocchi", "Chiude l'editor e torna al disegno (BCLOSE)");
+                            });
+                            if let Some(bd) = &self.eng.st.doc.bedit {
+                                let u = gbcad_cmd::blocks::uses(&self.eng.st.doc, &bd.name);
+                                let dirty = gbcad_cmd::blocks::dirty(&self.eng.st);
+                                ui.vertical(|ui| {
+                                    ui.add_space(8.0);
+                                    ui.label(egui::RichText::new(format!("Blocco: {}", bd.name)).color(Color32::WHITE).strong());
+                                    ui.label(egui::RichText::new(format!("{} oggetti · {} istanze · {}", self.eng.st.doc.model.len(), u, if dirty { "da salvare" } else { "salvato" })).color(Color32::from_gray(190)).small());
+                                    if bd.dynamic.is_some() {
+                                        ui.label(egui::RichText::new("Dinamico").color(Color32::from_rgb(60, 200, 255)).small());
+                                    }
+                                });
+                            }
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Express => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Blocchi", |ui| {
+                                b(ui, "burst", "Spezza\nblocco", "Esplode tenendo i valori degli attributi come testi (BURST)");
+                                b(ui, "ncopy", "Copia\nannidata", "Copia un oggetto da dentro un blocco (NCOPY)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bcount", "Conta blocchi", "Conta i blocchi (BCOUNT)");
+                                    sm(ui, &mut g2, "blkrepl", "Sostituisci", "Sostituisci un blocco con un altro (BLOCKREPLACE)");
+                                    sm(ui, &mut g2, "bselect", "Seleziona istanze", "Seleziona tutte le istanze di un blocco");
+                                });
+                            });
+                            rb::panel(ui, "Layer", |ui| {
+                                b(ui, "laywalk", "Esplora\nlayer", "Mostra un layer alla volta (LAYWALK)");
+                                b(ui, "layerstate", "Stati\nlayer", "Salva, ripristina, elimina stati dei layer (LAYERSTATE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "laymrg", "Unisci", "Unisci layer (LAYMRG)");
+                                    sm(ui, &mut g2, "laydel", "Elimina", "Elimina un layer e i suoi oggetti (LAYDEL)");
+                                    sm(ui, &mut g2, "laymove", "Cambia layer", "Sposta oggetti su un layer (LAYMCH)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "laylckcur", "Blocca corr.", "Blocca o sblocca il layer corrente");
+                                    sm(ui, &mut g2, "layoffothers", "Spegni altri", "Spegne tutti i layer tranne il corrente");
+                                    sm(ui, &mut g2, "layreport", "Rapporto CSV", "Elenco dei layer in CSV");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "vpfrz", "Congela in fin.", "Congela layer nella finestra attiva (VPFRZ)");
+                                    sm(ui, &mut g2, "vpthw", "Scongela in fin.", "Scongela layer nella finestra attiva (VPTHW)");
+                                });
+                            });
+                            rb::panel(ui, "Selezione", |ui| {
+                                b(ui, "qselect", "Selezione\nrapida", "Selezione rapida (QSELECT)");
+                                b(ui, "inout", "Dentro/\nfuori", "Elimina oggetti dentro o fuori un contorno (DENTROFUORI)");
+                            });
+                            rb::panel(ui, "Modifica", |ui| {
+                                b(ui, "overkill", "Elimina\nduplicati", "Elimina oggetti doppi e sovrapposti (OVERKILL)");
+                                b(ui, "extrim", "Taglia\ntutto", "Taglia tutto da un lato di un contorno (EXTRIM)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "simplify", "Semplifica", "Toglie i vertici inutili (SEMPLIFICA)");
+                                    sm(ui, &mut g2, "densify", "Densifica", "Aggiunge vertici a passo fisso (DENSIFICA)");
+                                    sm(ui, &mut g2, "reverse", "Inverti", "Inverte il verso (REVERSE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "multioffset", "Offset multiplo", "Copie parallele su uno o due lati (MULTIOFFSET)");
+                                    sm(ui, &mut g2, "bestfit", "Interpola", "Retta o cerchio che meglio approssima i punti (MIGLIORADATT)");
+                                });
+                            });
+                            rb::panel(ui, "Testo", |ui| {
+                                b(ui, "arctext", "Testo\nsu arco", "Dispone un testo lungo un arco (TESTOARCO)");
+                                b(ui, "tcase", "Maiuscole", "Maiuscole e minuscole (TCASE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "tjust", "Giustifica", "Cambia l'allineamento senza spostare (TJUST)");
+                                    sm(ui, &mut g2, "torient", "Raddrizza", "Raddrizza i testi capovolti (TORIENT)");
+                                    sm(ui, &mut g2, "textfit", "Adatta", "Adatta un testo fra due punti (TEXTFIT)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "txtexp", "Spezza", "Paragrafi in righe, righe in lettere (SPEZZATESTO)");
+                                    sm(ui, &mut g2, "mtjoin", "Unisci", "Righe di testo in un paragrafo (UNISCITESTO)");
+                                    sm(ui, &mut g2, "textonline", "Lungo linea", "Testo lungo una linea (TESTOSURIGA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "textchars", "Prefisso/suff.", "Aggiunge o toglie caratteri (AGGIUNGICAR)");
+                                    sm(ui, &mut g2, "alignleft", "Allinea a sx", "Allinea i testi a sinistra (ALLINEASX)");
+                                    sm(ui, &mut g2, "exporttext", "Esporta CSV", "Esporta i testi in CSV (ESPORTATESTI)");
+                                });
+                            });
+                            rb::panel(ui, "Utilità", |ui| {
+                                b(ui, "lengths", "Somma\nlunghezze", "Somma delle lunghezze (LUNGHEZZE)");
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Survey => {
+                            let mut g2: Option<&'static str> = None;
+                            rb::panel(ui, "Punti", |ui| {
+                                b(ui, "importpoints", "Importa\npunti", "Importa punti N X Y Z da file di testo o CSV (IMPORTAPUNTI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "point", "Punto", "Punto: digitare x,y,z per la quota (PO)");
+                                    sm(ui, &mut g2, "elev", "Quota corrente", "Quota dei nuovi punti (ELEV)");
+                                });
+                            });
+                            rb::panel(ui, "Superficie", |ui| {
+                                b(ui, "tin", "Crea\nsuperficie", "Superficie TIN dai punti quotati (SUPERFICIE)");
+                                b(ui, "contours", "Curve di\nlivello", "Curve di livello dalla superficie (CURVELIVELLO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "elevat", "Quota in un punto", "Quota della superficie in un punto (QUOTASUP)");
+                                    sm(ui, &mut g2, "3dorbit", "Vista 3D", "Orbita 3D sulla superficie (3DORBITA)");
+                                });
+                            });
+                            rb::panel(ui, "Strumenti superficie", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surftri", "Reticolo", "Disegna i lati dei triangoli (SUPTRIANGOLI)");
+                                    sm(ui, &mut g2, "surfbordo", "Bordo", "Disegna il bordo della superficie (SUPBORDO)");
+                                    sm(ui, &mut g2, "surflist", "Elenco", "Elenco delle superfici del disegno (SUPERFICI)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surfquota", "Quota oggetti", "Quota di punti e blocchi presa dalla superficie (SUPQUOTA)");
+                                    sm(ui, &mut g2, "surfpend", "Pendenza", "Pendenza e direzione in un punto (SUPPENDENZA)");
+                                    sm(ui, &mut g2, "surfsez", "Sezione 3D", "Polilinea 3D della superficie lungo un percorso (SUPSEZIONE)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "surfdrap", "Drappeggia", "Porta polilinee e punti sulla superficie (DRAPPEGGIA)");
+                                });
+                            });
+                            rb::panel(ui, "Analisi", |ui| {
+                                b(ui, "volumes", "Volumi", "Sterro e riporto rispetto a un piano (VOLUMI)");
+                                b(ui, "profile", "Profilo", "Profilo longitudinale lungo una linea o polilinea (PROFILO)");
+                            });
+                            rb::panel(ui, "Quote", |ui| {
+                                b(ui, "zquota", "Assegna\nquota", "Dà o somma una quota agli oggetti (QUOTAZ)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "zvert", "Quote vertici", "Quote dei vertici di una polilinea (TABELLAQUOTE)");
+                                    sm(ui, &mut g2, "zliv", "Livella", "Quote interpolate fra inizio e fine (LIVELLA)");
+                                    sm(ui, &mut g2, "ztxt", "Da testi", "Quote prese dai testi vicini (QUOTEDATESTO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "zann", "Annota", "Scrive le quote accanto agli oggetti (ANNOTAQUOTA)");
+                                    sm(ui, &mut g2, "zfrec", "Frecce", "Frecce di pendenza lungo una polilinea (FRECCEPENDENZA)");
+                                    sm(ui, &mut g2, "zpend", "Pendenze", "Pendenze dei tratti di una polilinea (PENDENZE)");
+                                });
+                            });
+                            rb::panel(ui, "Coordinate", |ui| {
+                                b(ui, "ctgrid", "Griglia\ncoordinate", "Reticolo con le coordinate (GRIGLIACOORD)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctcoord", "Da elenco", "Disegna da un elenco di coordinate (DACOORDINATE)");
+                                    sm(ui, &mut g2, "ctannpt", "Annota punto", "Scrive le coordinate di un punto (ANNOTAPUNTO)");
+                                    sm(ui, &mut g2, "ctdedup", "Vertici doppi", "Toglie i vertici ripetuti (PULISCIVERTICI)");
+                                });
+                            });
+                            rb::panel(ui, "Strade", |ui| {
+                                b(ui, "ctstaz", "Progressive", "Picchettamento di un tracciato (STAZIONA)");
+                                b(ui, "veh", "Traiettoria\nveicolo", "Ingombro di un veicolo lungo un percorso (TRAIETTORIA)");
+                                b(ui, "scarpata", "Scarpata", "Tacche di scarpata fra testa e piede (SCARPATA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctstablk", "Blocchi prog.", "Blocchi a progressiva e scostamento (STAZIONEBLOCCO)");
+                                    sm(ui, &mut g2, "ctstatxt", "Testi prog.", "Testi a progressiva e scostamento (STAZIONETESTO)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "ctchev", "Zebratura", "Zebratura a chevron in un contorno (CHEVRON)");
+                                    sm(ui, &mut g2, "ctzebra", "Pedonale", "Attraversamento pedonale (ATTRAVERSAMENTO)");
+                                    sm(ui, &mut g2, "ctbike", "Ciclabile", "Pista ciclabile lungo un asse (PISTACICLABILE)");
+                                });
+                            });
+                            if g2.is_some() {
+                                go.set(g2);
+                            }
+                        }
+                        Tab::Solid => {
+                            let mut g4: Option<&'static str> = None;
+                            rb::panel(ui, "Primitive", |ui| {
+                                b(ui, "box", "Parallele-\npipedo", "Parallelepipedo (BOX, PARALLELEPIPEDO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "cylinder", "Cilindro", "Cilindro (CYL, CILINDRO)");
+                                    sm(ui, &mut g4, "cone", "Cono", "Cono o tronco di cono (CONE, CONO)");
+                                    sm(ui, &mut g4, "sphere", "Sfera", "Sfera (SPHERE, SFERA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "pyramid", "Piramide", "Piramide (PYR, PIRAMIDE)");
+                                    sm(ui, &mut g4, "wedge", "Cuneo", "Cuneo (WE, CUNEO)");
+                                    sm(ui, &mut g4, "torus", "Toro", "Toro (TOR, TORO)");
+                                });
+                            });
+                            rb::panel(ui, "Solido", |ui| {
+                                b(ui, "extrude", "Estrudi", "Estrude profili chiusi e regioni (EXT, ESTRUDI)");
+                                b(ui, "revolve", "Rivoluzione", "Rivoluzione attorno a un asse (REV, RIVOLUZIONE)");
+                            });
+                            rb::panel(ui, "Editing booleano", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "union", "Unione", "Unione di solidi o regioni (UNI, UNIONE)");
+                                    sm(ui, &mut g4, "subtract", "Sottrai", "Sottrazione di solidi o regioni (SU, SOTTRAI)");
+                                    sm(ui, &mut g4, "intersect", "Interseca", "Intersezione di solidi o regioni (IN, INTERSEZIONE)");
+                                });
+                            });
+                            rb::panel(ui, "Editing solidi", |ui| {
+                                b(ui, "slice", "Seziona", "Taglia i solidi con un piano (SL, SEZIONA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "section", "Sezione", "Contorni di sezione orizzontale (SEZIONE)");
+                                    sm(ui, &mut g4, "movez", "Sposta Z", "Sposta i solidi lungo Z (SPOSTAZ)");
+                                    sm(ui, &mut g4, "rotate3d", "Ruota 3D", "Ruota attorno a X, Y o Z (3R, RUOTA3D)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "filletedge", "Raccordo spigolo", "Raccorda gli spigoli dei solidi (RACCORDOSPIGOLO, FILLETEDGE)");
+                                    sm(ui, &mut g4, "chamferedge", "Smusso spigolo", "Smussa gli spigoli dei solidi (SMUSSOSPIGOLO, CHAMFEREDGE)");
+                                });
+                            });
+                            rb::panel(ui, "Analisi e scambio", |ui| {
+                                b(ui, "massprop", "Proprietà\nfisiche", "Volume, area e baricentro (PROPFIS, MASSPROP)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "stlout", "Esporta STL", "Esporta i solidi per la stampa 3D (ESPORTASTL, STLOUT)");
+                                    sm(ui, &mut g4, "stlin", "Importa STL", "Importa un file STL come solido (IMPORTASTL)");
+                                });
+                            });
+                            rb::panel(ui, "Vista", |ui| {
+                                b(ui, "3dorbit", "Orbita", "Orbita 3D (3DO)");
+                                b(ui, "vs_shade", "Ombreggiato", "Stile di visualizzazione ombreggiato (VS O)");
+                                b(ui, "plan", "Pianta", "Torna alla vista in pianta (PIANTA)");
+                            });
+                            if g4.is_some() {
+                                go.set(g4);
                             }
                         }
                         Tab::View => {
@@ -916,9 +1829,33 @@ impl App {
                                 b(ui, "layer", "Layer", "Gestore proprietà layer (LA)");
                                 b(ui, "osnap", "Snap", "Impostazioni snap ad oggetto (OS)");
                             });
+                            let mut gv: Option<&'static str> = None;
+                            rb::panel(ui, "Finestre modello", |ui| {
+                                ui.vertical(|ui| {
+                                    ui.menu_button("▦ Configurazione\n   finestre ▾", |ui| {
+                                        for (l, c) in VP_CONFIGS {
+                                            if ui.button(l).clicked() {
+                                                gv = Some(c);
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    })
+                                    .response
+                                    .on_hover_text("Divide l'area del modello in finestre affiancate (FINESTRE / VPORTS)");
+                                });
+                            });
+                            if gv.is_some() {
+                                go.set(gv);
+                            }
                             rb::panel(ui, "Finestre", |ui| {
                                 b(ui, "mview", "Finestra\nlayout", "Crea una finestra nel layout (MV)");
                                 b(ui, "ucs", "UCS", "Sistema di coordinate utente (UCS)");
+                            });
+                            rb::panel(ui, "Viste 3D", |ui| {
+                                b(ui, "3dorbit", "Orbita", "Orbita 3D (3DO)");
+                                b(ui, "plan", "Pianta", "Torna alla vista in pianta (PIANTA)");
+                                b(ui, "vs_shade", "Ombreggiato", "Stile di visualizzazione ombreggiato (VS O)");
+                                b(ui, "vs_wire", "Filo di\nferro", "Stile di visualizzazione filo di ferro (VS F)");
                             });
                         }
                         Tab::Manage => {
@@ -939,27 +1876,97 @@ impl App {
                                 b(ui, "svg", "SVG", "Esporta in SVG (EXPORTSVG)");
                                 b(ui, "saveas", "DXF", "Salva con nome (DXF 2000 o R12)");
                             });
+                            let mut g3: Option<&'static str> = None;
+                            rb::panel(ui, "Esporta dati", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g3, "csvpt", "Punti", "Punti in CSV (PUNTICSV)");
+                                    sm(ui, &mut g3, "csvtxt", "Testi", "Testi in CSV (TESTICSV)");
+                                    sm(ui, &mut g3, "csvblk", "Blocchi", "Blocchi e attributi in CSV (BLOCCHICSV)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g3, "csvpl", "Polilinee", "Vertici delle polilinee in CSV (POLILINEECSV)");
+                                    sm(ui, &mut g3, "csvha", "Tratteggi", "Aree dei tratteggi in CSV (TRATTEGGICSV)");
+                                });
+                            });
+                            if g3.is_some() {
+                                go.set(g3);
+                            }
                         }
                     }
                 });
             });
             if let Some(c) = go.get() {
-                match c {
-                    "props" => self.show_props = !self.show_props,
-                    "zoomwin" => self.run("zoom"),
-                    "pdf" => self.run("exportpdf"),
-                    "svg" => self.run("exportsvg"),
-                    c => self.run(c),
-                }
+                self.ribbon_go(c);
             }
         });
+    }
+
+    /// Le aree di lavoro (WSCURRENT) con la barra dei menu e le barre degli strumenti.
+    fn workspace_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::toolbars::Workspace;
+        for ws in [Workspace::Ribbon, Workspace::Classic] {
+            if ui.radio(self.bars.ws == ws, ws.label()).clicked() {
+                self.bars.set_workspace(ws, &mut self.eng);
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        if ui.checkbox(&mut self.bars.menubar, "Mostra la barra dei menu").changed() {
+            self.bars.save(&mut self.eng);
+        }
+        if self.bars.ws == Workspace::Ribbon {
+            let mut open = !self.bars.ribbon_closed;
+            if ui.checkbox(&mut open, "Mostra la barra multifunzione").changed() {
+                self.bars.ribbon_closed = !open;
+                self.bars.save(&mut self.eng);
+            }
+        }
+        if ui.button("Personalizza barre degli strumenti…").clicked() {
+            self.bars.open_editor(0);
+            ui.close_menu();
+        }
+    }
+
+    /// Un comando scelto da un pulsante (barra multifunzione o barra degli strumenti).
+    fn ribbon_go(&mut self, c: &str) {
+        match c {
+            "props" => self.show_props = !self.show_props,
+            "zoomwin" => self.run("zoom"),
+            "pdf" => self.run("exportpdf"),
+            "xref" => self.run("xattach"),
+            "image" => self.run("imageattach"),
+            "vs_shade" => self.eng.st.panel_request = Some("vs_shade"),
+            "vs_wire" => self.eng.st.panel_request = Some("vs_wire"),
+            "persp" => self.eng.st.panel_request = Some("persp"),
+            "svg" => self.run("exportsvg"),
+            c if c.starts_with("vp_") => {
+                let keys: &[&str] = match c {
+                    "vp_1" => &["SI"],
+                    "vp_2v" => &["2", "V"],
+                    "vp_2h" => &["2", "O"],
+                    "vp_3s" => &["3", "SI"],
+                    "vp_3a" => &["3", "SP"],
+                    "vp_3b" => &["3", "ST"],
+                    "vp_3v" => &["3", "V"],
+                    "vp_3h" => &["3", "O"],
+                    "vp_4" => &["4"],
+                    _ => &["3", "D"],
+                };
+                self.run("vports");
+                for k in keys {
+                    self.eng.submit(k);
+                }
+            }
+            c => self.run(c),
+        }
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 let p = self.eng.st.ucs.to_ucs(self.cursor_world);
-                ui.monospace(format!("{:>12.4}, {:>12.4}, 0.0000", p.x, p.y));
+                let pr = self.eng.st.doc.header.luprec.clamp(0, 8) as usize;
+                ui.monospace(format!("{:>12.pr$}, {:>12.pr$}, {:.pr$}", p.x, p.y, 0.0));
                 ui.separator();
                 let m = &mut self.eng.st.modes;
                 let tog = |ui: &mut egui::Ui, v: &mut bool, label: &str, tip: &str| {
@@ -980,10 +1987,40 @@ impl App {
                 }
                 tog(ui, &mut m.osnap, "OSNAP", "Snap ad oggetto (F3) — clic destro per le impostazioni");
                 tog(ui, &mut m.lwt, "SPESSORI", "Mostra gli spessori di linea");
+                tog(ui, &mut m.dyn_input, "DIN", "Input dinamico (F12)");
                 if ui.small_button("⚙").on_hover_text("Impostazioni snap ad oggetto").clicked() {
                     self.show_osnap = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // l'ingranaggio delle aree di lavoro, come nella barra di stato di AutoCAD
+                    ui.menu_button("⚙ Area di lavoro", |ui| self.workspace_menu(ui)).response.on_hover_text(format!("Area di lavoro corrente: {}", self.bars.ws.label()));
+                    ui.separator();
+                    if ui.selectable_label(self.clean, "⛶").on_hover_text("Schermo pulito (Ctrl+0)").clicked() {
+                        self.clean = !self.clean;
+                    }
+                    ui.separator();
+                    // isolamento degli oggetti: la lampadina della barra di stato di AutoCAD
+                    let nh = self.eng.st.doc.hidden.len();
+                    let bulb = egui::RichText::new("💡").color(if nh > 0 { Color32::from_rgb(230, 90, 60) } else { Color32::from_rgb(220, 200, 90) });
+                    let mut go: Option<&str> = None;
+                    ui.menu_button(bulb, |ui| {
+                        if ui.button("Isola oggetti").clicked() {
+                            go = Some("ISOLAOGGETTI");
+                            ui.close_menu();
+                        }
+                        if ui.button("Nascondi oggetti").clicked() {
+                            go = Some("NASCONDIOGGETTI");
+                            ui.close_menu();
+                        }
+                        if ui.add_enabled(nh > 0, egui::Button::new("Termina isolamento oggetti")).clicked() {
+                            go = Some("MOSTRAOGGETTI");
+                            ui.close_menu();
+                        }
+                    }).response.on_hover_text(if nh > 0 { format!("Isolamento oggetti: {nh} nascosti") } else { "Isolamento oggetti".to_string() });
+                    if let Some(c) = go {
+                        self.run(c);
+                    }
+                    ui.separator();
                     ui.label(if self.eng.st.doc.space == Space::Model { "MODELLO" } else { "CARTA" });
                     ui.separator();
                     ui.label(format!("{} oggetti", self.eng.st.doc.ents().len()));
@@ -1014,7 +2051,393 @@ impl App {
         });
     }
 
+    /// Personalizza la barra di accesso rapido (il menu a tendina "▾" di AutoCAD).
+    /// La tavolozza dei motivi di tratteggio con le anteprime, come quella di AutoCAD; si possono
+    /// caricare altri motivi da una cartella di file .pat (le cartelle si ricordano).
+    fn patterns_window(&mut self, ctx: &egui::Context) {
+        let Some(mut filter) = self.show_patterns.take() else { return };
+        let mut open = true;
+        let mut pick: Option<String> = None;
+        let mut load: Option<std::path::PathBuf> = None;
+        let cur = self.eng.st.vars.hatch_pattern.clone();
+        egui::Window::new("Motivi di tratteggio").open(&mut open).default_size(egui::vec2(560.0, 460.0)).default_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Cerca:");
+                ui.text_edit_singleline(&mut filter);
+                if ui.button("Carica cartella .pat…").clicked() {
+                    load = rfd::FileDialog::new().set_title("Cartella con i file .pat").pick_folder();
+                }
+                if ui.button("Carica file .pat…").clicked() {
+                    load = rfd::FileDialog::new().add_filter("Motivi di tratteggio", &["pat", "PAT"]).pick_file();
+                }
+            });
+            ui.label(egui::RichText::new(format!("Motivo corrente: {cur} — clic su un'anteprima per sceglierlo")).weak());
+            ui.separator();
+            let f = filter.to_ascii_uppercase();
+            let pats: Vec<(String, String, String)> = gbcad_core::hatch::all_patterns().into_iter().filter(|p| f.is_empty() || p.0.contains(&f) || p.1.to_ascii_uppercase().contains(&f)).collect();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, desc, def) in &pats {
+                        let size = egui::vec2(96.0, 112.0);
+                        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                        let p = ui.painter_at(rect);
+                        let sq = Rect::from_min_size(rect.min + egui::vec2(8.0, 4.0), egui::vec2(80.0, 80.0));
+                        let sel = name.eq_ignore_ascii_case(&cur);
+                        p.rect_filled(sq, 2.0, Color32::from_rgb(33, 40, 48));
+                        draw_pattern_preview(&p, sq, name, def);
+                        let border = if sel { Color32::from_rgb(90, 160, 255) } else if resp.hovered() { Color32::from_gray(170) } else { Color32::from_gray(80) };
+                        p.rect_stroke(sq, 2.0, Stroke::new(if sel { 2.0_f32 } else { 1.0_f32 }, border));
+                        p.text(egui::pos2(rect.center().x, sq.max.y + 12.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), Color32::from_gray(220));
+                        if resp.on_hover_text(desc).clicked() {
+                            pick = Some(name.clone());
+                        }
+                    }
+                });
+            });
+        });
+        if let Some(path) = load {
+            let names = gbcad_core::hatch::load_pat_path(&path);
+            self.eng.st.msg(format!("{} motivi caricati da {}.", names.len(), path.display()));
+            if !names.is_empty() {
+                crate::settings::remember_pat_path(&path);
+            }
+        }
+        if let Some(n) = pick {
+            self.eng.st.msg(format!("Motivo di tratteggio corrente: {n}."));
+            self.eng.st.vars.hatch_pattern = n;
+        }
+        if open {
+            self.show_patterns = Some(filter);
+        }
+    }
+
+    fn spell_window(&mut self, ctx: &egui::Context) {
+        use gbcad_cmd::spellchk as sc;
+        use gbcad_core::spell;
+        let Some(mut u) = self.spell.take() else { return };
+        let mut open = true;
+        let mut act: Option<&str> = None;
+        let mut load: Option<std::path::PathBuf> = None;
+        let dicts = spell::dict_names();
+        egui::Window::new("Controllo ortografia").open(&mut open).resizable(false).collapsible(false).default_pos(egui::pos2(320.0, 140.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Dove controllare:");
+                egui::ComboBox::from_id_salt("spell_where")
+                    .selected_text(match u.wh {
+                        Where::All => "Intero disegno",
+                        Where::Current => "Spazio/layout corrente",
+                        Where::Selected => "Oggetti selezionati",
+                    })
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut u.wh, Where::All, "Intero disegno");
+                        ui.selectable_value(&mut u.wh, Where::Current, "Spazio/layout corrente");
+                        ui.selectable_value(&mut u.wh, Where::Selected, "Oggetti selezionati");
+                    });
+                let label = if u.started { "Ricomincia" } else { "Avvia" };
+                if ui.add_enabled(!dicts.is_empty(), egui::Button::new(label).min_size(egui::vec2(100.0, 0.0))).clicked() {
+                    act = Some("start");
+                }
+            });
+            if u.wh == Where::Selected && u.sel.is_empty() {
+                ui.label(egui::RichText::new("Nessun oggetto selezionato: selezionarli prima di ORTOGRAFIA.").weak());
+            }
+            ui.separator();
+            let has = u.hit.is_some();
+            egui::Grid::new("spell_grid").num_columns(2).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label("Non presente nel dizionario:");
+                    let w = u.hit.as_ref().map(|h| h.word.clone()).unwrap_or_default();
+                    ui.add_enabled(false, egui::TextEdit::singleline(&mut w.clone()).desired_width(260.0));
+                    ui.label("Suggerimenti:");
+                    ui.add_enabled_ui(has, |ui| ui.add(egui::TextEdit::singleline(&mut u.change).desired_width(260.0)));
+                    egui::Frame::none().stroke(Stroke::new(1.0_f32, Color32::from_gray(90))).inner_margin(2.0).show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(256.0, 110.0));
+                        egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                            if has && u.sugg.is_empty() {
+                                ui.label(egui::RichText::new("(nessun suggerimento)").weak());
+                            }
+                            for sg in u.sugg.clone() {
+                                let r = ui.selectable_label(u.change == sg, &sg);
+                                if r.clicked() {
+                                    u.change = sg.clone();
+                                }
+                                if r.double_clicked() {
+                                    u.change = sg;
+                                    act = Some("change");
+                                }
+                            }
+                        });
+                    });
+                });
+                ui.vertical(|ui| {
+                    let bw = egui::vec2(150.0, 0.0);
+                    ui.add_space(16.0);
+                    if ui.add_enabled(has, egui::Button::new("Aggiungi al dizionario").min_size(bw)).clicked() {
+                        act = Some("add");
+                    }
+                    if ui.add_enabled(has, egui::Button::new("Ignora").min_size(bw)).clicked() {
+                        act = Some("ignore");
+                    }
+                    if ui.add_enabled(has, egui::Button::new("Ignora tutto").min_size(bw)).clicked() {
+                        act = Some("ignoreall");
+                    }
+                    ui.add_space(26.0);
+                    if ui.add_enabled(has && !u.change.is_empty(), egui::Button::new("Cambia").min_size(bw)).clicked() {
+                        act = Some("change");
+                    }
+                    if ui.add_enabled(has && !u.change.is_empty(), egui::Button::new("Cambia tutto").min_size(bw)).clicked() {
+                        act = Some("changeall");
+                    }
+                });
+                ui.end_row();
+            });
+            if let Some(h) = &u.hit {
+                // il contesto: la parola evidenziata nella sua riga
+                let ls = h.text[..h.a].rfind('\n').map_or(0, |i| i + 1);
+                let le = h.text[h.b..].find('\n').map_or(h.text.len(), |i| h.b + i);
+                let mut job = egui::text::LayoutJob::default();
+                let f = egui::TextFormat { font_id: FontId::proportional(13.0), color: ui.visuals().text_color(), ..Default::default() };
+                job.append(&h.text[ls..h.a], 0.0, f.clone());
+                job.append(&h.text[h.a..h.b], 0.0, egui::TextFormat { color: Color32::from_rgb(255, 110, 90), underline: Stroke::new(1.0_f32, Color32::from_rgb(255, 110, 90)), ..f.clone() });
+                job.append(&h.text[h.b..le], 0.0, f);
+                ui.add_space(4.0);
+                ui.label(job);
+            } else if let Some(m) = &u.status {
+                ui.add_space(4.0);
+                ui.label(m);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Dizionario principale:");
+                if dicts.is_empty() {
+                    ui.label(egui::RichText::new("nessuno").color(Color32::from_rgb(230, 150, 70)));
+                } else {
+                    ui.label(dicts.iter().map(|d| d.0.as_str()).collect::<Vec<_>>().join(", "));
+                }
+                if ui.button("Dizionari…").clicked() {
+                    load = rfd::FileDialog::new().set_title("Dizionario Hunspell (.dic con il suo .aff) o elenco di parole").add_filter("Dizionari", &["dic", "DIC", "txt", "TXT"]).pick_file();
+                }
+            });
+            if dicts.is_empty() {
+                ui.label(egui::RichText::new("Per controllare l'ortografia serve un dizionario: it_IT.dic e it_IT.aff (quelli di LibreOffice) o un elenco di parole. Si possono anche copiare nella cartella «dizionari» delle impostazioni.").weak().size(11.0));
+            }
+        });
+        if let Some(p) = load {
+            match spell::load_dict_file(&p) {
+                Some(n) => {
+                    crate::settings::remember_dict_path(&p);
+                    self.eng.st.msg(format!("Dizionario «{n}» caricato."));
+                }
+                None => self.eng.st.msg(format!("«{}» non contiene parole.", p.display())),
+            }
+        }
+        let doc = &mut self.eng.st.doc;
+        let mut go_next = false;
+        match act {
+            Some("start") => {
+                u.ts = sc::targets(doc, u.wh, &u.sel);
+                u.cur = sc::Cursor::default();
+                u.started = true;
+                u.changed = 0;
+                go_next = true;
+            }
+            Some("ignore") | Some("add") | Some("ignoreall") => {
+                if let Some(h) = &u.hit {
+                    match act {
+                        Some("add") => spell::add_user_word(&h.word),
+                        Some("ignoreall") => spell::ignore_word(&h.word),
+                        _ => {}
+                    }
+                    u.cur = sc::after(&u.ts, h, h.b - h.a);
+                }
+                go_next = true;
+            }
+            Some("change") | Some("changeall") => {
+                if let Some(h) = u.hit.clone() {
+                    let new = u.change.clone();
+                    self.eng.st.checkpoint("Ortografia");
+                    let doc = &mut self.eng.st.doc;
+                    let n = if act == Some("changeall") { sc::replace_all(doc, &u.ts, &h.word, &new) } else { usize::from(sc::replace(doc, &h, &new)) };
+                    doc.touch();
+                    u.changed += n;
+                    u.cur = sc::after(&u.ts, &h, new.len());
+                }
+                go_next = true;
+            }
+            _ => {}
+        }
+        if go_next {
+            u.hit = sc::next(&self.eng.st.doc, &u.ts, u.cur);
+            match &u.hit {
+                Some(h) => {
+                    u.sugg = spell::suggest(&h.word, 8);
+                    u.change = u.sugg.first().cloned().unwrap_or_else(|| h.word.clone());
+                    self.eng.st.sel = vec![h.t.id];
+                    if h.t.space != self.eng.st.doc.space {
+                        self.eng.st.space_request = Some(h.t.space);
+                    }
+                    let ents = self.eng.st.doc.space_ents(h.t.space);
+                    if let Some(e) = ents.iter().find(|e| e.id == h.t.id) {
+                        let bb = self.eng.st.doc.entity_bbox(e);
+                        if !bb.is_empty() {
+                            let size = (bb.width().max(bb.height()) * 0.9).max(1.0);
+                            self.eng.st.view_request = Some(ViewRequest::Window(BBox::from_pts(bb.center() - P2::new(size, size * 0.6), bb.center() + P2::new(size, size * 0.6))));
+                        }
+                    }
+                }
+                None => {
+                    u.sugg.clear();
+                    u.change.clear();
+                    u.status = Some(if u.changed > 0 { format!("Controllo ortografico completato: {} parole cambiate.", u.changed) } else { "Controllo ortografico completato.".into() });
+                    self.eng.st.msg(u.status.clone().unwrap_or_default());
+                }
+            }
+        }
+        if open {
+            self.spell = Some(u);
+        }
+    }
+
+    fn qat_window(&mut self, ctx: &egui::Context) {
+        if !self.show_qat {
+            return;
+        }
+        let mut open = true;
+        let mut changed = false;
+        egui::Window::new("Personalizza barra di accesso rapido").open(&mut open).collapsible(false).resizable(false).default_pos(egui::pos2(260.0, 40.0)).show(ctx, |ui| {
+            for (id, label) in crate::settings::QAT_CHOICES {
+                let mut on = self.qat.iter().any(|q| q == id);
+                if ui.checkbox(&mut on, label).changed() {
+                    if on {
+                        self.qat.push(id.to_string());
+                    } else {
+                        self.qat.retain(|q| q != id);
+                    }
+                    changed = true;
+                }
+            }
+            let extra: Vec<String> = self.qat.iter().filter(|q| !crate::settings::QAT_CHOICES.iter().any(|c| c.0 == q.as_str())).cloned().collect();
+            if !extra.is_empty() {
+                ui.separator();
+                for q in extra {
+                    ui.horizontal(|ui| {
+                        ui.label(q.to_uppercase());
+                        if ui.small_button("Togli").clicked() {
+                            self.qat.retain(|x| *x != q);
+                            changed = true;
+                        }
+                    });
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Altri comandi:");
+                ui.add(egui::TextEdit::singleline(&mut self.qat_new).desired_width(110.0).hint_text("es. OFFSET"));
+                if ui.button("Aggiungi").clicked() {
+                    let c = self.qat_new.trim().to_lowercase();
+                    match gbcad_cmd::alias::lookup(&c) {
+                        Some(name) if !self.qat.iter().any(|q| q == name) => {
+                            self.qat.push(name.to_string());
+                            self.qat_new.clear();
+                            changed = true;
+                        }
+                        Some(_) => self.qat_new.clear(),
+                        None => self.eng.st.msg(format!("Comando sconosciuto \"{}\".", self.qat_new.trim())),
+                    }
+                }
+            });
+            if ui.button("Ripristina la barra di partenza").clicked() {
+                self.qat = crate::settings::QAT_DEFAULT.iter().map(|s| s.to_string()).collect();
+                changed = true;
+            }
+        });
+        if changed {
+            if let Err(e) = crate::settings::save_qat(&self.qat) {
+                self.eng.st.msg(format!("Barra non salvata: {e}"));
+            }
+        }
+        if !open {
+            self.show_qat = false;
+        }
+    }
+
+    /// ALIASEDIT: alias personali, salvati in gbcad.pgp.
+    fn alias_window(&mut self, ctx: &egui::Context) {
+        let Some((list, na, nc, msg)) = &mut self.alias_edit else { return };
+        let mut open = true;
+        let (mut save, mut cancel) = (false, false);
+        egui::Window::new("Alias personali dei comandi").open(&mut open).collapsible(false).resizable(false).default_width(420.0).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
+            ui.label(egui::RichText::new("Valgono prima di quelli del programma, come il file acad.pgp di AutoCAD.").color(Color32::from_gray(190)));
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                egui::Grid::new("alg").num_columns(3).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    ui.label(egui::RichText::new("Alias").strong());
+                    ui.label(egui::RichText::new("Comando").strong());
+                    ui.label("");
+                    ui.end_row();
+                    let mut del = None;
+                    for (i, (a, c)) in list.iter().enumerate() {
+                        ui.label(egui::RichText::new(a).monospace().color(Color32::from_gray(230)));
+                        let ok = gbcad_cmd::alias::lookup(c).is_some();
+                        ui.label(if ok { egui::RichText::new(c.to_uppercase()).color(Color32::from_gray(230)) } else { egui::RichText::new(format!("{} (sconosciuto)", c.to_uppercase())).color(Color32::from_rgb(240, 150, 110)) });
+                        if ui.small_button("Elimina").clicked() {
+                            del = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                    if let Some(i) = del {
+                        list.remove(i);
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(na).desired_width(70.0).hint_text("alias"));
+                ui.label("=");
+                ui.add(egui::TextEdit::singleline(nc).desired_width(140.0).hint_text("comando"));
+                if ui.button("Aggiungi").clicked() {
+                    let a = na.trim().to_uppercase();
+                    let c = nc.trim().trim_start_matches('*').to_string();
+                    if a.is_empty() || a.contains(char::is_whitespace) || c.is_empty() {
+                        *msg = "Scrivere un alias senza spazi e il comando.".into();
+                    } else if gbcad_cmd::alias::lookup(&c).is_none() {
+                        *msg = format!("Il comando «{c}» non esiste.");
+                    } else {
+                        list.retain(|(x, _)| *x != a);
+                        list.push((a, c));
+                        na.clear();
+                        nc.clear();
+                        msg.clear();
+                    }
+                }
+            });
+            if !msg.is_empty() {
+                ui.colored_label(Color32::from_rgb(240, 150, 110), msg.as_str());
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                save = ui.button("  Salva  ").clicked();
+                cancel = ui.button("Annulla").clicked();
+            });
+        });
+        if save {
+            let l = list.clone();
+            match crate::settings::save_aliases(&l) {
+                Ok(p) => self.eng.st.msg(format!("{} alias personali salvati in {}.", l.len(), p.display())),
+                Err(e) => self.eng.st.msg(format!("Alias in uso ma non salvati: {e}")),
+            }
+            self.eng.st.user_aliases = l;
+        }
+        if save || cancel || !open {
+            self.alias_edit = None;
+        }
+    }
+
     fn switch_space(&mut self, s: Space) {
+        if self.eng.st.doc.bedit.is_some() && s != Space::Model {
+            self.eng.st.msg("Editor di blocchi aperto: i layout si aprono dopo CHIUDIBLOCCO.");
+            return;
+        }
         self.mspace = None;
         self.eng.cancel();
         self.eng.st.sel.clear();
@@ -1077,14 +2500,156 @@ impl App {
 
     /* ---------------- area di disegno ---------------- */
 
+    /// Misura dei tempi (GBCAD_BENCH=N): dopo 20 fotogrammi di riscaldamento, a ogni fotogramma la
+    /// vista si sposta e si ingrandisce un poco, come con la rotella e il pan; alla fine scrive la
+    /// durata media e mediana di un fotogramma ed esce.
+    fn bench_step(&mut self, ctx: &egui::Context) {
+        let Some((n, times, last)) = &mut self.bench else { return };
+        let now = Instant::now();
+        times.push(now.duration_since(*last).as_secs_f64() * 1000.0);
+        *last = now;
+        let i = times.len();
+        if i > 20 + *n {
+            let mut t: Vec<f64> = times[21..].to_vec();
+            let avg = t.iter().sum::<f64>() / t.len() as f64;
+            t.sort_by(|a, b| a.total_cmp(b));
+            let med = t[t.len() / 2];
+            eprintln!("GBCAD_BENCH {} oggetti: {} fotogrammi, media {avg:.1} ms, mediana {med:.1} ms, {:.1} fps (cache: {} costruzioni, ultima {:.0} ms)", self.eng.st.doc.model.len(), t.len(), 1000.0 / avg, self.dcache.builds, self.dcache.build_ms);
+            std::process::exit(0);
+        }
+        if i == 20 {
+            // GBCAD_BENCH_ZOOM=k: si parte da uno zoom k volte più vicino della vista estesa
+            if let Some(z) = std::env::var("GBCAD_BENCH_ZOOM").ok().and_then(|z| z.parse::<f64>().ok()) {
+                let mut v = self.view();
+                v.s *= z;
+                self.set_view(v);
+            }
+        }
+        if i > 20 {
+            let mut v = self.view();
+            let k = i as f64;
+            // un po' di pan e uno zoom che va e viene
+            v.c = v.c + P2::new(3.0 / v.s, 2.0 / v.s);
+            v.s *= if (k / 15.0).floor() as i64 % 2 == 0 { 1.03 } else { 1.0 / 1.03 };
+            self.set_view(v);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Prepara le finestre affiancate del modello; true se ce ne sono più di una.
+    fn prepare_tiles(&mut self, full: Rect) -> bool {
+        let single = self.views.get(&Space::Model).copied().unwrap_or(View { c: P2::new(210.0, 148.5), s: 2.0 });
+        let d = &mut self.eng.st.doc;
+        if d.tiles.len() == 1 {
+            // SINGOLA: la vista della finestra corrente diventa la vista unica
+            let t = d.tiles[0];
+            if t.h > 0.0 {
+                self.views.insert(Space::Model, View { c: t.c, s: full.height().max(1.0) as f64 / t.h });
+            }
+            d.tiles.clear();
+        }
+        if d.tiles.len() < 2 {
+            return false;
+        }
+        d.tile_active = d.tile_active.min(d.tiles.len() - 1);
+        for t in d.tiles.iter_mut().filter(|t| t.h <= 0.0) {
+            let ph = (t.ur.y - t.ll.y) * full.height().max(1.0) as f64;
+            t.c = single.c;
+            t.h = ph / single.s.max(1e-12);
+        }
+        self.tiled()
+    }
+
+    /// Le finestre non correnti: solo il disegno, con la griglia e l'icona UCS.
+    fn draw_inactive_tiles(&self, ui: &egui::Ui) {
+        let doc = &self.eng.st.doc;
+        let style = render::Style { paper_white: false, lwt: self.eng.st.modes.lwt };
+        let bg = if doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
+        for j in (0..doc.tiles.len()).filter(|j| *j != doc.tile_active) {
+            let r = self.tile_rect(j).shrink(1.0);
+            let v = self.tile_view(j);
+            let p = ui.painter_at(r);
+            p.rect_filled(r, 0.0, bg);
+            if self.eng.st.modes.grid {
+                render::draw_grid(&p, r, &v, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
+            }
+            let m = v.to_screen(r);
+            self.dcache.paint(&p, doc, doc.ents(), &m, r, &style);
+            render::draw_ucs_icon(&p, r, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
+            ui.painter().rect_stroke(r.expand(1.0), 0.0, Stroke::new(1.0_f32, Color32::from_gray(120)));
+        }
+    }
+
     fn canvas_ui(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
-            let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            let (mut rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
+            self.canvas_full = rect;
             self.canvas = rect;
+            // finestre affiancate (FINESTRE): le nuove prendono la vista corrente, una sola torna vista unica
+            let mut swallow = false;
+            let tiled = self.prepare_tiles(rect);
+            self.update_cache(ctx);
+            if tiled {
+                let hover = ctx.input(|i| i.pointer.hover_pos());
+                if let Some(h) = hover.filter(|_| resp.clicked() || resp.secondary_clicked()) {
+                    if let Some(j) = (0..self.eng.st.doc.tiles.len()).find(|j| self.tile_rect(*j).contains(h)) {
+                        if j != self.eng.st.doc.tile_active {
+                            // un clic in un'altra finestra la rende corrente e non fa altro, come in AutoCAD
+                            self.eng.st.doc.tile_active = j;
+                            swallow = true;
+                        }
+                    }
+                }
+                self.draw_inactive_tiles(ui);
+                rect = self.tile_rect(self.eng.st.doc.tile_active).shrink(1.0);
+                self.canvas = rect;
+            }
             if self.fit_pending {
                 self.fit_pending = false;
                 self.zoom_extents();
                 self.view_prev.clear();
+            }
+            if let Some(mut o) = self.orbit {
+                if self.space() != Space::Model {
+                    self.orbit = None;
+                } else {
+                    let painter = ui.painter_at(rect);
+                    let (scroll, shift, mid) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.shift, i.pointer.middle_down()));
+                    let d = resp.drag_delta();
+                    if resp.dragged() && (shift || mid) {
+                        o.pan_by(d.x, d.y, rect);
+                    } else if resp.dragged() {
+                        o.orbit_by(d.x, d.y);
+                    }
+                    if resp.hovered() && scroll != 0.0 {
+                        o.zoom_by(scroll / 50.0);
+                    }
+                    if resp.double_clicked_by(PointerButton::Middle) {
+                        o = crate::view3d::Orbit { shaded: o.shaded, persp: o.persp, zscale: o.zscale, ..crate::view3d::Orbit::fit(&self.eng.st.doc) };
+                    }
+                    crate::view3d::draw(&painter, rect, &self.eng.st.doc, &o);
+                    // cubo delle viste: un clic su una faccia o su un angolo cambia la vista
+                    let lay = ui.layer_id();
+                    let hov = ctx.input(|i| i.pointer.hover_pos()).filter(|h| ctx.layer_id_at(*h).is_none_or(|l| l == lay));
+                    match crate::view3d::viewcube(&painter, rect, &o, hov) {
+                        Some(crate::view3d::CubeHit::View(yaw, pitch)) if resp.clicked() => {
+                            o.yaw = yaw;
+                            o.pitch = pitch;
+                            ctx.request_repaint();
+                        }
+                        Some(crate::view3d::CubeHit::Home) if resp.clicked() => {
+                            o = crate::view3d::Orbit { shaded: o.shaded, persp: o.persp, zscale: o.zscale, ..crate::view3d::Orbit::fit(&self.eng.st.doc) };
+                            ctx.request_repaint();
+                        }
+                        Some(_) => ctx.request_repaint(),
+                        None => {}
+                    }
+                    if resp.dragged() || scroll != 0.0 {
+                        ctx.request_repaint();
+                    }
+                    self.orbit = Some(o);
+                    return;
+                }
             }
             let mut view = self.view();
             let painter = ui.painter_at(rect);
@@ -1104,7 +2669,9 @@ impl App {
                     render::dashed_rect(&painter, mr, Stroke::new(1.0_f32, Color32::from_gray(170)));
                 }
             } else {
-                painter.rect_filled(rect, 0.0, Color32::from_rgb(33, 40, 48));
+                // l'editor di blocchi ha uno sfondo diverso, così si vede dove si è
+                let bg = if self.eng.st.doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
+                painter.rect_filled(rect, 0.0, bg);
                 if self.eng.st.modes.grid {
                     render::draw_grid(&painter, rect, &view, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
                 }
@@ -1112,7 +2679,10 @@ impl App {
 
             // input del mouse
             let (hover, scroll, mid_down, mid_dbl, delta, shift) = ctx.input(|i| (i.pointer.hover_pos(), i.raw_scroll_delta.y, i.pointer.middle_down(), i.pointer.button_double_clicked(PointerButton::Middle), i.pointer.delta(), i.modifiers.shift));
-            let inside = hover.map(|h| rect.contains(h)).unwrap_or(false);
+            // sopra il disegno solo se non c'è una finestra (comandi, proprietà, dialoghi) sopra il cursore:
+            // lì resta la freccia di sistema e il mirino non si disegna sotto la finestra
+            let canvas_layer = ui.layer_id();
+            let inside = hover.is_some_and(|h| rect.contains(h) && ctx.layer_id_at(h).is_none_or(|l| l == canvas_layer));
             let vp_now = self.vp_affine();
             let in_vp = match (&vp_now, hover) {
                 (Some((_, a, b)), Some(h)) => BBox::from_pts(*a, *b).contains(view.to_world(rect, h)),
@@ -1142,6 +2712,19 @@ impl App {
                 view = self.view();
             }
 
+            // immagini raster dello spazio visualizzato (le texture si caricano qui, prima di prendere il documento)
+            let img_list: Vec<(String, [P2; 5])> = {
+                let d = &self.eng.st.doc;
+                let ents = match self.mspace {
+                    Some((i, _)) => &d.layouts[i].entities,
+                    None => d.ents(),
+                };
+                ents.iter().filter(|e| d.is_visible(e)).filter_map(|e| match &e.geom {
+                    Geom::Image { path, .. } => gbcad_core::tess::image_frame(&e.geom).map(|f| (path.clone(), f)),
+                    _ => None,
+                }).collect()
+            };
+            let img_tex: Vec<(egui::TextureHandle, [P2; 5])> = img_list.into_iter().filter_map(|(p, f)| self.image_texture(ctx, &p).map(|t| (t, f))).collect();
             let m = view.to_screen(rect);
             let vp_now = self.vp_affine();
             let doc = &self.eng.st.doc;
@@ -1161,9 +2744,15 @@ impl App {
                             let k = h / view_h.max(1e-12);
                             let vm = m.then_pre(Affine::translate(*c)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
                             let vp = painter.with_clip_rect(vr.intersect(rect));
+                            let frozen = doc.vp_frozen.get(&e.id);
+                            doc.anno_vp.set(Some(view_h / h.max(1e-12)));
                             for me in &doc.model {
+                                if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
+                                    continue;
+                                }
                                 render::draw_entity(&vp, doc, me, &vm, &style, None);
                             }
+                            doc.anno_vp.set(None);
                         }
                         let active = self.mspace.map(|(_, id)| id == e.id).unwrap_or(false);
                         painter.rect_stroke(vr, 0.0, if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) });
@@ -1171,11 +2760,23 @@ impl App {
                 }
             }
 
-            for e in disp_ents {
-                if matches!(e.geom, Geom::Viewport { .. }) {
-                    continue;
+            for (t, f) in &img_tex {
+                let mut mesh = egui::Mesh::with_texture(t.id());
+                for (k, (u, v)) in [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 0.0)].into_iter().enumerate() {
+                    mesh.vertices.push(egui::epaint::Vertex { pos: render::pos(&m, f[k]), uv: egui::pos2(u, v), color: Color32::WHITE });
                 }
-                render::draw_entity(&painter, doc, e, &m, &style, None);
+                mesh.indices = vec![0, 1, 2, 0, 2, 3];
+                painter.add(egui::Shape::mesh(mesh));
+            }
+            if paper {
+                for e in disp_ents {
+                    if matches!(e.geom, Geom::Viewport { .. }) {
+                        continue;
+                    }
+                    render::draw_entity(&painter, doc, e, &m, &style, None);
+                }
+            } else {
+                self.dcache.paint(&painter, doc, disp_ents, &m, rect, &style);
             }
             // da qui in poi le coordinate sono quelle dello spazio in cui si lavora
             let (m, painter) = match &vp_now {
@@ -1193,23 +2794,23 @@ impl App {
             let raw = hover.map(to_world).unwrap_or(self.cursor_world);
             let want = self.eng.want();
             let aperture = 9.0 / px;
-            let picktol = 5.0 / px;
+            let picktol = (self.prefs.pickbox as f64 / 2.0) / px;
             let (eff, hit) = if self.grip.is_some() {
                 // con un grip attivo lo snap ad oggetto vale come in un comando
-                if let Some(h) = gbcad_core::snap::find_snap(doc, doc.ents(), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
+                if let Some(h) = gbcad_core::snap::find_snap(doc, &self.near(raw, aperture), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
                     (h.p, Some(h))
                 } else {
                     (self.eng.constrained(raw), None)
                 }
             } else {
-                self.eng.effective_point(raw, aperture)
+                self.eng.effective_point_among(raw, aperture, &self.near(raw, aperture))
             };
             self.snap_hit = hit;
             if inside {
                 self.cursor_world = eff;
                 self.eng.st.cursor = eff;
             }
-            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, doc.ents(), raw, picktol) } else { None };
+            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &self.near(raw, picktol), raw, picktol) } else { None };
 
             // selezione evidenziata e grip
             let accent = Color32::from_rgb(90, 160, 255);
@@ -1230,7 +2831,8 @@ impl App {
                         if doc.is_locked(e) {
                             continue;
                         }
-                        for (gi, gp) in gbcad_core::grips::grips(&e.geom).iter().enumerate() {
+                        let kinds = doc.grip_kinds(&e.geom);
+                        for (gi, gp) in doc.grips(&e.geom).iter().enumerate() {
                             let sp = render::pos(&m, *gp);
                             let hot = self.grip == Some((*id, gi));
                             let near = hover.map(|h| (h - sp).length() < 6.0).unwrap_or(false);
@@ -1238,8 +2840,15 @@ impl App {
                                 grip_under = Some((*id, gi));
                             }
                             let col = if hot { Color32::from_rgb(255, 60, 60) } else if near { Color32::from_rgb(255, 140, 120) } else { Color32::from_rgb(40, 110, 255) };
-                            painter.rect_filled(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, col);
-                            painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+                            let k = kinds.get(gi).copied().unwrap_or(' ');
+                            if k == ' ' {
+                                painter.rect_filled(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, col);
+                                painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+                            } else {
+                                // maniglie dinamiche in azzurro, come in AutoCAD: frecce, triangoli e il menu degli stati
+                                let col = if hot || near { col } else { Color32::from_rgb(60, 200, 255) };
+                                render::draw_dyn_grip(&painter, sp, k, col);
+                            }
                         }
                     }
                 }
@@ -1250,8 +2859,8 @@ impl App {
             let mut previews = self.eng.preview(eff);
             if let Some((gid, gi)) = self.grip {
                 if let Some(e) = doc.get(gid) {
-                    previews.push(gbcad_core::grips::move_grip(&e.geom, gi, eff));
-                    let gp = gbcad_core::grips::grips(&e.geom)[gi];
+                    previews.push(doc.move_grip(&e.geom, gi, eff));
+                    let gp = doc.grips(&e.geom).get(gi).copied().unwrap_or(eff);
                     previews.push(Geom::Line { a: gp, b: eff });
                 }
             }
@@ -1275,30 +2884,92 @@ impl App {
                 }
             }
 
-            render::draw_ucs_icon(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
+            if self.eng.st.vars.show_constraints && !doc.constraints.is_empty() {
+                render::draw_constraint_bars(&painter, doc, &m);
+            }
+            render::draw_ucs_icon_at(&painter, rect, self.eng.st.ucs.angle, self.eng.st.ucs.is_world(), Some(render::pos(&m, self.eng.st.ucs.origin)));
+            if let Some(bd) = &self.eng.st.doc.bedit {
+                // il punto base del blocco, sempre sopra il disegno
+                let q = render::pos(&m, bd.base);
+                let c = Color32::from_rgb(226, 163, 59);
+                painter.line_segment([q - egui::vec2(11.0, 0.0), q + egui::vec2(11.0, 0.0)], Stroke::new(1.6_f32, c));
+                painter.line_segment([q - egui::vec2(0.0, 11.0), q + egui::vec2(0.0, 11.0)], Stroke::new(1.6_f32, c));
+                painter.circle_filled(q, 4.0, c);
+                painter.text(q + egui::vec2(14.0, -4.0), egui::Align2::LEFT_BOTTOM, "punto base", FontId::proportional(11.0), c);
+                if let Some(d) = &bd.dynamic {
+                    // i tagli degli allungamenti e gli assi di ribaltamento, tratteggiati
+                    let bb = self.eng.st.doc.extents(Space::Model);
+                    let (y0, y1, x0, x1) = if bb.is_empty() { (bd.base.y - 10.0, bd.base.y + 10.0, bd.base.x - 10.0, bd.base.x + 10.0) } else { (bb.min.y, bb.max.y, bb.min.x, bb.max.x) };
+                    let cy = Color32::from_rgb(60, 200, 255);
+                    // le scritte degli allungamenti in cima/a destra, quelle dei ribaltamenti in fondo/a sinistra
+                    for (x, lab, top) in [(d.sx, "allunga X", true), (d.fx, "ribalta", false)] {
+                        if let Some(x) = x {
+                            let (a, b) = (render::pos(&m, P2::new(x, y0)), render::pos(&m, P2::new(x, y1)));
+                            render::dashed_line(&painter, a, b, Stroke::new(1.0_f32, cy));
+                            if top {
+                                painter.text(b + egui::vec2(3.0, -2.0), egui::Align2::LEFT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            } else {
+                                painter.text(a + egui::vec2(3.0, 2.0), egui::Align2::LEFT_TOP, lab, FontId::proportional(11.0), cy);
+                            }
+                        }
+                    }
+                    for (y, lab, right) in [(d.sy, "allunga Y", true), (d.fy, "ribalta", false)] {
+                        if let Some(y) = y {
+                            let (a, b) = (render::pos(&m, P2::new(x0, y)), render::pos(&m, P2::new(x1, y)));
+                            render::dashed_line(&painter, a, b, Stroke::new(1.0_f32, cy));
+                            if right {
+                                painter.text(b + egui::vec2(3.0, -2.0), egui::Align2::LEFT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            } else {
+                                painter.text(a + egui::vec2(-3.0, -2.0), egui::Align2::RIGHT_BOTTOM, lab, FontId::proportional(11.0), cy);
+                            }
+                        }
+                    }
+                }
+                painter.text(rect.left_top() + egui::vec2(10.0, 8.0), egui::Align2::LEFT_TOP, format!("Editor di blocchi: {}", bd.name), FontId::proportional(13.0), Color32::from_rgb(150, 220, 160));
+            }
 
             // mirino
             if let (true, Some(h)) = (inside, hover) {
                 ctx.set_cursor_icon(CursorIcon::None);
-                let cc = if paper { Color32::from_gray(30) } else { Color32::from_gray(235) };
-                let sp = if hit.is_some() || want == Want::Point || want == Want::Value { render::pos(&m, eff) } else { h };
-                let arm = (rect.height().min(rect.width()) * 0.05).max(20.0);
-                painter.line_segment([sp - egui::vec2(arm, 0.0), sp + egui::vec2(arm, 0.0)], Stroke::new(1.0_f32, cc));
-                painter.line_segment([sp - egui::vec2(0.0, arm), sp + egui::vec2(0.0, arm)], Stroke::new(1.0_f32, cc));
-                if matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() {
-                    painter.rect_stroke(Rect::from_center_size(h, egui::vec2(10.0, 10.0)), 0.0, Stroke::new(1.0_f32, cc));
+                let pf = &self.prefs;
+                let cc = pf.cursor_rgb(paper);
+                let pointing = hit.is_some() || want == Want::Point || want == Want::Value;
+                let sp = if pointing { render::pos(&m, eff) } else { h };
+                let idle = want == Want::Idle && self.grip.is_none();
+                // CURSORSIZE: percentuale dello schermo (100 = a tutto schermo)
+                let (ax, ay) = (pf.cursor_size / 100.0 * rect.width(), pf.cursor_size / 100.0 * rect.height());
+                let (ax, ay) = if pf.cursor_size >= 100.0 { (rect.width() * 2.0, rect.height() * 2.0) } else { (ax.max(8.0), ay.max(8.0)) };
+                if !(idle && pf.idle == crate::prefs::IdleCursor::Box) {
+                    let clip = painter.with_clip_rect(rect);
+                    clip.line_segment([sp - egui::vec2(ax, 0.0), sp + egui::vec2(ax, 0.0)], Stroke::new(1.0_f32, cc));
+                    clip.line_segment([sp - egui::vec2(0.0, ay), sp + egui::vec2(0.0, ay)], Stroke::new(1.0_f32, cc));
+                }
+                let selecting = matches!(want, Want::Selection | Want::Entity) || (idle && pf.idle != crate::prefs::IdleCursor::Cross);
+                if selecting && self.grip.is_none() {
+                    painter.rect_stroke(Rect::from_center_size(h, egui::vec2(pf.pickbox, pf.pickbox)), 0.0, Stroke::new(1.0_f32, cc));
+                } else if pointing && pf.aperture > 0.0 {
+                    painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(pf.aperture, pf.aperture)), 0.0, Stroke::new(1.0_f32, cc));
                 }
                 if let Some(sh) = hit {
                     let at = render::pos(&m, sh.p);
                     render::draw_snap_marker(&painter, at, sh.kind);
                     painter.text(at + egui::vec2(12.0, 14.0), egui::Align2::LEFT_TOP, sh.kind.label(), FontId::proportional(12.0), Color32::from_rgb(255, 230, 120));
                 }
-                // input dinamico: prompt, distanza e angolo vicino al cursore
-                if !self.eng.is_idle() {
-                    let mut t = self.eng.st.prompt.text.trim_end_matches(':').to_string();
-                    if let Some(b) = self.eng.st.prompt.base {
+                // input dinamico (F12): prompt, distanza e angolo, e quello che si sta scrivendo, vicino al cursore
+                if self.eng.st.modes.dyn_input && self.grip.is_none() {
+                    let pr = self.eng.st.doc.header.luprec.clamp(0, 8) as usize;
+                    let mut t = if self.eng.is_idle() {
+                        let u = self.eng.st.ucs.to_ucs(eff);
+                        format!("{:.pr$}, {:.pr$}", u.x, u.y)
+                    } else {
+                        self.eng.st.prompt.text.trim_end_matches(':').to_string()
+                    };
+                    if let (false, Some(b)) = (self.eng.is_idle(), self.eng.st.prompt.base) {
                         let d = eff - b;
-                        t = format!("{t}\n{:.4} < {:.1}°", d.len(), geom::deg(geom::norm_ang(d.angle())));
+                        t = format!("{t}\n{:.pr$} < {:.1}°", d.len(), geom::deg(geom::norm_ang(d.angle())));
+                    }
+                    if !self.cmd_input.is_empty() {
+                        t = if self.eng.is_idle() { format!("{}|", self.cmd_input) } else { format!("{t}\n> {}|", self.cmd_input) };
                     }
                     let gal = painter.layout_no_wrap(t, FontId::proportional(12.0), Color32::from_gray(20));
                     let tp = h + egui::vec2(18.0, 18.0);
@@ -1308,13 +2979,25 @@ impl App {
                 }
             }
 
+            if tiled {
+                ui.painter().rect_stroke(rect.expand(1.0), 0.0, Stroke::new(2.0_f32, Color32::from_rgb(70, 140, 235)));
+                // fuori dalla finestra corrente i clic non arrivano al comando (tranne la fine di una finestra di selezione)
+                if swallow || (hover.is_some_and(|h| !rect.contains(h)) && self.box_start.is_none()) {
+                    return;
+                }
+            }
+
             // clic
-            let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), p, picktol);
+            let (lwt, model) = (self.eng.st.modes.lwt, self.space() == Space::Model);
+            let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, &near_in(&self.dcache, &self.eng.st.doc, lwt, model, p, picktol), p, picktol);
             if resp.clicked_by(PointerButton::Primary) {
                 if let Some((gid, gi)) = self.grip.take() {
                     if let Some(e) = self.eng.st.doc.get(gid).cloned() {
                         self.eng.st.checkpoint("Modifica con i grip");
-                        self.eng.st.doc.get_mut(gid).unwrap().geom = gbcad_core::grips::move_grip(&e.geom, gi, eff);
+                        let before = self.eng.constrained_snapshot();
+                        let ng = self.eng.st.doc.move_grip(&e.geom, gi, eff);
+                        self.eng.st.doc.get_mut(gid).unwrap().geom = ng;
+                        self.eng.resolve_constraints(before);
                     }
                 } else {
                     match want {
@@ -1373,7 +3056,7 @@ impl App {
                     None => self.exit_mspace(),
                 }
             } else if resp.double_clicked_by(PointerButton::Primary) && want == Want::Idle {
-                if let Some(id) = gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), raw, picktol) {
+                if let Some(id) = gbcad_core::snap::pick(&self.eng.st.doc, &self.near(raw, picktol), raw, picktol) {
                     self.box_start = None;
                     let is_text = matches!(self.eng.st.doc.get(id).map(|e| &e.geom), Some(Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. }));
                     self.eng.st.sel = vec![id];
@@ -1401,10 +3084,83 @@ impl App {
                 if self.grip.is_some() {
                     self.grip = None;
                 } else {
-                    self.eng.enter();
+                    use crate::prefs::RcAct;
+                    let a = if !self.eng.is_idle() { self.prefs.rc_cmd } else if self.eng.st.sel.is_empty() { self.prefs.rc_none } else { self.prefs.rc_sel };
+                    match a {
+                        RcAct::Menu => self.rc_menu = hover,
+                        RcAct::Last | RcAct::Enter => self.eng.enter(),
+                        RcAct::Props => self.show_props = true,
+                        RcAct::Esc => {
+                            self.box_start = None;
+                            self.eng.cancel();
+                        }
+                        RcAct::Nothing => {}
+                    }
                 }
             }
         });
+    }
+
+    /// Menu di scelta rapida del tasto destro, come in AutoCAD.
+    fn rc_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some(at) = self.rc_menu else { return };
+        let mut go: Option<&str> = None;
+        let mut close = false;
+        let idle = self.eng.is_idle();
+        let has_sel = !self.eng.st.sel.is_empty();
+        let last = self.eng.last_cmd;
+        let area = egui::Area::new(egui::Id::new("rc_menu")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(190.0);
+                let mut b = |ui: &mut egui::Ui, l: &str, c: &'static str| {
+                    if ui.button(l).clicked() {
+                        go = Some(c);
+                    }
+                };
+                if !idle {
+                    b(ui, "Invio", "__enter");
+                    b(ui, "Annulla", "__esc");
+                    ui.separator();
+                } else if let Some(l) = last {
+                    let lab = format!("Ripeti {}", alias::COMMANDS.iter().find(|c| c.0 == l).map(|c| c.2[0]).unwrap_or(l));
+                    b(ui, &lab, l);
+                    ui.separator();
+                }
+                if idle && has_sel {
+                    for (l, c) in [("Cancella", "erase"), ("Sposta", "move"), ("Copia selezione", "copy"), ("Scala", "scale"), ("Ruota", "rotate"), ("Specchio", "mirror")] {
+                        b(ui, l, c);
+                    }
+                    let pl = self.eng.st.sel.iter().filter_map(|i| self.eng.st.doc.get(*i)).any(|e| matches!(e.geom, Geom::Polyline { .. }));
+                    if pl {
+                        b(ui, "Modifica polilinea", "pedit");
+                    }
+                    ui.separator();
+                    b(ui, "Deseleziona tutto", "__desel");
+                    b(ui, "Proprietà", "properties");
+                    ui.separator();
+                }
+                b(ui, "Annulla ultima azione", "undo");
+                b(ui, "Zoom estensioni", "zoomext");
+                b(ui, "Selezione rapida…", "qselect");
+                ui.separator();
+                b(ui, "Opzioni…", "options");
+            });
+        });
+        if area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if let Some(c) = go {
+            close = true;
+            match c {
+                "__enter" => self.eng.enter(),
+                "__esc" => self.eng.cancel(),
+                "__desel" => self.eng.st.sel.clear(),
+                c => self.eng.run(c),
+            }
+        }
+        if close {
+            self.rc_menu = None;
+        }
     }
 
     fn finish_box(&mut self, a: P2, b: P2, crossing: bool) {
@@ -1441,17 +3197,25 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.bench_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm = Some(Pending::Quit);
         }
         self.keys(ctx);
         self.menu(ctx);
-        self.toolbar(ctx);
+        if !self.clean && self.bars.ribbon_visible() {
+            self.toolbar(ctx);
+        }
         self.status_bar(ctx);
         self.tabs(ctx);
         self.command_line(ctx);
-        if self.show_layers || self.show_props {
+        if !self.clean {
+            if let Some(c) = self.bars.show(ctx, &mut self.eng) {
+                self.ribbon_go(&c);
+            }
+        }
+        if (self.show_layers || self.show_props) && !self.clean {
             egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     if self.show_props {
@@ -1469,6 +3233,7 @@ impl eframe::App for App {
         if let Some(dlg) = &mut self.plot_dlg {
             if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
                 let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
+                self.plot_tables = Some((dlg.tables.clone(), dlg.table));
                 self.plot_dlg = None;
                 if ok {
                     let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
@@ -1483,7 +3248,38 @@ impl eframe::App for App {
                 }
             }
         }
+        if let Some(dlg) = &mut self.pdf_dlg {
+            match dlg.show(ctx) {
+                Some(true) => {
+                    let (path, page, q) = (dlg.path.clone(), dlg.page, dlg.quality);
+                    let res = crate::pdfunder::info(&path, Some(page)).and_then(|(_, w, _)| crate::pdfunder::render(&path, page, q).map(|png| (png, w)));
+                    match res.and_then(|(png, w)| image::image_dimensions(&png).map(|d| (png, w, d)).map_err(|e| e.to_string())) {
+                        Ok((png, w, (pw, ph))) => {
+                            self.pdf_dlg = None;
+                            let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                            self.eng.st.msg(format!("PDF «{name}», pagina {page}: {:.1} x {:.1} mm. Indicare il punto di inserimento (angolo in basso a sinistra).", w, w * ph as f64 / pw.max(1) as f64));
+                            self.eng.attach_pdf(&png.to_string_lossy(), pw, ph, w);
+                        }
+                        Err(e) => dlg.err = Some(format!("Pagina non disegnata: {e}")),
+                    }
+                }
+                Some(false) => self.pdf_dlg = None,
+                None => {}
+            }
+        }
+        self.qat_window(ctx);
+        self.patterns_window(ctx);
+        self.spell_window(ctx);
+        self.options_window(ctx);
+        self.rc_menu_ui(ctx);
+        if self.eng.st.modes != self.saved_modes {
+            self.save_prefs();
+        }
+        self.alias_window(ctx);
+        self.bars.editor_window(ctx, &mut self.eng);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
+        crate::blockpanels::manager_window(ctx, &mut self.blk_mgr, &mut self.eng);
+        crate::blockpanels::library_window(ctx, &mut self.blk_lib, &mut self.eng);
         panels::textstyle_window(ctx, &mut self.show_textstyle, &mut self.ts_sel, &mut self.eng);
         if let Some(p) = panels::lisp_console(ctx, &mut self.show_lisp, &mut self.lisp_buf, &mut self.eng) {
             if p {
@@ -1571,6 +3367,52 @@ impl eframe::App for App {
         if t != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.last_title = t;
+        }
+    }
+}
+
+/// Le entità dello spazio corrente vicine a `q`: dalla cache se è aggiornata, altrimenti tutte.
+fn near_in<'a>(dc: &crate::display::Cache, doc: &'a Document, lwt: bool, model: bool, q: P2, tol: f64) -> std::borrow::Cow<'a, [Entity]> {
+    let st = render::Style { paper_white: false, lwt };
+    if model && dc.key() == crate::display::key_of(doc, &st) {
+        std::borrow::Cow::Owned(dc.near(doc.ents(), &BBox::from_pts(q, q), tol))
+    } else {
+        std::borrow::Cow::Borrowed(doc.ents())
+    }
+}
+
+/// Anteprima di un motivo di tratteggio nel quadrato `sq` (in pixel, scala fissa come nella tavolozza).
+#[derive(Default)]
+struct SpellUi {
+    wh: Where,
+    sel: Vec<EntityId>,
+    ts: Vec<gbcad_cmd::spellchk::Target>,
+    cur: gbcad_cmd::spellchk::Cursor,
+    hit: Option<gbcad_cmd::spellchk::Hit>,
+    sugg: Vec<String>,
+    change: String,
+    started: bool,
+    changed: usize,
+    status: Option<String>,
+}
+
+use gbcad_cmd::spellchk::Where;
+
+fn draw_pattern_preview(p: &egui::Painter, sq: Rect, name: &str, def: &str) {
+    let col = Color32::from_gray(225);
+    if name.eq_ignore_ascii_case("SOLID") {
+        p.rect_filled(sq.shrink(6.0), 0.0, col);
+        return;
+    }
+    let poly = vec![vec![P2::new(sq.min.x as f64, sq.min.y as f64), P2::new(sq.max.x as f64, sq.min.y as f64), P2::new(sq.max.x as f64, sq.max.y as f64), P2::new(sq.min.x as f64, sq.max.y as f64)]];
+    // la scala si adatta perché il motivo si veda: circa 6 ripetizioni nel quadrato
+    let base = gbcad_core::hatch::parse_pat(def, 1.0, 0.0);
+    let period = base.iter().map(|l| l.offset.len().max(l.dashes.iter().map(|d| d.abs()).sum::<f64>())).fold(0.0, f64::max).max(0.5);
+    let k = (80.0 / 6.0 / period).clamp(0.2, 8.0);
+    let lines = gbcad_core::hatch::transform_lines(&gbcad_core::hatch::parse_pat(def, k, 0.0), &Affine::translate(P2::new(sq.min.x as f64, sq.min.y as f64)));
+    if let Some(segs) = gbcad_core::hatch::hatch_segments(&poly, &lines, 0.8, 4000) {
+        for (a, b) in segs {
+            p.line_segment([egui::pos2(a.x as f32, a.y as f32), egui::pos2(b.x as f32, b.y as f32)], Stroke::new(1.0_f32, col));
         }
     }
 }

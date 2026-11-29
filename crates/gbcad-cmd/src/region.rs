@@ -9,9 +9,10 @@ use crate::{Command, Flow, Input, State, Want};
 pub fn make(name: &str) -> Option<Box<dyn Command>> {
     Some(match name {
         "region" => Box::new(RegionCmd),
-        "union" => Box::new(BoolCmd { op: BoolOp::Union, first: None }),
-        "subtract" => Box::new(BoolCmd { op: BoolOp::Subtract, first: None }),
-        "intersect" => Box::new(BoolCmd { op: BoolOp::Intersect, first: None }),
+        "union" => Box::new(BoolCmd { op: BoolOp::Union, first: None, xor: false }),
+        "subtract" => Box::new(BoolCmd { op: BoolOp::Subtract, first: None, xor: false }),
+        "intersect" => Box::new(BoolCmd { op: BoolOp::Intersect, first: None, xor: false }),
+        "xor" => Box::new(BoolCmd { op: BoolOp::Union, first: None, xor: true }),
         _ => return None,
     })
 }
@@ -114,6 +115,8 @@ struct BoolCmd {
     op: BoolOp,
     /// SOTTRAI: le regioni da cui sottrarre
     first: Option<Vec<EntityId>>,
+    /// ESCLUSIONE (XOR): le parti che non sono in comune
+    xor: bool,
 }
 
 fn regions_of(st: &State, ids: &[EntityId]) -> Vec<(EntityId, Vec<Vec<Vertex>>)> {
@@ -128,6 +131,9 @@ fn regions_of(st: &State, ids: &[EntityId]) -> Vec<(EntityId, Vec<Vec<Vertex>>)>
 
 impl BoolCmd {
     fn label(&self) -> &'static str {
+        if self.xor {
+            return "Esclusione";
+        }
         match self.op {
             BoolOp::Union => "Unione",
             BoolOp::Subtract => "Sottrai",
@@ -135,6 +141,28 @@ impl BoolCmd {
         }
     }
     fn apply(&self, st: &mut State, a: Vec<EntityId>, b: Vec<EntityId>) {
+        // i solidi 3D con le booleane BSP, le regioni con quelle piane
+        let has_solid = a.iter().chain(b.iter()).any(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Solid3d { .. })));
+        let (a, b) = if has_solid {
+            if self.xor {
+                st.msg("ESCLUSIONE vale solo per le regioni: i solidi sono stati ignorati.");
+            } else {
+                let op = match self.op {
+                    BoolOp::Union => gbcad_core::solid::Op::Union,
+                    BoolOp::Subtract => gbcad_core::solid::Op::Subtract,
+                    BoolOp::Intersect => gbcad_core::solid::Op::Intersect,
+                };
+                crate::solid3d::solid_boolean(st, &a, &b, op, self.label());
+            }
+            let keep = |v: Vec<EntityId>, st: &State| -> Vec<EntityId> { v.into_iter().filter(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Region { .. }))).collect() };
+            let (a, b) = (keep(a, st), keep(b, st));
+            if a.len() + b.len() == 0 {
+                return;
+            }
+            (a, b)
+        } else {
+            (a, b)
+        };
         let ra = regions_of(st, &a);
         let rb = regions_of(st, &b);
         let skipped = a.len() + b.len() - ra.len() - rb.len();
@@ -152,7 +180,15 @@ impl BoolCmd {
         let tol = tol_of(st);
         let la: Vec<Vec<Vec<Vertex>>> = ra.iter().map(|r| r.1.clone()).collect();
         let lb: Vec<Vec<Vec<Vertex>>> = rb.iter().map(|r| r.1.clone()).collect();
-        let loops = boolean::boolean(&la, &lb, self.op, tol);
+        let loops = if self.xor {
+            // la prima regione contro le altre: (A - B) più (B - A), che non si toccano
+            let (a1, b1): (Vec<_>, Vec<_>) = (vec![la[0].clone()], la[1..].iter().chain(lb.iter()).cloned().collect());
+            let mut l = boolean::boolean(&a1, &b1, BoolOp::Subtract, tol);
+            l.extend(boolean::boolean(&b1, &a1, BoolOp::Subtract, tol));
+            l
+        } else {
+            boolean::boolean(&la, &lb, self.op, tol)
+        };
         let first = ra.first().map(|r| r.0).unwrap_or_else(|| rb[0].0);
         let props = st.doc.get(first).map(|e| e.props.clone()).unwrap_or_default();
         let all: Vec<EntityId> = ra.iter().chain(rb.iter()).map(|r| r.0).collect();
@@ -170,6 +206,9 @@ impl BoolCmd {
 
 impl Command for BoolCmd {
     fn name(&self) -> &'static str {
+        if self.xor {
+            return "xor";
+        }
         match self.op {
             BoolOp::Union => "union",
             BoolOp::Subtract => "subtract",

@@ -472,6 +472,8 @@ pub fn explode(doc: &Document, e: &Entity) -> Option<Vec<Entity>> {
             Some(v)
         }
         Geom::Dim { .. } => Some(doc.dim_parts(&e.geom).into_iter().map(mk).collect()),
+        Geom::Leader { .. } | Geom::Table { .. } => Some(crate::annot::parts(&e.geom).into_iter().map(mk).collect()),
+        Geom::Wipeout { pts, .. } => Some(vec![mk(Geom::Polyline { verts: pts.iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect(), closed: true, width: 0.0 })]),
         Geom::Region { loops } => Some(
             loops
                 .iter()
@@ -699,9 +701,11 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
             Geom::Dim { kind, p1: mv(*p1), p2: mv(*p2), dim_pt: mv(*dim_pt), text: text.clone(), height: *height, style: style.clone() }
         }
         Geom::Region { loops } => Geom::Region { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect() },
-        Geom::Hatch { loops, pattern, scale, angle, solid, lines } => {
-            Geom::Hatch { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect(), pattern: pattern.clone(), scale: *scale, angle: *angle, solid: *solid, lines: lines.clone() }
+        Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => {
+            Geom::Hatch { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect(), pattern: pattern.clone(), scale: *scale, angle: *angle, solid: *solid, lines: lines.clone(), grad: grad.clone() }
         }
+        Geom::Leader { pts, text, height, style, arrow, legs } => Geom::Leader { pts: pts.iter().map(|p| mv(*p)).collect(), text: text.clone(), height: *height, style: style.clone(), arrow: *arrow, legs: legs.iter().map(|l| l.iter().map(|p| mv(*p)).collect()).collect() },
+        Geom::Wipeout { pts, frame } => Geom::Wipeout { pts: pts.iter().map(|p| mv(*p)).collect(), frame: *frame },
         Geom::Circle { c, .. } | Geom::Ellipse { c, .. } | Geom::Viewport { c, .. } => {
             if bb.contains(*c) {
                 g.transformed(&Affine::translate(d))
@@ -709,7 +713,24 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
                 g.clone()
             }
         }
-        Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } | Geom::Point { p } => {
+        Geom::Solid3d { mesh } => {
+            // si sposta tutto il solido solo se è dentro la finestra
+            let (a, b) = mesh.bbox();
+            if bb.contains(p2(a[0], a[1])) && bb.contains(p2(b[0], b[1])) {
+                g.transformed(&Affine::translate(d))
+            } else {
+                g.clone()
+            }
+        }
+        Geom::Surface { name, pts, tris } => Geom::Surface {
+            name: name.clone(),
+            pts: pts.iter().map(|q| {
+                let r = mv(p2(q[0], q[1]));
+                [r.x, r.y, q[2]]
+            }).collect(),
+            tris: tris.clone(),
+        },
+        Geom::Text { p, .. } | Geom::MText { p, .. } | Geom::Insert { p, .. } | Geom::Point { p, .. } | Geom::AttDef { p, .. } | Geom::Image { p, .. } | Geom::Table { p, .. } => {
             if bb.contains(*p) {
                 g.transformed(&Affine::translate(d))
             } else {

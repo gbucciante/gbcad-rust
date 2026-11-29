@@ -12,6 +12,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "id" => Box::new(IdCmd),
         "layercl" => Box::new(LayerCl { op: None }),
         "zoom" => Box::new(ZoomCmd { a: None }),
+        "vscurrent" => Box::new(VsCmd),
+        "vports" => Box::new(VportsCmd { n: 0 }),
         "color" | "linetype" | "ltscale" | "lweight" => Box::new(PropCmd { which: name_static(name) }),
         "laycur" | "layoff" | "layfrz" | "layiso" | "laymcur" => Box::new(LayPick { which: name_static(name) }),
         _ => {
@@ -26,6 +28,115 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
 
 fn name_static(n: &str) -> &'static str {
     crate::alias::COMMANDS.iter().find(|c| c.0 == n).map(|c| c.0).unwrap_or("")
+}
+
+/* --------- stile di visualizzazione --------- */
+
+struct VsCmd;
+
+impl Command for VsCmd {
+    fn name(&self) -> &'static str {
+        "vscurrent"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        st.ask(Want::Value, "Immettere un'opzione");
+        st.kw(&[("F", "Filo di ferro"), ("O", "Ombreggiato"), ("P", "Pianta")]);
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match inp {
+            Input::Keyword(k) => {
+                st.panel_request = Some(match k.as_str() {
+                    "F" => "vs_wire",
+                    "O" => "vs_shade",
+                    _ => "plan",
+                });
+                Flow::Done
+            }
+            Input::Enter => Flow::Done,
+            _ => Flow::Continue,
+        }
+    }
+}
+
+/* --------- finestre affiancate nello spazio modello (FINESTRE / -VPORTS) --------- */
+
+struct VportsCmd {
+    n: u8,
+}
+
+impl VportsCmd {
+    fn apply(st: &mut State, kind: &str) -> Flow {
+        let d = &mut st.doc;
+        // la vista della finestra corrente passa a tutte le nuove finestre
+        let cur = d.tiles.get(d.tile_active).filter(|t| t.h > 0.0).map(|t| (t.c, t.h));
+        let mut tiles = if kind == "1" { vec![Tile { ll: P2::ZERO, ur: P2::new(1.0, 1.0), c: P2::ZERO, h: 0.0 }] } else { tile_layout(kind) };
+        if let Some((c, h)) = cur {
+            for t in &mut tiles {
+                t.c = c;
+                t.h = h * (t.ur.y - t.ll.y);
+            }
+        }
+        if kind == "1" && cur.is_none() {
+            tiles.clear();
+        }
+        d.tiles = tiles;
+        d.tile_active = 0;
+        let n = d.tiles.len().max(1);
+        st.msg(if n == 1 { "Vista unica ripristinata.".to_string() } else { format!("Area del modello divisa in {n} finestre: clic in una finestra per renderla corrente.") });
+        Flow::Done
+    }
+}
+
+impl Command for VportsCmd {
+    fn name(&self) -> &'static str {
+        "vports"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        if st.doc.space != Space::Model {
+            st.msg("Nei layout le finestre si creano con MVISTA.");
+            return Flow::Done;
+        }
+        st.ask(Want::Value, "Immettere un'opzione <3>");
+        st.kw(&[("SI", "SIngola"), ("2", "2"), ("3", "3"), ("4", "4")]);
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        let k = match inp {
+            Input::Keyword(k) => k,
+            Input::Value(v) if (2.0..=4.0).contains(&v) => format!("{}", v as i32),
+            Input::Enter => match self.n {
+                0 => "3".into(),
+                2 => "V".into(),
+                _ => "D".into(),
+            },
+            _ => return Flow::Continue,
+        };
+        match (self.n, k.as_str()) {
+            (0, "SI") => Self::apply(st, "1"),
+            (0, "4") => Self::apply(st, "4"),
+            (0, "2") => {
+                self.n = 2;
+                st.ask(Want::Value, "Immettere una configurazione <Verticale>");
+                st.kw(&[("O", "Orizzontale"), ("V", "Verticale")]);
+                Flow::Continue
+            }
+            (0, _) => {
+                self.n = 3;
+                st.ask(Want::Value, "Immettere una configurazione <Destra>");
+                st.kw(&[("O", "Orizzontale"), ("V", "Verticale"), ("SP", "SoPra"), ("ST", "SoTto"), ("SI", "SInistra"), ("D", "Destra")]);
+                Flow::Continue
+            }
+            (2, "O") => Self::apply(st, "2H"),
+            (2, _) => Self::apply(st, "2V"),
+            (_, "O") => Self::apply(st, "3H"),
+            (_, "V") => Self::apply(st, "3V"),
+            (_, "SP") => Self::apply(st, "3A"),
+            (_, "ST") => Self::apply(st, "3B"),
+            (_, "SI") => Self::apply(st, "3S"),
+            _ => Self::apply(st, "3D"),
+        }
+    }
 }
 
 /* --------- comandi istantanei --------- */
@@ -49,6 +160,7 @@ impl Command for Instant {
         match self.which {
             "layer" => st.panel_request = Some("layers"),
             "osnap" => st.panel_request = Some("osnap"),
+            "options" => st.panel_request = Some("options"),
             "help" => st.panel_request = Some("help"),
             "properties" => st.panel_request = Some("props"),
             "mspace" => st.panel_request = Some("mspace"),
@@ -56,6 +168,9 @@ impl Command for Instant {
             "dimstyle" => st.panel_request = Some("dimstyle"),
             "style" => st.panel_request = Some("textstyle"),
             "vlide" => st.panel_request = Some("lisp"),
+            "3dorbit" => st.panel_request = Some("orbit"),
+            "plan" => st.panel_request = Some("plan"),
+            "persp" => st.panel_request = Some("persp"),
             "zoomext" => st.view_request = Some(ViewRequest::Extents),
             "pan" => st.msg("Pan: trascinare con la rotella premuta (o tasto centrale)."),
             "regen" => st.msg("Rigenerazione del modello."),

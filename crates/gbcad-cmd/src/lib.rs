@@ -7,12 +7,27 @@
 
 pub mod alias;
 mod annot;
-mod draw;
+pub mod cadplus;
+pub mod spellchk;
+mod solidplus;
+mod annotate;
+mod civil;
+mod gc;
+mod xref;
+pub mod draw;
+mod form;
+mod tools;
+mod textools;
+pub mod blocks;
+pub mod terrain;
+pub mod files;
+pub mod uicmds;
 mod lisp;
 mod lispdxf;
 mod misc;
 mod modify;
 mod region;
+pub mod solid3d;
 mod ucs;
 pub mod parse;
 
@@ -96,6 +111,24 @@ pub enum FileRequest {
     Plot(Option<&'static str>),
     /// APPLOAD: scegliere un file .lsp da caricare
     AppLoad,
+    /// IMPORTASTL: scegliere un file STL
+    StlImport,
+    /// IMPORTAPUNTI: scegliere un file di punti (testo/CSV)
+    ImportPoints,
+    /// IMMAGINE: scegliere un file raster
+    ImageAttach,
+    /// XRIF: scegliere un disegno DXF da collegare
+    XrefAttach,
+    /// XRIF Ricarica
+    XrefReload,
+    /// salvare il testo di `State::export_text` (CSV, rapporti)
+    ExportText,
+    /// scegliere un file di testo da leggere per il comando in `State::text_target`
+    TextFile,
+    /// DIMIM: scegliere un file .dim e passarlo a `files::dim_import`
+    DimImport,
+    /// INSERISCIPDF: scegliere un PDF, la pagina, e passare l'immagine a `Engine::attach_pdf`
+    PdfAttach,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,11 +144,13 @@ pub struct Modes {
     pub snap: bool,
     pub snap_spacing: f64,
     pub lwt: bool,
+    /// input dinamico (F12): richiesta e valori vicino al cursore
+    pub dyn_input: bool,
 }
 
 impl Default for Modes {
     fn default() -> Self {
-        Modes { ortho: false, polar: true, polar_inc: 45.0, osnap: true, snap_modes: SnapModes::default(), grid: true, grid_spacing: 10.0, snap: false, snap_spacing: 10.0, lwt: false }
+        Modes { ortho: false, polar: true, polar_inc: 45.0, osnap: true, snap_modes: SnapModes::default(), grid: true, grid_spacing: 10.0, snap: false, snap_spacing: 10.0, lwt: false, dyn_input: true }
     }
 }
 
@@ -134,15 +169,30 @@ pub struct Vars {
     pub array_dx: f64,
     pub array_n: usize,
     pub insert_name: String,
+    /// scala e rotazione (gradi) proposte da INSERISCI
+    pub insert_scale: f64,
+    pub insert_rot: f64,
     /// HPNAME, HPSCALE, HPANG
     pub hatch_pattern: String,
     pub hatch_scale: f64,
     pub hatch_angle: f64,
+    /// ELEV: quota dei nuovi punti quando non si digita la Z
+    pub elev: f64,
+    /// barre dei vincoli visibili
+    pub show_constraints: bool,
+    /// PICKSTYLE: un clic su un membro seleziona tutto il gruppo
+    pub group_sel: bool,
+    /// impostazioni di SFUMATURA
+    pub grad: Gradient,
+    /// lunghezza d'arco della nuvola di revisione (0 = automatica)
+    pub revcloud_arc: f64,
+    /// WIPEOUTFRAME
+    pub wipeout_frame: bool,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0 }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), insert_scale: 1.0, insert_rot: 0.0, hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
     }
 }
 
@@ -198,6 +248,24 @@ pub struct State {
     /// UCS corrente e quelli precedenti (UCS P).
     pub ucs: Ucs,
     pub ucs_prev: Vec<Ucs>,
+    /// Z digitata con il punto corrente ("x,y,z"), se c'era.
+    pub typed_z: Option<f64>,
+    /// (nome di file proposto, contenuto) per FileRequest::ExportText
+    pub export_text: Option<(String, String)>,
+    /// come export_text, per i file non di testo (FileRequest::ExportText salva questo se c'è)
+    pub export_bin: Option<(String, Vec<u8>)>,
+    /// finestra di layout attiva (MSPAZIO), impostata dall'interfaccia
+    pub active_vp: Option<EntityId>,
+    /// comando da avviare subito dopo quello corrente (sotto-opzioni che proseguono in un altro comando)
+    pub chain: Option<&'static str>,
+    /// (comando, argomenti) in attesa del file di testo chiesto con FileRequest::TextFile
+    pub text_target: Option<(&'static str, Vec<String>)>,
+    /// MODELLO/LAYOUT: spazio da aprire (lo fa l'interfaccia, che tiene le viste)
+    pub space_request: Option<Space>,
+    /// direzione acquisita per lo snap Parallelo
+    pub par_dir: std::cell::Cell<Option<P2>>,
+    /// alias personali (come acad.pgp): ALIAS → comando o alias
+    pub user_aliases: Vec<(String, String)>,
 }
 
 impl State {
@@ -216,6 +284,8 @@ impl State {
     /// Da chiamare prima di ogni modifica al documento (per ANNULLA).
     pub fn checkpoint(&mut self, label: &str) {
         self.history.push(label, &self.doc);
+        // dopo un punto di ripristino il documento cambia: il disegno in cache va rifatto
+        self.doc.touch();
         self.modified = true;
     }
     pub fn add(&mut self, g: Geom) -> EntityId {
@@ -289,6 +359,15 @@ impl Engine {
                 alert: None,
                 ucs: Ucs::default(),
                 ucs_prev: Vec::new(),
+                typed_z: None,
+                export_text: None,
+                export_bin: None,
+                active_vp: None,
+                chain: None,
+                text_target: None,
+                space_request: None,
+                par_dir: std::cell::Cell::new(None),
+                user_aliases: Vec::new(),
             },
             active: None,
             last_cmd: None,
@@ -329,6 +408,13 @@ impl Engine {
 
     /// Avvia un comando per nome interno o alias.
     pub fn run(&mut self, typed: &str) {
+        // gli alias personali valgono prima di quelli del programma
+        let up = typed.trim().trim_start_matches('_').to_uppercase();
+        if let Some((_, to)) = self.st.user_aliases.iter().find(|(a, _)| *a == up).cloned() {
+            if !to.eq_ignore_ascii_case(&up) {
+                return self.run(&to);
+            }
+        }
         if alias::lookup(typed).is_none() && self.lisp_has_command(typed) {
             self.cancel_quiet();
             self.lisp_run_command(typed);
@@ -344,8 +430,17 @@ impl Engine {
             return;
         };
         self.cancel_quiet();
+        if self.st.doc.bedit.is_some() && blocks::NOT_IN_EDITOR.contains(&name) {
+            let n = self.st.doc.bedit.as_ref().map(|b| b.name.clone()).unwrap_or_default();
+            self.st.msg(format!("Editor del blocco «{n}» aperto: {} si fa nel disegno. Salva con SALVABLOCCO, chiudi con CHIUDIBLOCCO e ridai il comando.", typed.trim().to_uppercase()));
+            return;
+        }
+        if self.st.doc.bedit.is_none() && blocks::ONLY_IN_EDITOR.contains(&name) {
+            self.st.msg("Questo comando vale dentro l'editor di blocchi: aprilo con EDITABLOCCO (BE) e scegli il blocco da modificare.");
+            return;
+        }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| region::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -359,10 +454,20 @@ impl Engine {
         }
     }
 
+    pub(crate) fn finish_pub(&mut self) {
+        self.finish();
+    }
+    pub(crate) fn set_active(&mut self, c: Box<dyn Command>) {
+        self.active = Some(c);
+    }
+
     fn finish(&mut self) {
         self.active = None;
         self.st.prompt = Prompt::idle();
         self.st.snap_override = None;
+        if let Some(next) = self.st.chain.take() {
+            self.run(next);
+        }
     }
 
     fn cancel_quiet(&mut self) {
@@ -391,16 +496,46 @@ impl Engine {
             Input::Point(p) => Some(p),
             _ => None,
         };
+        let before = self.constrained_snapshot();
         let flow = cmd.input(&mut self.st, inp);
+        self.resolve_constraints(before);
         if let Some(p) = pt {
             self.st.last_point = Some(p);
         }
+        self.st.typed_z = None;
         match flow {
             Flow::Done => self.finish(),
             Flow::Continue => self.active = Some(cmd),
         }
         self.st.snap_override = None;
         self.lisp_after_input();
+    }
+
+    /// Geometria attuale degli oggetti vincolati (per capire dopo chi è stato modificato).
+    pub fn constrained_snapshot(&self) -> Vec<(EntityId, Geom)> {
+        let d = &self.st.doc;
+        if d.constraints.is_empty() {
+            return vec![];
+        }
+        let mut ids: Vec<EntityId> = d.constraints.iter().flat_map(|c| c.refs().map(|r| r.ent).collect::<Vec<_>>()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter().filter_map(|id| d.get(id).map(|e| (id, e.geom.clone()))).collect()
+    }
+
+    /// Dopo una modifica: gli oggetti vincolati cambiati guidano, gli altri si adattano.
+    pub fn resolve_constraints(&mut self, before: Vec<(EntityId, Geom)>) {
+        if before.is_empty() {
+            return;
+        }
+        let drivers: Vec<EntityId> = before.iter().filter(|(id, g)| self.st.doc.get(*id).is_none_or(|e| &e.geom != g)).map(|(id, _)| *id).collect();
+        if drivers.is_empty() {
+            return;
+        }
+        let bad = gbcad_core::constraint::solve(&mut self.st.doc, &drivers);
+        if bad > 0 {
+            self.st.msg(format!("{bad} vincoli non soddisfatti dopo la modifica."));
+        }
     }
 
     /// Invio (o barra spaziatrice) con la riga di comando vuota.
@@ -466,7 +601,10 @@ impl Engine {
                 let u = self.st.ucs;
                 let dir_pt = u.to_ucs(self.constrained(self.st.cursor));
                 match parse::parse_point(t, self.st.last_point.map(|p| u.to_ucs(p)), self.st.prompt.base.map(|p| u.to_ucs(p)), dir_pt) {
-                    Some(p) => self.feed(Input::Point(u.to_world(p))),
+                    Some(p) => {
+                        self.st.typed_z = parse::typed_z(t);
+                        self.feed(Input::Point(u.to_world(p)))
+                    }
                     None => self.st.msg("Punto non valido. Esempi: 10,20  @5,0  @10<45  oppure una distanza."),
                 }
             }
@@ -523,6 +661,10 @@ impl Engine {
 
     /// Il punto effettivo per un punto del cursore: snap ad oggetto (se attivo) altrimenti vincoli.
     pub fn effective_point(&self, raw: P2, aperture: f64) -> (P2, Option<SnapHit>) {
+        self.effective_point_among(raw, aperture, self.st.doc.ents())
+    }
+    /// Come `effective_point`, cercando lo snap solo fra `ents` (gli oggetti vicini al cursore).
+    pub fn effective_point_among(&self, raw: P2, aperture: f64, ents: &[Entity]) -> (P2, Option<SnapHit>) {
         if matches!(self.want(), Want::Point | Want::Value) {
             let modes = match self.st.snap_override {
                 Some(k) => Some(SnapModes::only(k)),
@@ -530,9 +672,20 @@ impl Engine {
                 None => None,
             };
             if let Some(m) = modes {
-                let ents = self.st.doc.ents();
-                if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, self.st.prompt.base.or(self.st.last_point)) {
+                let from = self.st.prompt.base.or(self.st.last_point);
+                if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, from) {
                     return (h.p, Some(h));
+                }
+                // Parallelo: la direzione si prende passando sopra a una linea, poi vale lontano da lei
+                if m.par {
+                    if let Some(d) = snap::segment_dir_near(&self.st.doc, ents, raw, aperture) {
+                        self.st.par_dir.set(Some(d));
+                    }
+                    if let (Some(f), Some(d)) = (from, self.st.par_dir.get()) {
+                        if let Some(h) = snap::parallel_snap(f, d, raw, aperture) {
+                            return (h.p, Some(h));
+                        }
+                    }
                 }
             }
         }
@@ -557,7 +710,18 @@ impl Engine {
     }
 
     pub fn add_to_selection(&mut self, ids: &[EntityId]) {
-        for id in ids {
+        // con la selezione a gruppi un membro porta con sé tutto il suo gruppo
+        let mut ids: Vec<EntityId> = ids.to_vec();
+        if self.st.vars.group_sel && !self.st.doc.groups.is_empty() && self.want() != Want::Entity {
+            let mut extra = Vec::new();
+            for g in &self.st.doc.groups {
+                if g.ids.iter().any(|i| ids.contains(i)) {
+                    extra.extend(g.ids.iter().copied().filter(|i| self.st.doc.get(*i).is_some()));
+                }
+            }
+            ids.extend(extra);
+        }
+        for id in &ids {
             if !self.st.sel.contains(id) {
                 self.st.sel.push(*id);
             }
@@ -607,3 +771,5 @@ impl Engine {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_cadplus;

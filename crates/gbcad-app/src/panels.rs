@@ -124,6 +124,7 @@ pub fn layers(ui: &mut egui::Ui, eng: &mut Engine) {
     if changed {
         let renames: Vec<(String, String)> = if layers.len() == old.len() { old.iter().zip(layers.iter()).filter(|(a, b)| a.name != b.name && !b.name.trim().is_empty()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect() } else { vec![] };
         eng.st.checkpoint("Livelli");
+        eng.st.doc.touch();
         for (a, b) in &renames {
             for e in eng.st.doc.model.iter_mut().chain(eng.st.doc.layouts.iter_mut().flat_map(|l| l.entities.iter_mut())).chain(eng.st.doc.blocks.values_mut().flat_map(|b| b.entities.iter_mut())) {
                 if e.props.layer == *a {
@@ -268,7 +269,7 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
                     let mut pat = pattern.clone();
                     egui::ComboBox::from_id_salt("hpat").selected_text(&pat).show_ui(ui, |ui| {
                         for n in gbcad_core::hatch::pattern_names() {
-                            ui.selectable_value(&mut pat, n.to_string(), n);
+                            ui.selectable_value(&mut pat, n.clone(), n);
                         }
                     });
                     ui.end_row();
@@ -284,6 +285,21 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
                     ui.label("Area");
                     ui.label(format!("{:.4}", gbcad_core::hatch::hatch_area(loops)));
                     ui.end_row();
+                }
+                Geom::Solid3d { mesh } => {
+                    let (a, b) = mesh.bbox();
+                    for (l, v) in [
+                        ("Volume", format!("{:.4}", mesh.volume())),
+                        ("Area superficie", format!("{:.4}", mesh.area())),
+                        ("Quota minima Z", format!("{:.4}", a[2])),
+                        ("Quota massima Z", format!("{:.4}", b[2])),
+                        ("Facce", format!("{}", mesh.faces.len())),
+                        ("Chiuso", if mesh.is_closed() { "Sì".to_string() } else { "No".to_string() }),
+                    ] {
+                        ui.label(l);
+                        ui.label(v);
+                        ui.end_row();
+                    }
                 }
                 Geom::Region { loops } => {
                     ui.label("Area");
@@ -543,6 +559,7 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
         return;
     }
     let mut keep = true;
+    let mut cmd: Option<&str> = None;
     egui::Window::new("Gestore stili di quota").open(&mut keep).resizable(false).default_width(560.0).show(ctx, |ui| {
         let doc = &mut eng.st.doc;
         if sel.is_empty() || doc.dim_style_mut(sel).is_none() {
@@ -581,6 +598,15 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
                     doc.dim_styles.push(gbcad_core::dim::DimStyle { name: name.clone(), ..base });
                     *sel = name;
                 }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Importa .dim…").on_hover_text("Stili di quota da un file .dim di AutoCAD (DIMIM)").clicked() {
+                        cmd = Some("dimim");
+                    }
+                    if ui.button("Esporta .dim…").on_hover_text("Salva gli stili in un file .dim (DIMEX)").clicked() {
+                        cmd = Some("dimex");
+                    }
+                });
             });
             ui.separator();
             let text_styles: Vec<String> = doc.text_styles.iter().map(|t| t.name.clone()).collect();
@@ -663,6 +689,9 @@ pub fn dimstyle_window(ctx: &egui::Context, open: &mut bool, sel: &mut String, e
     });
     if !keep {
         *open = false;
+    }
+    if let Some(c) = cmd {
+        eng.run(c);
     }
 }
 

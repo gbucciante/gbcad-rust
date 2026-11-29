@@ -18,7 +18,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "point" => Box::new(PointCmd),
         "text" => Box::new(TextCmd::default()),
         "mtext" => Box::new(MTextCmd::default()),
-        "textedit" => Box::new(TextEditCmd { id: None }),
+        "textedit" => Box::new(TextEditCmd { id: None, cell: None }),
         "dimlinear" => Box::new(DimCmd { aligned: false, pts: vec![] }),
         "dimaligned" => Box::new(DimCmd { aligned: true, pts: vec![] }),
         "dimradius" => Box::new(DimRadCmd { diameter: false, circ: None }),
@@ -612,6 +612,24 @@ impl Command for EllipseCmd {
 #[derive(Default)]
 struct SplineCmd {
     pts: Vec<P2>,
+    /// metodo CV: i punti sono vertici di controllo invece che punti di passaggio
+    cv: bool,
+    asking_method: bool,
+}
+
+impl SplineCmd {
+    fn geom(&self, pts: Vec<P2>, closed: bool) -> Geom {
+        if self.cv {
+            let (ctrl, knots) = crate::cadplus::cv_spline(&pts, closed);
+            Geom::Spline { degree: 3, ctrl, knots, fit: vec![], closed }
+        } else {
+            Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: pts, closed }
+        }
+    }
+    fn ask_first(&self, st: &mut State) {
+        st.ask_pt(if self.cv { "Specificare primo vertice di controllo o [Metodo]:" } else { "Specificare primo punto o [Metodo]:" }, None);
+        st.kw(&[("M", "Metodo")]);
+    }
 }
 
 impl Command for SplineCmd {
@@ -619,15 +637,32 @@ impl Command for SplineCmd {
         "spline"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        st.ask_pt("Specificare primo punto:", None);
+        self.ask_first(st);
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        if self.asking_method {
+            match inp {
+                Input::Keyword(k) if k == "CV" => self.cv = true,
+                Input::Keyword(k) if k == "AD" => self.cv = false,
+                Input::Enter => {}
+                _ => return Flow::Continue,
+            }
+            self.asking_method = false;
+            self.ask_first(st);
+            return Flow::Continue;
+        }
         match inp {
+            Input::Keyword(k) if k == "M" && self.pts.is_empty() => {
+                self.asking_method = true;
+                st.ask(Want::Value, &format!("Immettere metodo di creazione spline [Adatta/CV] <{}>:", if self.cv { "CV" } else { "Adatta" }));
+                st.kw(&[("AD", "Adatta"), ("CV", "CV")]);
+                Flow::Continue
+            }
             Input::Point(p) => {
                 self.pts.push(p);
                 st.last_point = Some(p);
-                st.ask_pt("Specificare punto successivo:", Some(p));
+                st.ask_pt(if self.cv { "Specificare vertice successivo:" } else { "Specificare punto successivo:" }, Some(p));
                 if self.pts.len() >= 3 {
                     st.kw(&[("C", "Chiudi"), ("A", "Annulla")]);
                 } else {
@@ -641,13 +676,15 @@ impl Command for SplineCmd {
             }
             Input::Keyword(k) if k == "C" => {
                 st.checkpoint("Spline");
-                st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: true });
+                let g = self.geom(self.pts.clone(), true);
+                st.add(g);
                 Flow::Done
             }
             Input::Enter => {
                 if self.pts.len() >= 2 {
                     st.checkpoint("Spline");
-                    st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: false });
+                    let g = self.geom(self.pts.clone(), false);
+                    st.add(g);
                 }
                 Flow::Done
             }
@@ -655,12 +692,18 @@ impl Command for SplineCmd {
         }
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
-        if self.pts.is_empty() {
+        if self.pts.is_empty() || self.asking_method {
             return vec![];
         }
         let mut f = self.pts.clone();
         f.push(c);
-        vec![Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: f, closed: false }]
+        if self.cv {
+            // anche il poligono di controllo, come in AutoCAD
+            let verts = f.iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect();
+            vec![self.geom(f, false), Geom::Polyline { verts, closed: false, width: 0.0 }]
+        } else {
+            vec![self.geom(f, false)]
+        }
     }
 }
 
@@ -680,7 +723,8 @@ impl Command for PointCmd {
         match inp {
             Input::Point(p) => {
                 st.checkpoint("Punto");
-                st.add(Geom::Point { p });
+                let z = st.typed_z.unwrap_or(st.vars.elev);
+                st.add(Geom::Point { p, z });
                 st.last_point = Some(p);
                 Flow::Continue
             }
@@ -1137,8 +1181,8 @@ impl Command for BlockCmd {
                     e.id = i as u64 + 1;
                 }
                 st.doc.remove(&ids);
-                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents });
-                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0 });
+                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents, xref: None, dynamic: None });
+                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None });
                 st.vars.insert_name = self.name.clone();
                 st.msg(format!("Blocco {} creato con {} oggetti.", self.name, ids.len()));
                 return Flow::Done;
@@ -1158,6 +1202,10 @@ struct InsertCmd {
     name: String,
     p: P2,
     scale: f64,
+    rot: f64,
+    /// attributi da chiedere: (etichetta, richiesta, predefinito) e valori dati
+    pending: Vec<(String, String, String)>,
+    attrs: Vec<(String, String)>,
 }
 
 impl Command for InsertCmd {
@@ -1192,8 +1240,8 @@ impl Command for InsertCmd {
             (1, Input::Point(p)) => {
                 self.p = p;
                 self.step = 2;
-                self.scale = 1.0;
-                st.ask(Want::Value, "Fattore di scala <1>:");
+                self.scale = if st.vars.insert_scale.abs() > 1e-12 { st.vars.insert_scale } else { 1.0 };
+                st.ask(Want::Value, &format!("Fattore di scala <{}>:", fmt(self.scale)));
             }
             (2, Input::Value(v)) if v.abs() > 1e-12 => {
                 self.scale = v;
@@ -1202,7 +1250,9 @@ impl Command for InsertCmd {
             (2, Input::Enter) => self.ask_rot(st),
             (3, Input::Value(v)) => return self.commit(st, rad(v)),
             (3, Input::Point(q)) => return self.commit(st, self.p.angle_to(q)),
-            (3, Input::Enter) => return self.commit(st, 0.0),
+            (3, Input::Enter) => return self.commit(st, rad(st.vars.insert_rot)),
+            (4, Input::Text(t)) => return self.next_attr(st, Some(t)),
+            (4, Input::Enter) => return self.next_attr(st, None),
             (_, Input::Enter) => return Flow::Done,
             _ => {}
         }
@@ -1210,9 +1260,9 @@ impl Command for InsertCmd {
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
         if self.step == 1 {
-            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0 }]
+            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }]
         } else if self.step == 3 {
-            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c) }]
+            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c), attrs: vec![], dynv: None }]
         } else {
             vec![]
         }
@@ -1227,12 +1277,43 @@ impl InsertCmd {
     }
     fn ask_rot(&mut self, st: &mut State) {
         self.step = 3;
-        st.ask(Want::Value, "Angolo di rotazione <0>:");
+        st.ask(Want::Value, &format!("Angolo di rotazione <{}>:", fmt(st.vars.insert_rot)));
         st.prompt.base = Some(self.p);
     }
     fn commit(&mut self, st: &mut State, rot: f64) -> Flow {
+        self.rot = rot;
+        // come AutoCAD (ATTREQ=1): si chiedono i valori degli attributi sulla riga di comando
+        self.pending = st.doc.blocks.get(&self.name).map(|b| b.entities.iter().filter_map(|e| match &e.geom {
+            Geom::AttDef { tag, prompt, value, .. } => Some((tag.clone(), if prompt.is_empty() { tag.clone() } else { prompt.clone() }, value.clone())),
+            _ => None,
+        }).collect()).unwrap_or_default();
+        self.pending.reverse();
+        if self.pending.is_empty() {
+            return self.finish(st);
+        }
+        st.msg("Immettere i valori degli attributi");
+        self.step = 4;
+        self.ask_attr(st);
+        Flow::Continue
+    }
+    fn ask_attr(&self, st: &mut State) {
+        if let Some((_, pr, def)) = self.pending.last() {
+            st.ask(Want::Text, &format!("{pr} <{def}>:"));
+        }
+    }
+    fn next_attr(&mut self, st: &mut State, v: Option<String>) -> Flow {
+        if let Some((tag, _, def)) = self.pending.pop() {
+            self.attrs.push((tag, v.unwrap_or(def)));
+        }
+        if self.pending.is_empty() {
+            return self.finish(st);
+        }
+        self.ask_attr(st);
+        Flow::Continue
+    }
+    fn finish(&mut self, st: &mut State) -> Flow {
         st.checkpoint("Inserisci");
-        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot });
+        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.rot, attrs: std::mem::take(&mut self.attrs), dynv: None });
         Flow::Done
     }
 }
@@ -1289,6 +1370,8 @@ impl Command for MviewCmd {
 /// o il testo sostitutivo di una quota.
 struct TextEditCmd {
     id: Option<EntityId>,
+    /// cella di una tabella (indice riga per riga)
+    cell: Option<usize>,
 }
 
 impl Command for TextEditCmd {
@@ -1305,10 +1388,19 @@ impl Command for TextEditCmd {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match inp {
-            Input::Pick(id, _) if self.id.is_none() => {
+            Input::Pick(id, at) if self.id.is_none() => {
+                if let Some(g @ Geom::Table { cols, cells, .. }) = st.doc.get(id).map(|e| &e.geom) {
+                    let (r, c) = gbcad_core::annot::table_cell_at(g, at).unwrap_or((0, 0));
+                    let k = r * cols.len() + c;
+                    self.cell = Some(k);
+                    st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
+                    self.id = Some(id);
+                    st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
+                    return Flow::Continue;
+                }
                 let cur = match st.doc.get(id).map(|e| &e.geom) {
                     Some(Geom::Text { value, .. }) => Some(value.clone()),
-                    Some(Geom::MText { value, .. }) => Some(value.replace("\\P", "\n")),
+                    Some(Geom::MText { value, .. }) | Some(Geom::Leader { text: value, .. }) => Some(value.replace("\\P", "\n")),
                     Some(Geom::Dim { text, .. }) => Some(if text.is_empty() { "<>".to_string() } else { text.clone() }),
                     _ => None,
                 };
@@ -1327,7 +1419,12 @@ impl Command for TextEditCmd {
                 if let Some(e) = st.doc.get_mut(self.id.unwrap()) {
                     match &mut e.geom {
                         Geom::Text { value, .. } => *value = t.replace('\n', " "),
-                        Geom::MText { value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
+                        Geom::MText { value, .. } | Geom::Leader { text: value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
+                        Geom::Table { cells, .. } => {
+                            if let Some(c) = self.cell.and_then(|k| cells.get_mut(k)) {
+                                *c = t.trim_end_matches('\n').replace('\n', " ");
+                            }
+                        }
                         Geom::Dim { text, .. } => *text = if t.trim() == "<>" { String::new() } else { t.trim().to_string() },
                         _ => {}
                     }

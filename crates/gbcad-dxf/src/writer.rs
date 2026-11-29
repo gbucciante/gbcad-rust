@@ -27,9 +27,12 @@ impl W {
         self.p(code, t);
     }
     fn pt(&mut self, code: i32, p: P2) {
+        self.ptz(code, p, 0.0);
+    }
+    fn ptz(&mut self, code: i32, p: P2, z: f64) {
         self.f(code, p.x);
         self.f(code + 10, p.y);
-        self.f(code + 20, 0.0);
+        self.f(code + 20, z);
     }
     fn common(&mut self, kind: &str, e: &Props, paper: bool) {
         self.p(0, kind);
@@ -59,6 +62,8 @@ fn layer_name(s: &str) -> String {
 /// Scrive il documento in DXF R12. Spline ed ellissi diventano polilinee, le quote e i testi
 /// multilinea vengono esplosi (R12 non li conosce come li conosce AutoCAD 2000+).
 pub fn write_dxf_r12(doc: &Document) -> String {
+    let prepared = crate::for_export(doc);
+    let doc = &prepared;
     let mut w = W { s: String::with_capacity(1 << 16) };
     let bb = doc.extents(Space::Model);
     let (mn, mx) = if bb.is_empty() { (P2::ZERO, P2::new(420.0, 297.0)) } else { (bb.min, bb.max) };
@@ -144,9 +149,12 @@ pub fn write_dxf_r12(doc: &Document) -> String {
         w.p(0, "BLOCK");
         w.p(8, "0");
         w.p(2, &b.name);
-        w.p(70, if b.name.starts_with('*') { 1 } else { 0 });
+        w.p(70, if b.name.starts_with('*') { 1 } else if b.xref.is_some() { 4 } else { 0 });
         w.pt(10, b.base);
         w.p(3, &b.name);
+        if let Some(x) = &b.xref {
+            w.p(1, x);
+        }
         for e in &b.entities {
             write_entity(&mut w, doc, e, false);
         }
@@ -175,38 +183,43 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
     match &e.geom {
         Geom::Line { a, b } => {
             w.common("LINE", pr, paper);
-            w.pt(10, *a);
-            w.pt(11, *b);
+            w.ptz(10, *a, pr.z_at(0));
+            w.ptz(11, *b, pr.z_at(1));
         }
         Geom::Circle { c, r } => {
             w.common("CIRCLE", pr, paper);
-            w.pt(10, *c);
+            w.ptz(10, *c, pr.elev);
             w.f(40, *r);
         }
         Geom::Arc { c, r, a0, a1 } => {
             w.common("ARC", pr, paper);
-            w.pt(10, *c);
+            w.ptz(10, *c, pr.elev);
             w.f(40, *r);
             w.f(50, deg(geom::norm_ang(*a0)));
             w.f(51, deg(geom::norm_ang(*a1)));
         }
-        Geom::Point { p } => {
+        Geom::Point { p, z } => {
             w.common("POINT", pr, paper);
-            w.pt(10, *p);
+            w.f(10, p.x);
+            w.f(20, p.y);
+            w.f(30, *z);
         }
         Geom::Polyline { verts, closed, width } => {
             w.common("POLYLINE", pr, paper);
             w.p(66, 1);
-            w.pt(10, P2::ZERO);
-            w.p(70, if *closed { 1 } else { 0 });
+            let d3 = pr.is_3d();
+            w.ptz(10, P2::ZERO, if d3 { 0.0 } else { pr.z_at(0) });
+            w.p(70, if *closed { 1 } else { 0 } | if d3 { 8 } else { 0 });
             if *width > 0.0 {
                 w.f(40, *width);
                 w.f(41, *width);
             }
-            for v in verts {
+            for (i, v) in verts.iter().enumerate() {
                 w.common("VERTEX", pr, paper);
-                w.pt(10, v.p);
-                if v.bulge != 0.0 {
+                w.ptz(10, v.p, if d3 { pr.z_at(i) } else { 0.0 });
+                if d3 {
+                    w.p(70, 32);
+                } else if v.bulge != 0.0 {
                     w.f(42, v.bulge);
                 }
             }
@@ -220,7 +233,7 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
         }
         Geom::Text { p, align_pt, height, rot, value, h, v, width_factor, .. } => {
             w.common("TEXT", pr, paper);
-            w.pt(10, *p);
+            w.ptz(10, *p, pr.elev);
             w.f(40, *height);
             w.p(1, encode_dxf_text(value));
             if rot.abs() > 1e-12 {
@@ -246,15 +259,27 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 w.p(73, vj);
             }
         }
-        Geom::MText { .. } | Geom::Dim { .. } | Geom::Hatch { .. } | Geom::Region { .. } => {
+        Geom::MText { .. } | Geom::Dim { .. } | Geom::Hatch { .. } | Geom::Region { .. } | Geom::Leader { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {
             if let Some(parts) = modify::explode(doc, e) {
                 for s in parts {
                     write_entity(w, doc, &s, paper);
                 }
             }
         }
-        Geom::Insert { name, p, sx, sy, rot } => {
+        Geom::Insert { dynv: Some(_), .. } => {
+            // blocco dinamico: in R12 l'istanza si scrive esplosa
+            if let Some(parts) = modify::explode(doc, e) {
+                for s in parts {
+                    write_entity(w, doc, &s, paper);
+                }
+            }
+        }
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
+            let atts = doc.insert_attribs(&e.geom);
             w.common("INSERT", pr, paper);
+            if !atts.is_empty() {
+                w.p(66, 1);
+            }
             w.p(2, name);
             w.pt(10, *p);
             if (*sx - 1.0).abs() > 1e-12 {
@@ -265,6 +290,76 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
             }
             if rot.abs() > 1e-12 {
                 w.f(50, deg(*rot));
+            }
+            if !atts.is_empty() {
+                for (tag, t) in &atts {
+                    let Geom::Text { p, height, rot, value, .. } = t else { continue };
+                    w.common("ATTRIB", pr, paper);
+                    w.pt(10, *p);
+                    w.f(40, *height);
+                    w.p(1, encode_dxf_text(value));
+                    w.p(2, tag);
+                    w.p(70, 0);
+                    if rot.abs() > 1e-12 {
+                        w.f(50, deg(*rot));
+                    }
+                }
+                w.common("SEQEND", pr, paper);
+            }
+        }
+        Geom::AttDef { p, height, rot, tag, prompt, value, .. } => {
+            w.common("ATTDEF", pr, paper);
+            w.pt(10, *p);
+            w.f(40, *height);
+            w.p(1, encode_dxf_text(value));
+            w.p(3, prompt);
+            w.p(2, tag);
+            w.p(70, 0);
+            if rot.abs() > 1e-12 {
+                w.f(50, deg(*rot));
+            }
+        }
+        Geom::Solid3d { mesh } => {
+            let faces = mesh.polyface();
+            w.common("POLYLINE", pr, paper);
+            w.p(66, 1);
+            w.ptz(10, P2::ZERO, 0.0);
+            w.p(70, 64);
+            w.p(71, mesh.pts.len());
+            w.p(72, faces.len());
+            for q in &mesh.pts {
+                w.common("VERTEX", pr, paper);
+                w.f(10, q[0]);
+                w.f(20, q[1]);
+                w.f(30, q[2]);
+                w.p(70, 192);
+            }
+            for f in &faces {
+                w.common("VERTEX", pr, paper);
+                w.ptz(10, P2::ZERO, 0.0);
+                w.p(70, 128);
+                for (k, i) in f.iter().enumerate() {
+                    if *i != 0 {
+                        w.p(71 + k as i32, *i);
+                    }
+                }
+            }
+            w.common("SEQEND", pr, paper);
+        }
+        Geom::Surface { pts, tris, .. } => {
+            for t in tris {
+                w.common("3DFACE", pr, paper);
+                for (k, i) in [t[0], t[1], t[2], t[2]].into_iter().enumerate() {
+                    let c = pts[i as usize];
+                    w.f(10 + k as i32, c[0]);
+                    w.f(20 + k as i32, c[1]);
+                    w.f(30 + k as i32, c[2]);
+                }
+            }
+        }
+        Geom::Image { .. } => {
+            if let Some(fr) = tess::image_frame(&e.geom) {
+                write_entity(w, doc, &Entity { id: 0, props: pr.clone(), geom: Geom::polyline(&fr[..4], true) }, paper);
             }
         }
         Geom::Solid { pts } => {

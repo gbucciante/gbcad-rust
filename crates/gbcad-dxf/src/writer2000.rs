@@ -44,6 +44,11 @@ impl W {
         self.pt2(code, p);
         self.f(code + 20, 0.0);
     }
+    /// Punto con la sua quota.
+    fn ptz(&mut self, code: i32, p: P2, z: f64) {
+        self.pt2(code, p);
+        self.f(code + 20, z);
+    }
     fn text(&mut self, code: i32, s: &str) {
         self.p(code, encode_dxf_text(s));
     }
@@ -81,6 +86,9 @@ struct DimBlock {
     name: String,
     rec: String,
     parts: Vec<Geom>,
+    /// Blocchi dinamici: le entità dell'istanza (con le loro proprietà) e il punto base.
+    ents: Vec<Entity>,
+    base: P2,
 }
 
 struct Ctx<'a> {
@@ -90,6 +98,10 @@ struct Ctx<'a> {
     arrow_rec: HashMap<&'static str, String>,
     dim_blocks: HashMap<usize, DimBlock>,
     block_rec: HashMap<String, String>,
+    /// percorso dell'immagine → handle del suo IMAGEDEF
+    image_defs: HashMap<String, String>,
+    /// (reattore, immagine, IMAGEDEF) di ogni IMAGE scritta
+    image_reactors: std::cell::RefCell<Vec<(String, String, String)>>,
 }
 
 fn key(e: &Entity) -> usize {
@@ -98,6 +110,8 @@ fn key(e: &Entity) -> usize {
 
 /// Scrive il documento in DXF 2000 (AC1015).
 pub fn write_dxf_2000(doc: &Document) -> String {
+    let prepared = crate::for_export(doc);
+    let doc = &prepared;
     let mut w = W { s: String::with_capacity(1 << 18), next: 0x20 };
     // handle fissi
     let t_vport = "8".to_string();
@@ -159,19 +173,52 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         all.extend(b.entities.iter());
     }
     for e in all {
-        if let Geom::Dim { .. } = e.geom {
+        if let Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. } = e.geom {
+            let is_dim = matches!(e.geom, Geom::Dim { .. });
             let name = loop {
-                let n = format!("*D{dn}");
+                let n = format!("*{}{dn}", if is_dim { "D" } else { "U" });
                 dn += 1;
                 if !used.contains(&n) {
                     used.insert(n.clone());
                     break n;
                 }
             };
-            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts: doc.dim_parts(&e.geom) });
+            let parts = if is_dim { doc.dim_parts(&e.geom) } else { gbcad_core::annot::parts(&e.geom) };
+            dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts, ents: vec![], base: P2::ZERO });
+        }
+        // istanze di blocchi dinamici: come AutoCAD, un blocco anonimo con la forma dell'istanza
+        if let Geom::Insert { name: bn, dynv: Some(i), .. } = &e.geom {
+            if let Some(b) = doc.blocks.get(bn) {
+                if let Some(d) = &b.dynamic {
+                    let name = loop {
+                        let n = format!("*U{dn}");
+                        dn += 1;
+                        if !used.contains(&n) {
+                            used.insert(n.clone());
+                            break n;
+                        }
+                    };
+                    dim_blocks.insert(key(e), DimBlock { name, rec: w.h(), parts: vec![], ents: d.apply(&b.entities, i), base: b.base });
+                }
+            }
         }
     }
-    let ctx = Ctx { doc, layer_ph: ph_normal.clone(), style_h, arrow_rec, dim_blocks, block_rec };
+    // immagini raster: un IMAGEDEF per file, nel dizionario ACAD_IMAGE_DICT
+    let mut image_defs: HashMap<String, String> = HashMap::new();
+    {
+        let mut paths: BTreeSet<String> = BTreeSet::new();
+        let all = doc.model.iter().chain(doc.layouts.iter().flat_map(|l| l.entities.iter())).chain(doc.blocks.values().flat_map(|b| b.entities.iter()));
+        for e in all {
+            if let Geom::Image { path, .. } = &e.geom {
+                paths.insert(path.clone());
+            }
+        }
+        for p in paths {
+            image_defs.insert(p, w.h());
+        }
+    }
+    let (d_images, raster_vars) = if image_defs.is_empty() { (String::new(), String::new()) } else { (w.h(), w.h()) };
+    let ctx = Ctx { doc, layer_ph: ph_normal.clone(), style_h, arrow_rec, dim_blocks, block_rec, image_defs, image_reactors: Default::default() };
 
     let mut body = W { s: String::with_capacity(1 << 18), next: w.next };
 
@@ -186,6 +233,18 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         body.p(90, 0);
         body.p(280, 0);
         body.p(281, 0);
+    }
+    if !ctx.image_defs.is_empty() {
+        // le classi delle immagini raster, come le scrive AutoCAD
+        for (a, b, flags, ent) in [("IMAGE", "AcDbRasterImage", 127, 1), ("IMAGEDEF", "AcDbRasterImageDef", 0, 0), ("IMAGEDEF_REACTOR", "AcDbRasterImageDefReactor", 1, 0), ("RASTERVARIABLES", "AcDbRasterVariables", 0, 0)] {
+            body.p(0, "CLASS");
+            body.p(1, a);
+            body.p(2, b);
+            body.p(3, "ISM");
+            body.p(90, flags);
+            body.p(280, 0);
+            body.p(281, ent);
+        }
     }
     body.p(0, "ENDSEC");
 
@@ -207,32 +266,41 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         b.p(100, "AcDbSymbolTableRecord");
         b.p(100, sub);
     };
-    // VPORT
-    table(&mut body, "VPORT", &t_vport, 1);
-    let vh = body.h();
-    rec(&mut body, "VPORT", &vh, &t_vport, "AcDbViewportTableRecord");
+    // VPORT: una *Active per ogni finestra affiancata del modello, la corrente per prima
     let bb = doc.extents(Space::Model);
     let (vc, vhgt) = if bb.is_empty() { (p2(210.0, 148.5), 297.0) } else { (bb.center(), bb.height().max(bb.width() / 1.6).max(1.0) * 1.1) };
-    body.p(2, "*Active");
-    body.p(70, 0);
-    body.pt2(10, P2::ZERO);
-    body.pt2(11, p2(1.0, 1.0));
-    body.pt2(12, vc);
-    body.pt2(13, P2::ZERO);
-    body.pt2(14, p2(10.0, 10.0));
-    body.pt2(15, p2(10.0, 10.0));
-    body.pt(16, P2::ZERO);
-    body.f(36, 1.0);
-    body.pt(17, P2::ZERO);
-    body.f(40, vhgt);
-    body.f(41, 1.6);
-    body.f(42, 50.0);
-    body.f(43, 0.0);
-    body.f(44, 0.0);
-    body.f(50, 0.0);
-    body.f(51, 0.0);
-    for (c, v) in [(71, 0), (72, 1000), (73, 1), (74, 3), (75, 0), (76, 0), (77, 0), (78, 0), (281, 0), (65, 1)] {
-        body.p(c, v);
+    let tiles: Vec<Tile> = if doc.tiles.len() > 1 {
+        let a = doc.tile_active.min(doc.tiles.len() - 1);
+        std::iter::once(doc.tiles[a]).chain(doc.tiles.iter().enumerate().filter(|(i, _)| *i != a).map(|(_, t)| *t)).collect()
+    } else {
+        vec![Tile { ll: P2::ZERO, ur: p2(1.0, 1.0), c: vc, h: vhgt }]
+    };
+    table(&mut body, "VPORT", &t_vport, tiles.len());
+    for t in &tiles {
+        let vh = body.h();
+        rec(&mut body, "VPORT", &vh, &t_vport, "AcDbViewportTableRecord");
+        let (c, h) = if t.h > 0.0 { (t.c, t.h) } else { (vc, vhgt) };
+        body.p(2, "*Active");
+        body.p(70, 0);
+        body.pt2(10, t.ll);
+        body.pt2(11, t.ur);
+        body.pt2(12, c);
+        body.pt2(13, P2::ZERO);
+        body.pt2(14, p2(10.0, 10.0));
+        body.pt2(15, p2(10.0, 10.0));
+        body.pt(16, P2::ZERO);
+        body.f(36, 1.0);
+        body.pt(17, P2::ZERO);
+        body.f(40, h);
+        body.f(41, 1.6 * (t.ur.x - t.ll.x) / (t.ur.y - t.ll.y).max(1e-9));
+        body.f(42, 50.0);
+        body.f(43, 0.0);
+        body.f(44, 0.0);
+        body.f(50, 0.0);
+        body.f(51, 0.0);
+        for (c, v) in [(71, 0), (72, 1000), (73, 1), (74, 3), (75, 0), (76, 0), (77, 0), (78, 0), (281, 0), (65, 1)] {
+            body.p(c, v);
+        }
     }
     body.p(0, "ENDTAB");
 
@@ -317,10 +385,22 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 1);
+    table(&mut body, "APPID", &t_appid, 4);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD_ANNO");
+    body.p(70, 0);
+    let h = body.h();
+    rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+    body.p(2, "GBCAD_CON");
     body.p(70, 0);
     body.p(0, "ENDTAB");
 
@@ -372,7 +452,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     /* ---------- BLOCKS ---------- */
     body.p(0, "SECTION");
     body.p(2, "BLOCKS");
-    let begin = |b: &mut W, rec: &str, name: &str, base: P2, flags: i32, paper: bool| {
+    let begin = |b: &mut W, rec: &str, name: &str, base: P2, flags: i32, paper: bool, path: &str| {
         let h = b.h();
         b.p(0, "BLOCK");
         b.p(5, h);
@@ -387,7 +467,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         b.p(70, flags);
         b.pt(10, base);
         b.p(3, name);
-        b.p(1, "");
+        b.p(1, path);
     };
     let end = |b: &mut W, rec: &str, paper: bool| {
         let h = b.h();
@@ -401,10 +481,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         b.p(8, "0");
         b.p(100, "AcDbBlockEnd");
     };
-    begin(&mut body, &rec_model, "*Model_Space", P2::ZERO, 0, false);
+    begin(&mut body, &rec_model, "*Model_Space", P2::ZERO, 0, false, "");
     end(&mut body, &rec_model, false);
     for (i, (r, _)) in paper_recs.iter().enumerate() {
-        begin(&mut body, r, &paper_block_name(i), P2::ZERO, 0, true);
+        begin(&mut body, r, &paper_block_name(i), P2::ZERO, 0, true, "");
         if i > 0 {
             // i layout non attivi hanno le loro entità nel blocco
             if let Some(l) = doc.layouts.get(i) {
@@ -416,14 +496,22 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     for (name, h) in sorted(&ctx.block_rec) {
         let b = &doc.blocks[name];
         let anon = name.starts_with('*');
-        begin(&mut body, h, &sym_block(name), b.base, if anon { 1 } else { 0 }, false);
+        begin(&mut body, h, &sym_block(name), b.base, if anon { 1 } else if b.xref.is_some() { 4 } else { 0 }, false, b.xref.as_deref().unwrap_or(""));
+        if let Some(d) = &b.dynamic {
+            // blocco dinamico: i parametri nei dati estesi GBCAD della definizione
+            body.p(1001, "GBCAD");
+            body.p(1000, "DYN");
+            for t in gbcad_core::dynblock::encode_def(d) {
+                body.p(1000, t);
+            }
+        }
         for e in &b.entities {
             write_entity(&mut body, &ctx, e, h, false);
         }
         end(&mut body, h, false);
     }
     for (name, h) in sorted_static(&ctx.arrow_rec) {
-        begin(&mut body, h, name, P2::ZERO, 0, false);
+        begin(&mut body, h, name, P2::ZERO, 0, false, "");
         for g in arrow_block_geoms(ArrowKind::from_block(name)) {
             let e = Entity { id: 0, props: byblock_props(), geom: g };
             write_entity(&mut body, &ctx, &e, h, false);
@@ -431,7 +519,10 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         end(&mut body, h, false);
     }
     for d in &dbs {
-        begin(&mut body, &d.rec, &d.name, P2::ZERO, 1, false);
+        begin(&mut body, &d.rec, &d.name, d.base, 1, false, "");
+        for e in &d.ents {
+            write_entity(&mut body, &ctx, e, &d.rec, false);
+        }
         for g in &d.parts {
             let e = Entity { id: 0, props: byblock_props(), geom: g.clone() };
             write_entity(&mut body, &ctx, &e, &d.rec, false);
@@ -475,8 +566,69 @@ pub fn write_dxf_2000(doc: &Document) -> String {
             ("ACAD_MLINESTYLE".into(), d_mline.clone()),
             ("ACAD_PLOTSETTINGS".into(), d_plotset.clone()),
             ("ACAD_PLOTSTYLENAME".into(), d_pstyle.clone()),
-        ],
+        ]
+        .into_iter()
+        .chain((!d_images.is_empty()).then(|| ("ACAD_IMAGE_DICT".to_string(), d_images.clone())))
+        .chain((!raster_vars.is_empty()).then(|| ("ACAD_IMAGE_VARS".to_string(), raster_vars.clone())))
+        .collect::<Vec<_>>(),
     );
+    if !d_images.is_empty() {
+        // un nome per ogni file (il nome del file senza estensione, reso unico)
+        let mut names: Vec<(String, String)> = vec![];
+        let mut defs: Vec<(&String, &String)> = ctx.image_defs.iter().collect();
+        defs.sort();
+        for (path, h) in &defs {
+            let stem = std::path::Path::new(path.as_str()).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "immagine".into());
+            let mut n = sym(&stem);
+            let mut k = 1;
+            while names.iter().any(|x| x.0.eq_ignore_ascii_case(&n)) {
+                k += 1;
+                n = format!("{}_{k}", sym(&stem));
+            }
+            names.push((n, (*h).clone()));
+        }
+        dict(&mut body, &d_images, &d_root, &names);
+        let reactors = ctx.image_reactors.borrow();
+        for (path, h) in &defs {
+            body.p(0, "IMAGEDEF");
+            body.p(5, h.as_str());
+            body.p(102, "{ACAD_REACTORS");
+            body.p(330, &d_images);
+            for (r, _, d) in reactors.iter() {
+                if d == *h {
+                    body.p(330, r);
+                }
+            }
+            body.p(102, "}");
+            body.p(330, &d_images);
+            body.p(100, "AcDbRasterImageDef");
+            body.p(90, 0);
+            body.p(1, path.as_str());
+            let (pw, ph) = crate::imgsize::image_px(path).unwrap_or((1000, 1000));
+            body.f(10, pw as f64);
+            body.f(20, ph as f64);
+            body.f(11, 1.0);
+            body.f(21, 1.0);
+            body.p(280, 1);
+            body.p(281, 0);
+        }
+        for (r, img, _) in reactors.iter() {
+            body.p(0, "IMAGEDEF_REACTOR");
+            body.p(5, r);
+            body.p(330, img);
+            body.p(100, "AcDbRasterImageDefReactor");
+            body.p(90, 2);
+            body.p(330, img);
+        }
+        body.p(0, "RASTERVARIABLES");
+        body.p(5, &raster_vars);
+        body.p(330, &d_root);
+        body.p(100, "AcDbRasterVariables");
+        body.p(90, 0);
+        body.p(70, 0);
+        body.p(71, 1);
+        body.p(72, 0);
+    }
     dict(&mut body, &d_group, &d_root, &[]);
     let mut lays = vec![("Model".to_string(), lay_model.clone())];
     for (i, (_, l)) in paper_recs.iter().enumerate() {
@@ -549,6 +701,9 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     hd.f(40, doc.header.ltscale);
     var(&mut hd, "$TEXTSIZE");
     hd.f(40, doc.header.textsize);
+    // scala di annotazione: $CANNOSCALE non esiste nell'intestazione DXF, si usa una variabile utente
+    var(&mut hd, "$USERR5");
+    hd.f(40, doc.anno_scale);
     var(&mut hd, "$TEXTSTYLE");
     hd.p(7, sym(&doc.current_text_style));
     var(&mut hd, "$CLAYER");
@@ -573,7 +728,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     var(&mut hd, "$LUNITS");
     hd.p(70, 2);
     var(&mut hd, "$LUPREC");
-    hd.p(70, 4);
+    hd.p(70, doc.header.luprec);
     var(&mut hd, "$MEASUREMENT");
     hd.p(70, 1);
     var(&mut hd, "$INSUNITS");
@@ -627,7 +782,7 @@ fn sym_block(n: &str) -> String {
 }
 
 fn byblock_props() -> Props {
-    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0 }
+    Props { layer: "0".into(), color: Color::ByBlock, linetype: Some("ByBlock".into()), lineweight: LineWeight::ByBlock, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
 }
 
 /// Le frecce non piene, come blocchi di dimensione 1 (scalati da DIMASZ).
@@ -817,33 +972,92 @@ fn write_viewport(b: &mut W, e: &Entity, owner: &str, id: usize, status: i32) {
 }
 
 fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
+    write_entity_body(b, ctx, e, owner, paper);
+    // oggetti annotativi: un segno nei dati estesi (dopo l'ultimo codice dell'entità)
+    if e.props.annotative && matches!(e.geom, Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. } | Geom::Leader { .. } | Geom::Table { .. }) {
+        b.p(1001, "GBCAD_ANNO");
+        b.p(1070, 1);
+    }
+    // vincoli: l'oggetto porta il suo numero e i vincoli di cui è il primo riferimento
+    let cons = &ctx.doc.constraints;
+    if e.id != 0 && cons.iter().any(|c| c.refs().any(|r| r.ent == e.id)) && matches!(e.geom, Geom::Line { .. } | Geom::Polyline { .. } | Geom::Circle { .. } | Geom::Arc { .. } | Geom::Point { .. }) {
+        b.p(1001, "GBCAD_CON");
+        b.p(1071, e.id);
+        for c in cons.iter().filter(|c| c.a.ent == e.id) {
+            b.p(1002, "{");
+            b.p(1000, c.kind.key());
+            for r in [Some(c.a), c.b, c.c] {
+                match r {
+                    Some(r) => {
+                        b.p(1071, r.ent);
+                        b.p(1070, r.seg as i32);
+                        b.p(1070, r.vtx.map(|v| v as i32).unwrap_or(-1));
+                    }
+                    None => {
+                        b.p(1071, 0);
+                        b.p(1070, 0);
+                        b.p(1070, -1);
+                    }
+                }
+            }
+            if let Some(v) = c.value {
+                b.f(1040, v);
+            }
+            if !c.name.is_empty() {
+                b.p(1000, &c.name);
+            }
+            b.p(1002, "}");
+        }
+    }
+}
+
+fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
     let pr = &e.props;
     match &e.geom {
         Geom::Line { a, b: q } => {
             common(b, "LINE", pr, owner, paper);
             b.p(100, "AcDbLine");
-            b.pt(10, *a);
-            b.pt(11, *q);
+            b.ptz(10, *a, pr.z_at(0));
+            b.ptz(11, *q, pr.z_at(1));
         }
         Geom::Circle { c, r } => {
             common(b, "CIRCLE", pr, owner, paper);
             b.p(100, "AcDbCircle");
-            b.pt(10, *c);
+            b.ptz(10, *c, pr.elev);
             b.f(40, *r);
         }
         Geom::Arc { c, r, a0, a1 } => {
             common(b, "ARC", pr, owner, paper);
             b.p(100, "AcDbCircle");
-            b.pt(10, *c);
+            b.ptz(10, *c, pr.elev);
             b.f(40, *r);
             b.p(100, "AcDbArc");
             b.f(50, deg(norm_ang(*a0)));
             b.f(51, deg(norm_ang(*a1)));
         }
-        Geom::Point { p } => {
+        Geom::Point { p, z } => {
             common(b, "POINT", pr, owner, paper);
             b.p(100, "AcDbPoint");
-            b.pt(10, *p);
+            b.pt2(10, *p);
+            b.f(30, *z);
+        }
+        Geom::Polyline { verts, closed, .. } if pr.is_3d() => {
+            // quote diverse sui vertici: polilinea 3D, come le linee di rottura dei rilievi
+            common(b, "POLYLINE", pr, owner, paper);
+            let ph = b.next - 1;
+            b.p(100, "AcDb3dPolyline");
+            b.p(66, 1);
+            b.ptz(10, P2::ZERO, 0.0);
+            b.p(70, 8 | if *closed { 1 } else { 0 });
+            let owner_v = format!("{ph:X}");
+            for (i, v) in verts.iter().enumerate() {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbVertex");
+                b.p(100, "AcDb3dPolylineVertex");
+                b.ptz(10, v.p, pr.z_at(i));
+                b.p(70, 32);
+            }
+            common(b, "SEQEND", pr, &owner_v, paper);
         }
         Geom::Polyline { verts, closed, width } => {
             common(b, "LWPOLYLINE", pr, owner, paper);
@@ -852,6 +1066,10 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             b.p(70, if *closed { 1 } else { 0 } | 128);
             if *width > 0.0 {
                 b.f(43, *width);
+            }
+            let z = pr.z_at(0);
+            if z != 0.0 {
+                b.f(38, z);
             }
             for v in verts {
                 b.pt2(10, v.p);
@@ -888,7 +1106,7 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
         Geom::Text { p, align_pt, height, rot, value, style, h, v, width_factor } => {
             common(b, "TEXT", pr, owner, paper);
             b.p(100, "AcDbText");
-            b.pt(10, *p);
+            b.ptz(10, *p, pr.elev);
             b.f(40, *height);
             b.text(1, value);
             if rot.abs() > 1e-12 {
@@ -911,7 +1129,7 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             };
             if hj != 0 || vj != 0 {
                 b.p(72, hj);
-                b.pt(11, align_pt.unwrap_or(*p));
+                b.ptz(11, align_pt.unwrap_or(*p), pr.elev);
             }
             b.p(100, "AcDbText");
             if vj != 0 {
@@ -921,7 +1139,7 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
         Geom::MText { p, height, width, rot, value, style, attach } => {
             common(b, "MTEXT", pr, owner, paper);
             b.p(100, "AcDbMText");
-            b.pt(10, *p);
+            b.ptz(10, *p, pr.elev);
             b.f(40, *height);
             b.f(41, *width);
             b.p(71, *attach);
@@ -941,15 +1159,155 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             b.p(7, sym(style));
             b.pt(11, P2::polar(1.0, *rot));
         }
-        Geom::Insert { name, p, sx, sy, rot } => {
+        Geom::Insert { name, p, sx, sy, rot, .. } => {
+            let atts = ctx.doc.insert_attribs(&e.geom);
             common(b, "INSERT", pr, owner, paper);
             b.p(100, "AcDbBlockReference");
-            b.p(2, sym_block(name));
-            b.pt(10, *p);
+            if !atts.is_empty() {
+                b.p(66, 1);
+            }
+            match ctx.dim_blocks.get(&key(e)) {
+                Some(db) => b.p(2, &db.name),
+                None => b.p(2, sym_block(name)),
+            }
+            b.ptz(10, *p, pr.elev);
             b.f(41, *sx);
             b.f(42, *sy);
             b.f(43, 1.0);
             b.f(50, deg(norm_ang(*rot)));
+            if let Geom::Insert { dynv: Some(i), .. } = &e.geom {
+                b.p(1001, "GBCAD");
+                b.p(1000, "DYNI");
+                b.p(1000, i.encode());
+                b.p(1000, name);
+            }
+            if !atts.is_empty() {
+                for (tag, t) in &atts {
+                    let Geom::Text { p, height, rot, value, style, .. } = t else { continue };
+                    common(b, "ATTRIB", pr, owner, paper);
+                    b.p(100, "AcDbText");
+                    b.pt(10, *p);
+                    b.f(40, *height);
+                    b.text(1, value);
+                    b.f(50, deg(norm_ang(*rot)));
+                    b.p(7, sym(style));
+                    b.p(100, "AcDbAttribute");
+                    b.p(2, sym(tag));
+                    b.p(70, 0);
+                }
+                common(b, "SEQEND", pr, owner, paper);
+            }
+        }
+        Geom::AttDef { p, height, rot, tag, prompt, value, style } => {
+            common(b, "ATTDEF", pr, owner, paper);
+            b.p(100, "AcDbText");
+            b.pt(10, *p);
+            b.f(40, *height);
+            b.text(1, value);
+            b.f(50, deg(norm_ang(*rot)));
+            b.p(7, sym(style));
+            b.p(100, "AcDbAttributeDefinition");
+            b.text(3, prompt);
+            b.p(2, sym(tag));
+            b.p(70, 0);
+        }
+        Geom::Solid3d { mesh } => {
+            // mesh polifaccia: AutoCAD la apre come mesh e la converte in solido con CONVTOSOLID
+            let faces = mesh.polyface();
+            common(b, "POLYLINE", pr, owner, paper);
+            let ph = b.next - 1;
+            b.p(100, "AcDbPolyFaceMesh");
+            b.p(66, 1);
+            b.ptz(10, P2::ZERO, 0.0);
+            b.p(70, 64);
+            b.p(71, mesh.pts.len());
+            b.p(72, faces.len());
+            let owner_v = format!("{ph:X}");
+            for q in &mesh.pts {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbVertex");
+                b.p(100, "AcDbPolyFaceMeshVertex");
+                b.f(10, q[0]);
+                b.f(20, q[1]);
+                b.f(30, q[2]);
+                b.p(70, 192);
+            }
+            for f in &faces {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbFaceRecord");
+                b.ptz(10, P2::ZERO, 0.0);
+                b.p(70, 128);
+                for (k, i) in f.iter().enumerate() {
+                    if *i != 0 {
+                        b.p(71 + k as i32, *i);
+                    }
+                }
+            }
+            common(b, "SEQEND", pr, &owner_v, paper);
+        }
+        Geom::Surface { pts, tris, .. } => {
+            for t in tris {
+                common(b, "3DFACE", pr, owner, paper);
+                b.p(100, "AcDbFace");
+                let q = |i: u32| pts[i as usize];
+                for (k, i) in [t[0], t[1], t[2], t[2]].into_iter().enumerate() {
+                    let c = q(i);
+                    b.f(10 + k as i32, c[0]);
+                    b.f(20 + k as i32, c[1]);
+                    b.f(30 + k as i32, c[2]);
+                }
+            }
+        }
+        Geom::Image { path, p, w, h, rot } if ctx.image_defs.contains_key(path) => {
+            // immagine raster vera: IMAGE che rimanda al suo IMAGEDEF
+            let def = ctx.image_defs[path].clone();
+            let (pw, ph) = crate::imgsize::image_px(path).unwrap_or_else(|| (1000, ((1000.0 * h / w.max(1e-9)).round() as u32).max(1)));
+            common(b, "IMAGE", pr, owner, paper);
+            let hi = format!("{:X}", b.next - 1);
+            let react = b.h();
+            b.p(100, "AcDbRasterImage");
+            b.p(90, 0);
+            b.f(10, p.x);
+            b.f(20, p.y);
+            b.f(30, 0.0);
+            let u = P2::polar(w / pw as f64, *rot);
+            let v = P2::polar(h / ph as f64, rot + std::f64::consts::FRAC_PI_2);
+            b.f(11, u.x);
+            b.f(21, u.y);
+            b.f(31, 0.0);
+            b.f(12, v.x);
+            b.f(22, v.y);
+            b.f(32, 0.0);
+            b.p(13, pw);
+            b.p(23, ph);
+            b.p(340, &def);
+            b.p(70, 3);
+            b.p(280, 0);
+            b.p(281, 50);
+            b.p(282, 50);
+            b.p(283, 0);
+            b.p(360, &react);
+            b.p(71, 1);
+            b.p(91, 2);
+            b.f(14, -0.5);
+            b.f(24, -0.5);
+            b.f(14, pw as f64 - 0.5);
+            b.f(24, ph as f64 - 0.5);
+            ctx.image_reactors.borrow_mut().push((react, hi, def));
+        }
+        Geom::Image { path, .. } => {
+            // cornice dell'immagine; il file collegato va nei dati estesi GBCAD
+            let Some(fr) = gbcad_core::tess::image_frame(&e.geom) else { return };
+            common(b, "LWPOLYLINE", pr, owner, paper);
+            b.p(100, "AcDbPolyline");
+            b.p(90, 4);
+            b.p(70, 1 | 128);
+            for q in &fr[..4] {
+                b.pt2(10, *q);
+            }
+            b.p(1001, "GBCAD");
+            b.p(1000, "IMAGE");
+            b.p(1000, path);
         }
         Geom::Solid { pts } => {
             common(b, "SOLID", pr, owner, paper);
@@ -1003,7 +1361,6 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
                     b.pt(13, *p1);
                     b.pt(14, *q2);
                     b.pt(15, *v);
-                    b.pt(16, P2::ZERO);
                 }
                 DimKind::Diameter => {
                     b.p(100, "AcDbDiametricDimension");
@@ -1017,7 +1374,77 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
                 }
             }
         }
-        Geom::Hatch { loops, pattern, scale, angle, solid, lines } => {
+        Geom::Leader { pts, text, height, style, arrow, legs } => {
+            // blocco anonimo con le parti, più i dati estesi per riaprirla come direttrice
+            let Some(db) = ctx.dim_blocks.get(&key(e)) else { return };
+            common(b, "INSERT", pr, owner, paper);
+            b.p(100, "AcDbBlockReference");
+            b.p(2, &db.name);
+            b.pt(10, P2::ZERO);
+            b.p(1001, "GBCAD");
+            b.p(1000, "LEADER");
+            b.p(1000, style);
+            b.f(1040, *height);
+            b.f(1040, *arrow);
+            for q in pts {
+                b.f(1010, q.x);
+                b.f(1020, q.y);
+                b.f(1030, 0.0);
+            }
+            for chunk in xd_chunks(text) {
+                b.p(1000, chunk);
+            }
+            // direttrici aggiunte: numero di punti e punti (1011/1021/1031)
+            for l in legs {
+                b.p(1071, l.len() as i32);
+                for q in l {
+                    b.f(1011, q.x);
+                    b.f(1021, q.y);
+                    b.f(1031, 0.0);
+                }
+            }
+        }
+        Geom::Table { p, cols, rows, cells, height, style } => {
+            let Some(db) = ctx.dim_blocks.get(&key(e)) else { return };
+            common(b, "INSERT", pr, owner, paper);
+            b.p(100, "AcDbBlockReference");
+            b.p(2, &db.name);
+            b.pt(10, P2::ZERO);
+            b.p(1001, "GBCAD");
+            b.p(1000, "TABLE");
+            b.p(1000, style);
+            b.f(1040, *height);
+            b.f(1010, p.x);
+            b.f(1020, p.y);
+            b.f(1030, 0.0);
+            b.p(1070, cols.len() as i32);
+            b.p(1070, rows.len() as i32);
+            for c in cols.iter().chain(rows.iter()) {
+                b.f(1041, *c);
+            }
+            for c in cells {
+                // ogni cella: un 1002 { con i pezzi del testo }
+                b.p(1002, "{");
+                for chunk in xd_chunks(c) {
+                    b.p(1000, chunk);
+                }
+                b.p(1002, "}");
+            }
+        }
+        Geom::Wipeout { pts, frame } => {
+            common(b, "LWPOLYLINE", pr, owner, paper);
+            b.p(100, "AcDbPolyline");
+            b.p(90, pts.len());
+            b.p(70, 1 | 128);
+            for q in pts {
+                b.pt2(10, *q);
+            }
+            b.p(1001, "GBCAD");
+            b.p(1000, "WIPEOUT");
+            b.p(1070, *frame as i32);
+        }
+        Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => {
+            let solid = &(*solid || grad.is_some());
             common(b, "HATCH", pr, owner, paper);
             b.p(100, "AcDbHatch");
             b.pt(10, P2::ZERO);
@@ -1063,6 +1490,23 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
                 }
             }
             b.p(98, 0);
+            if let Some(g) = grad {
+                b.p(450, 1);
+                b.p(451, 0);
+                b.p(452, g.c2.is_none() as i32);
+                b.p(453, 2);
+                b.f(460, g.angle);
+                b.f(461, if g.centered { 0.0 } else { 1.0 });
+                b.f(462, g.tint);
+                let c1 = ctx.doc.rgb_of(e);
+                for (k, c) in [Some(c1), g.c2].into_iter().enumerate() {
+                    let c = c.unwrap_or(c1);
+                    b.f(463, k as f64);
+                    b.p(63, gbcad_core::color::nearest_aci(c) as i32);
+                    b.p(421, ((c[0] as i32) << 16) | ((c[1] as i32) << 8) | c[2] as i32);
+                }
+                b.p(470, &g.name);
+            }
         }
         Geom::Viewport { .. } => {}
     }
@@ -1075,9 +1519,14 @@ fn write_spline(b: &mut W, pr: &Props, owner: &str, paper: bool, degree: u32, ct
         let k = if knots.len() == ctrl.len() + d as usize + 1 { knots.to_vec() } else { clamped_knots(ctrl.len(), d) };
         (d, ctrl.to_vec(), k)
     } else if fit.len() >= 2 {
-        // solo punti di passaggio: la stessa curva che si vede (Catmull-Rom) in tratti di Bézier cubici
-        let (c, k) = catmull_to_bezier(fit, closed);
-        (3, c, k)
+        // solo punti di passaggio: la stessa curva che si vede (interpolazione cubica come AutoCAD)
+        let (c, k) = gbcad_core::tess::spline_fit_ctrl(fit, closed);
+        if c.len() < 4 {
+            let (c, k) = catmull_to_bezier(fit, closed);
+            (3, c, k)
+        } else {
+            (3, c, k)
+        }
     } else {
         return;
     };
@@ -1152,4 +1601,19 @@ mod tests {
         assert_eq!(k.len(), c.len() + 4);
         assert_eq!(clamped_knots(5, 3).len(), 9);
     }
+}
+
+/// Testo diviso in pezzi da 250 caratteri per i dati estesi (1000 ammette al massimo 255 byte).
+fn xd_chunks(t: &str) -> Vec<String> {
+    let t = t.replace("\r\n", "\n").replace('\n', "\\P");
+    let mut v = vec![];
+    let mut cur = String::new();
+    for ch in t.chars() {
+        if cur.len() + ch.len_utf8() > 250 {
+            v.push(std::mem::take(&mut cur));
+        }
+        cur.push(ch);
+    }
+    v.push(cur);
+    v
 }

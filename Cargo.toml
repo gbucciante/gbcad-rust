@@ -1,12 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/gbcad-core", "crates/gbcad-dxf", "crates/gbcad-cmd", "crates/gbcad-plot", "crates/gbcad-lisp", "crates/gbcad-app"]
+members = ["crates/gbcad-core", "crates/gbcad-dxf", "crates/gbcad-cmd", "crates/gbcad-plot", "crates/gbcad-lisp", "crates/gbcad-app", "crates/gbcad-dwg"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 publish = false
 authors = ["GB"]
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 gbcad-core = { path = "crates/gbcad-core" }
@@ -14,6 +15,7 @@ gbcad-dxf = { path = "crates/gbcad-dxf" }
 gbcad-cmd = { path = "crates/gbcad-cmd" }
 gbcad-plot = { path = "crates/gbcad-plot" }
 gbcad-lisp = { path = "crates/gbcad-lisp" }
+gbcad-dwg = { path = "crates/gbcad-dwg" }
 
 [profile.dev.package."*"]
 opt-level = 2
