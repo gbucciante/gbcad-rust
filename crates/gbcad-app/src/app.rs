@@ -2457,7 +2457,8 @@ impl App {
                     }
                     crate::view3d::draw(&painter, rect, &self.eng.st.doc, &o);
                     // cubo delle viste: un clic su una faccia o su un angolo cambia la vista
-                    let hov = ctx.input(|i| i.pointer.hover_pos());
+                    let lay = ui.layer_id();
+                    let hov = ctx.input(|i| i.pointer.hover_pos()).filter(|h| ctx.layer_id_at(*h).is_none_or(|l| l == lay));
                     match crate::view3d::viewcube(&painter, rect, &o, hov) {
                         Some(crate::view3d::CubeHit::View(yaw, pitch)) if resp.clicked() => {
                             o.yaw = yaw;
@@ -2506,7 +2507,10 @@ impl App {
 
             // input del mouse
             let (hover, scroll, mid_down, mid_dbl, delta, shift) = ctx.input(|i| (i.pointer.hover_pos(), i.raw_scroll_delta.y, i.pointer.middle_down(), i.pointer.button_double_clicked(PointerButton::Middle), i.pointer.delta(), i.modifiers.shift));
-            let inside = hover.map(|h| rect.contains(h)).unwrap_or(false);
+            // sopra il disegno solo se non c'è una finestra (comandi, proprietà, dialoghi) sopra il cursore:
+            // lì resta la freccia di sistema e il mirino non si disegna sotto la finestra
+            let canvas_layer = ui.layer_id();
+            let inside = hover.is_some_and(|h| rect.contains(h) && ctx.layer_id_at(h).is_none_or(|l| l == canvas_layer));
             let vp_now = self.vp_affine();
             let in_vp = match (&vp_now, hover) {
                 (Some((_, a, b)), Some(h)) => BBox::from_pts(*a, *b).contains(view.to_world(rect, h)),
