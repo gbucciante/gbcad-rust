@@ -183,6 +183,21 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
         }),
         "aliasedit" => form("aliasedit", vec![], |st, _| st.panel_request = Some("aliasedit")),
         "qatcust" => form("qatcust", vec![], |st, _| st.panel_request = Some("qatcust")),
+        // aree di lavoro e barre, come WSCURRENT, TOOLBAR, RIBBON, RIBBONCLOSE e MENUBAR di AutoCAD
+        "wscurrent" => form(
+            "wscurrent",
+            vec![Step::Kw(String::from("Nuovo valore per WSCURRENT"), vec![("D", "Disegno e annotazione"), ("C", "GB-CAD classico")], "D")],
+            |st, a| st.panel_request = Some(if a[0].text().eq_ignore_ascii_case("C") { "ws_classic" } else { "ws_ribbon" }),
+        ),
+        "wsclassic" => form("wsclassic", vec![], |st, _| st.panel_request = Some("ws_classic")),
+        "toolbar" => form("toolbar", vec![], |st, _| st.panel_request = Some("toolbar")),
+        "ribbon" => form("ribbon", vec![], |st, _| st.panel_request = Some("ribbon")),
+        "ribbonclose" => form("ribbonclose", vec![], |st, _| st.panel_request = Some("ribbonclose")),
+        "menubar" => form(
+            "menubar",
+            vec![Step::Kw(String::from("Nuovo valore per MENUBAR (0 = nascosta, 1 = visibile)"), vec![("1", "Visibile"), ("0", "Nascosta")], "1")],
+            |st, a| st.panel_request = Some(if a[0].text() == "0" { "menubar_off" } else { "menubar_on" }),
+        ),
         _ => return None,
     })
 }

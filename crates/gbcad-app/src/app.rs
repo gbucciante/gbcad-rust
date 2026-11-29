@@ -54,6 +54,8 @@ pub struct App {
     clean: bool,
     /// comandi della barra di accesso rapido
     qat: Vec<String>,
+    /// barre degli strumenti e area di lavoro (multifunzione o classica)
+    bars: crate::toolbars::Toolbars,
     show_qat: bool,
     qat_new: String,
     /// finestra degli alias personali: copia in modifica, alias e comando nuovi, messaggio
@@ -148,6 +150,7 @@ impl App {
             pdf_dlg: None,
             clean: false,
             qat: crate::settings::load_qat(),
+            bars: crate::toolbars::Toolbars::load(),
             show_qat: false,
             qat_new: String::new(),
             alias_edit: None,
@@ -568,6 +571,22 @@ impl App {
                 "cleanscreen" => self.clean = !self.clean,
                 "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
                 "qatcust" => self.show_qat = true,
+                "ws_ribbon" => self.bars.set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
+                "ws_classic" => self.bars.set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
+                "toolbar" => self.bars.open_editor(0),
+                "ribbon" => {
+                    self.bars.ws = crate::toolbars::Workspace::Ribbon;
+                    self.bars.ribbon_closed = false;
+                    self.bars.save(&mut self.eng);
+                }
+                "ribbonclose" => {
+                    self.bars.ribbon_closed = true;
+                    self.bars.save(&mut self.eng);
+                }
+                "menubar_on" | "menubar_off" => {
+                    self.bars.menubar = p == "menubar_on";
+                    self.bars.save(&mut self.eng);
+                }
                 "layers" => self.show_layers = true,
                 "props" => self.show_props = true,
                 "mspace" => {
@@ -802,6 +821,7 @@ impl App {
                     self.show_qat = !self.show_qat;
                 }
                 ui.separator();
+                if self.bars.menubar {
                 ui.menu_button("File", |ui| {
                     for (l, c) in [("Nuovo   Ctrl+N", "new"), ("Apri…   Ctrl+O", "open"), ("Salva   Ctrl+S", "save"), ("Salva con nome…", "saveas")] {
                         if ui.button(l).clicked() {
@@ -865,6 +885,23 @@ impl App {
                             ui.close_menu();
                         }
                     }
+                    ui.separator();
+                    ui.menu_button("Aree di lavoro", |ui| self.workspace_menu(ui));
+                    ui.menu_button("Barre degli strumenti", |ui| {
+                        let mut ch = false;
+                        self.bars.context(ui, None, &mut ch);
+                        if ch {
+                            self.bars.save(&mut self.eng);
+                        }
+                    });
+                    if ui.button("Personalizza barra di accesso rapido…").clicked() {
+                        self.show_qat = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Alias dei comandi…").clicked() {
+                        go = Some("aliasedit");
+                        ui.close_menu();
+                    }
                 });
                 ui.menu_button("Disegna", |ui| {
                     for (l, c) in [
@@ -925,6 +962,7 @@ impl App {
                         ui.close_menu();
                     }
                 });
+                }
                 if let Some(c) = go {
                     self.run(c);
                 }
@@ -1493,20 +1531,51 @@ impl App {
                 });
             });
             if let Some(c) = go.get() {
-                match c {
-                    "props" => self.show_props = !self.show_props,
-                    "zoomwin" => self.run("zoom"),
-                    "pdf" => self.run("exportpdf"),
-                    "xref" => self.run("xattach"),
-                    "image" => self.run("imageattach"),
-                    "vs_shade" | "vs_wire" | "persp" => {
-                        self.eng.st.panel_request = Some(c);
-                    }
-                    "svg" => self.run("exportsvg"),
-                    c => self.run(c),
-                }
+                self.ribbon_go(c);
             }
         });
+    }
+
+    /// Le aree di lavoro (WSCURRENT) con la barra dei menu e le barre degli strumenti.
+    fn workspace_menu(&mut self, ui: &mut egui::Ui) {
+        use crate::toolbars::Workspace;
+        for ws in [Workspace::Ribbon, Workspace::Classic] {
+            if ui.radio(self.bars.ws == ws, ws.label()).clicked() {
+                self.bars.set_workspace(ws, &mut self.eng);
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        if ui.checkbox(&mut self.bars.menubar, "Mostra la barra dei menu").changed() {
+            self.bars.save(&mut self.eng);
+        }
+        if self.bars.ws == Workspace::Ribbon {
+            let mut open = !self.bars.ribbon_closed;
+            if ui.checkbox(&mut open, "Mostra la barra multifunzione").changed() {
+                self.bars.ribbon_closed = !open;
+                self.bars.save(&mut self.eng);
+            }
+        }
+        if ui.button("Personalizza barre degli strumenti…").clicked() {
+            self.bars.open_editor(0);
+            ui.close_menu();
+        }
+    }
+
+    /// Un comando scelto da un pulsante (barra multifunzione o barra degli strumenti).
+    fn ribbon_go(&mut self, c: &str) {
+        match c {
+            "props" => self.show_props = !self.show_props,
+            "zoomwin" => self.run("zoom"),
+            "pdf" => self.run("exportpdf"),
+            "xref" => self.run("xattach"),
+            "image" => self.run("imageattach"),
+            "vs_shade" => self.eng.st.panel_request = Some("vs_shade"),
+            "vs_wire" => self.eng.st.panel_request = Some("vs_wire"),
+            "persp" => self.eng.st.panel_request = Some("persp"),
+            "svg" => self.run("exportsvg"),
+            c => self.run(c),
+        }
     }
 
     fn status_bar(&mut self, ctx: &egui::Context) {
@@ -1540,6 +1609,9 @@ impl App {
                     self.show_osnap = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // l'ingranaggio delle aree di lavoro, come nella barra di stato di AutoCAD
+                    ui.menu_button("⚙ Area di lavoro", |ui| self.workspace_menu(ui)).response.on_hover_text(format!("Area di lavoro corrente: {}", self.bars.ws.label()));
+                    ui.separator();
                     if ui.selectable_label(self.clean, "⛶").on_hover_text("Schermo pulito (Ctrl+0)").clicked() {
                         self.clean = !self.clean;
                     }
@@ -2263,12 +2335,17 @@ impl eframe::App for App {
         }
         self.keys(ctx);
         self.menu(ctx);
-        if !self.clean {
+        if !self.clean && self.bars.ribbon_visible() {
             self.toolbar(ctx);
         }
         self.status_bar(ctx);
         self.tabs(ctx);
         self.command_line(ctx);
+        if !self.clean {
+            if let Some(c) = self.bars.show(ctx, &mut self.eng) {
+                self.ribbon_go(&c);
+            }
+        }
         if (self.show_layers || self.show_props) && !self.clean {
             egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -2323,6 +2400,7 @@ impl eframe::App for App {
         }
         self.qat_window(ctx);
         self.alias_window(ctx);
+        self.bars.editor_window(ctx, &mut self.eng);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
         crate::blockpanels::manager_window(ctx, &mut self.blk_mgr, &mut self.eng);
         crate::blockpanels::library_window(ctx, &mut self.blk_lib, &mut self.eng);

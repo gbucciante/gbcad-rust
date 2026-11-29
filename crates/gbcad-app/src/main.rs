@@ -10,6 +10,7 @@ mod plotdlg;
 mod render;
 mod ribbon;
 mod settings;
+mod toolbars;
 mod view3d;
 
 fn main() -> eframe::Result<()> {

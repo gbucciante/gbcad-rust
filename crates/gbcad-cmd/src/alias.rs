@@ -259,6 +259,12 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("dynmode", "Input dinamico (F12)", &["DYNMODE", "DINAMICO", "INPUTDINAMICO"]),
     ("aliasedit", "Alias personali dei comandi", &["ALIASEDIT", "ALIAS", "ALIASPERSONALI", "PGP"]),
     ("qatcust", "Personalizza la barra di accesso rapido", &["CUI", "QAT", "BARRE", "PERSONALIZZA", "TOOLBAR"]),
+    ("wscurrent", "Area di lavoro corrente", &["WSCURRENT", "AREALAVORO", "WORKSPACE", "AREADILAVORO"]),
+    ("wsclassic", "Area di lavoro classica", &["CLASSICA", "WSCLASSIC"]),
+    ("toolbar", "Barre degli strumenti", &["TOOLBAR", "TO", "-TOOLBAR", "BARRA", "BARRE"]),
+    ("ribbon", "Barra multifunzione", &["RIBBON", "MULTIFUNZIONE"]),
+    ("ribbonclose", "Chiude la barra multifunzione", &["RIBBONCLOSE", "CHIUDIMULTIFUNZIONE"]),
+    ("menubar", "Barra dei menu", &["MENUBAR", "BARRAMENU"]),
     ("help", "Elenco dei comandi", &["?", "HELP", "COMANDI", "COMMANDS", "AIUTO"]),
     ("quit", "Esci", &["QUIT", "EXIT", "ESCI", "CHIUDI"]),
 ];

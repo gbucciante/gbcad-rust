@@ -408,10 +408,21 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 ln((0.3, y), (0.7, y), G);
             }
         }
-        "zoomext" | "zoom" | "zoomwin" => {
+        "zoomext" | "zoom" | "zoomwin" | "zoomin" | "zoomout" | "zoomprev" | "zoomsel" => {
             circ(0.42, 0.42, 0.28, W);
             ln((0.62, 0.62), (0.9, 0.9), W);
-            if id == "zoomext" {
+            if id == "zoomin" || id == "zoomout" {
+                ln((0.3, 0.42), (0.54, 0.42), Y);
+                if id == "zoomin" {
+                    ln((0.42, 0.3), (0.42, 0.54), Y);
+                }
+            } else if id == "zoomprev" {
+                arc(0.42, 0.44, 0.11, 0.3, 3.6, B);
+                arrow((0.33, 0.36), (0.3, 0.46), B);
+            } else if id == "zoomsel" {
+                p.rect_stroke(Rect::from_min_max(q(0.32, 0.32), q(0.52, 0.52)), 0.0, Stroke::new(w, Y));
+                grip(0.32, 0.32, B);
+            } else if id == "zoomext" {
                 ln((0.3, 0.42), (0.54, 0.42), B);
                 ln((0.42, 0.3), (0.42, 0.54), B);
             } else {

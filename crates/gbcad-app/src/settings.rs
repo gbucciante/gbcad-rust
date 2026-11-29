@@ -64,11 +64,11 @@ pub fn format_pgp(list: &[(String, String)]) -> String {
     s
 }
 
-fn read(name: &str) -> Option<String> {
+pub fn read(name: &str) -> Option<String> {
     std::fs::read_to_string(config_dir()?.join(name)).ok()
 }
 
-fn write(name: &str, text: &str) -> Result<PathBuf, String> {
+pub fn write(name: &str, text: &str) -> Result<PathBuf, String> {
     let d = config_dir().ok_or("cartella di configurazione non trovata")?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let p = d.join(name);
