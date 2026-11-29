@@ -176,7 +176,13 @@ pub fn equal(a: &V, b: &V, fuzz: f64) -> bool {
 /// Un reale come lo stampa AutoLISP (6 cifre significative circa, sempre con il punto).
 pub fn fmt_real(x: f64) -> String {
     if !x.is_finite() {
-        return if x.is_nan() { "nan".into() } else if x < 0.0 { "-1.#INF".into() } else { "1.#INF".into() };
+        return if x.is_nan() {
+            "nan".into()
+        } else if x < 0.0 {
+            "-1.#INF".into()
+        } else {
+            "1.#INF".into()
+        };
     }
     let a = x.abs();
     if a != 0.0 && !(1e-6..1e15).contains(&a) {
@@ -187,7 +193,11 @@ pub fn fmt_real(x: f64) -> String {
         let e: i32 = e.parse().unwrap_or(0);
         return format!("{m}e{}{:03}", if e < 0 { "-" } else { "+" }, e.abs());
     }
-    let digits = if a >= 1.0 { 6 - (a.log10().floor() as i32 + 1) } else { 6 };
+    let digits = if a >= 1.0 {
+        6 - (a.log10().floor() as i32 + 1)
+    } else {
+        6
+    };
     let mut s = format!("{:.*}", digits.max(1) as usize, x);
     if s.contains('.') {
         s = s.trim_end_matches('0').to_string();
@@ -297,7 +307,10 @@ fn show_into(o: &mut String, v: &V, q: bool, depth: usize) {
 
 /// Legge tutte le espressioni di un sorgente.
 pub fn parse(src: &str) -> Result<Vec<V>, LErr> {
-    let mut r = Reader { c: src.chars().collect(), i: 0 };
+    let mut r = Reader {
+        c: src.chars().collect(),
+        i: 0,
+    };
     let mut out = Vec::new();
     loop {
         r.skip();
@@ -326,7 +339,9 @@ impl Reader {
             if self.peek() == Some(';') {
                 if self.c.get(self.i + 1) == Some(&'|') {
                     self.i += 2;
-                    while self.i < self.c.len() && !(self.c[self.i] == '|' && self.c.get(self.i + 1) == Some(&';')) {
+                    while self.i < self.c.len()
+                        && !(self.c[self.i] == '|' && self.c.get(self.i + 1) == Some(&';'))
+                    {
                         self.i += 1;
                     }
                     self.i = (self.i + 2).min(self.c.len());
@@ -342,7 +357,11 @@ impl Reader {
     }
     fn read(&mut self) -> Result<V, LErr> {
         self.skip();
-        let Some(c) = self.peek() else { return Err(LErr::msg("fine del file inattesa: manca una parentesi chiusa")) };
+        let Some(c) = self.peek() else {
+            return Err(LErr::msg(
+                "fine del file inattesa: manca una parentesi chiusa",
+            ));
+        };
         match c {
             '(' => {
                 self.i += 1;
@@ -355,7 +374,13 @@ impl Reader {
                             self.i += 1;
                             return Ok(V::list(items));
                         }
-                        Some('.') if self.c.get(self.i + 1).is_some_and(|c| c.is_whitespace() || *c == '(') && !items.is_empty() => {
+                        Some('.')
+                            if self
+                                .c
+                                .get(self.i + 1)
+                                .is_some_and(|c| c.is_whitespace() || *c == '(')
+                                && !items.is_empty() =>
+                        {
                             self.i += 1;
                             let tail = self.read()?;
                             self.skip();
@@ -383,7 +408,9 @@ impl Reader {
                 self.i += 1;
                 let mut s = String::new();
                 loop {
-                    let Some(c) = self.peek() else { return Err(LErr::msg("stringa non chiusa")) };
+                    let Some(c) = self.peek() else {
+                        return Err(LErr::msg("stringa non chiusa"));
+                    };
                     self.i += 1;
                     match c {
                         '"' => break,
@@ -435,7 +462,11 @@ fn atom(t: &str) -> V {
         }
         return V::Real(i as f64);
     }
-    let looks_num = t.chars().next().is_some_and(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == '+') && t.chars().any(|c| c.is_ascii_digit());
+    let looks_num = t
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == '+')
+        && t.chars().any(|c| c.is_ascii_digit());
     if looks_num {
         if let Ok(r) = t.parse::<f64>() {
             return V::Real(r);
@@ -452,7 +483,11 @@ fn atom(t: &str) -> V {
 pub fn wcmatch(s: &str, pat: &str) -> bool {
     split_patterns(pat).iter().any(|p| {
         let pc: Vec<char> = p.chars().collect();
-        let (neg, pc) = if pc.first() == Some(&'~') { (true, &pc[1..]) } else { (false, &pc[..]) };
+        let (neg, pc) = if pc.first() == Some(&'~') {
+            (true, &pc[1..])
+        } else {
+            (false, &pc[..])
+        };
         let sc: Vec<char> = s.chars().collect();
         wc1(&sc, pc) != neg
     })
@@ -494,7 +529,9 @@ fn wc1(s: &[char], p: &[char]) -> bool {
         '*' => (0..=s.len()).any(|k| wc1(&s[k..], &p[1..])),
         '`' if p.len() > 1 => !s.is_empty() && s[0] == p[1] && wc1(&s[1..], &p[2..]),
         '[' => {
-            let Some(end) = p.iter().position(|&c| c == ']') else { return false };
+            let Some(end) = p.iter().position(|&c| c == ']') else {
+                return false;
+            };
             if s.is_empty() {
                 return false;
             }

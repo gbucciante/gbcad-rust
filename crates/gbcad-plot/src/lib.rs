@@ -17,13 +17,30 @@ pub use svg::write_svg;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Prim {
     /// spezzata: punti in mm, colore, spessore in mm
-    Stroke { pts: Vec<P2>, rgb: [u8; 3], width: f64 },
+    Stroke {
+        pts: Vec<P2>,
+        rgb: [u8; 3],
+        width: f64,
+    },
     /// riempimento pari/dispari di uno o più contorni
-    Fill { loops: Vec<Vec<P2>>, rgb: [u8; 3] },
+    Fill {
+        loops: Vec<Vec<P2>>,
+        rgb: [u8; 3],
+    },
     /// testo: inizio della linea di base, altezza, rotazione, fattore di larghezza
-    Text { p: P2, height: f64, rot: f64, wf: f64, text: String, rgb: [u8; 3] },
+    Text {
+        p: P2,
+        height: f64,
+        rot: f64,
+        wf: f64,
+        text: String,
+        rgb: [u8; 3],
+    },
     /// inizio e fine di un ritaglio rettangolare (finestre dei layout)
-    ClipBegin { min: P2, max: P2 },
+    ClipBegin {
+        min: P2,
+        max: P2,
+    },
     ClipEnd,
 }
 
@@ -52,7 +69,16 @@ pub struct PlotSettings {
 
 impl Default for PlotSettings {
     fn default() -> Self {
-        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0, pens: None }
+        PlotSettings {
+            area: Area::ModelExtents,
+            paper_w: 420.0,
+            paper_h: 297.0,
+            scale: None,
+            monochrome: false,
+            lineweights: true,
+            margin: 10.0,
+            pens: None,
+        }
     }
 }
 
@@ -76,7 +102,11 @@ fn plot_rgb(doc: &Document, e: &Entity, s: &PlotSettings) -> [u8; 3] {
 }
 
 fn plot_width(doc: &Document, e: &Entity, s: &PlotSettings) -> f64 {
-    let w = if s.lineweights { doc.lineweight_mm(e) } else { 0.18 };
+    let w = if s.lineweights {
+        doc.lineweight_mm(e)
+    } else {
+        0.18
+    };
     match &s.pens {
         Some(t) => t.apply_width(doc.aci_of(e), w),
         None => w,
@@ -84,7 +114,14 @@ fn plot_width(doc: &Document, e: &Entity, s: &PlotSettings) -> f64 {
 }
 
 /// Aggiunge le primitive di un'entità, trasformata dalla matrice `m` (disegno → mm sul foglio).
-fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &PlotSettings, lt_k: f64) {
+fn add_entity(
+    out: &mut Vec<Prim>,
+    doc: &Document,
+    e: &Entity,
+    m: &Affine,
+    s: &PlotSettings,
+    lt_k: f64,
+) {
     let mut flat = Vec::new();
     doc.flatten(e, &mut flat, 0);
     for f in flat {
@@ -102,19 +139,39 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
                     }
                 }
             }
-            g @ Geom::Text { value, width_factor, .. } => {
+            g @ Geom::Text {
+                value,
+                width_factor,
+                ..
+            } => {
                 let tg = g.transformed(m);
                 if let (Geom::Text { height, rot, .. }, Some(fr)) = (&tg, tess::text_frame(&tg)) {
-                    out.push(Prim::Text { p: fr[0], height: *height, rot: *rot, wf: *width_factor, text: value.clone(), rgb });
+                    out.push(Prim::Text {
+                        p: fr[0],
+                        height: *height,
+                        rot: *rot,
+                        wf: *width_factor,
+                        text: value.clone(),
+                        rgb,
+                    });
                 }
             }
             Geom::Solid { pts } => {
-                let q: Vec<P2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|p| m.apply(*p)).collect();
-                out.push(Prim::Fill { loops: vec![q], rgb });
+                let q: Vec<P2> = [pts[0], pts[1], pts[3], pts[2]]
+                    .iter()
+                    .map(|p| m.apply(*p))
+                    .collect();
+                out.push(Prim::Fill {
+                    loops: vec![q],
+                    rgb,
+                });
             }
             Geom::Wipeout { pts, frame } => {
                 let q: Vec<P2> = pts.iter().map(|p| m.apply(*p)).collect();
-                out.push(Prim::Fill { loops: vec![q.clone()], rgb: [255, 255, 255] });
+                out.push(Prim::Fill {
+                    loops: vec![q.clone()],
+                    rgb: [255, 255, 255],
+                });
                 if *frame {
                     let mut c = q.clone();
                     if let Some(f0) = q.first() {
@@ -126,18 +183,35 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
             g @ Geom::Hatch { grad: Some(_), .. } => {
                 // sfumatura: righe sottili perpendicolari alla direzione, a pezzi di 1 mm col loro colore
                 let tg = g.transformed(m);
-                if let Geom::Hatch { loops, grad: Some(gr), .. } = &tg {
+                if let Geom::Hatch {
+                    loops,
+                    grad: Some(gr),
+                    ..
+                } = &tg
+                {
                     let polys = hatch::loop_polys(loops, 0.02);
                     let bb = hatch::loops_bbox(&polys);
                     let step = 0.25;
-                    let lines = vec![PatLine { angle: gr.angle + std::f64::consts::FRAC_PI_2, base: P2::ZERO, offset: P2::polar(step, gr.angle + std::f64::consts::PI), dashes: vec![] }];
+                    let lines = vec![PatLine {
+                        angle: gr.angle + std::f64::consts::FRAC_PI_2,
+                        base: P2::ZERO,
+                        offset: P2::polar(step, gr.angle + std::f64::consts::PI),
+                        dashes: vec![],
+                    }];
                     let c1 = doc.rgb_of(&f);
                     if let Some(segs) = hatch::hatch_segments(&polys, &lines, 0.05, 200_000) {
                         for (a, b) in segs {
                             let n = (((b - a).len() / 1.0).ceil() as usize).max(1);
                             for k in 0..n {
-                                let (s0, s1) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
-                                out.push(Prim::Stroke { pts: vec![s0, s1], rgb: gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max), width: step * 1.3 });
+                                let (s0, s1) = (
+                                    a + (b - a) * (k as f64 / n as f64),
+                                    a + (b - a) * ((k + 1) as f64 / n as f64),
+                                );
+                                out.push(Prim::Stroke {
+                                    pts: vec![s0, s1],
+                                    rgb: gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max),
+                                    width: step * 1.3,
+                                });
                             }
                         }
                     }
@@ -145,13 +219,23 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
             }
             g @ Geom::Hatch { .. } => {
                 let tg = g.transformed(m);
-                if let Geom::Hatch { loops, solid, lines, .. } = &tg {
+                if let Geom::Hatch {
+                    loops,
+                    solid,
+                    lines,
+                    ..
+                } = &tg
+                {
                     let polys = hatch::loop_polys(loops, 0.02);
                     if *solid {
                         out.push(Prim::Fill { loops: polys, rgb });
                     } else if let Some(segs) = hatch::hatch_segments(&polys, lines, 0.1, 50_000) {
                         for (a, b) in segs {
-                            out.push(Prim::Stroke { pts: vec![a, b], rgb, width: width.min(0.25) });
+                            out.push(Prim::Stroke {
+                                pts: vec![a, b],
+                                rgb,
+                                width: width.min(0.25),
+                            });
                         }
                     }
                 }
@@ -160,12 +244,20 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
                 let pattern: Vec<f64> = doc.pattern_of(&f).iter().map(|v| v * lt_k).collect();
                 let k = m.scale_factor();
                 let wide = matches!(g, Geom::Polyline { width, .. } if *width > 0.0);
-                let pw = if let Geom::Polyline { width: pw, .. } = g { pw * k } else { 0.0 };
+                let pw = if let Geom::Polyline { width: pw, .. } = g {
+                    pw * k
+                } else {
+                    0.0
+                };
                 for pl in tess::tessellate(g, 0.02 / k.max(1e-12)) {
                     let pts: Vec<P2> = pl.iter().map(|p| m.apply(*p)).collect();
                     for piece in pattern::apply_pattern(&pts, &pattern, 0.3) {
                         if piece.len() >= 2 {
-                            out.push(Prim::Stroke { pts: piece, rgb, width: if wide { pw.max(width) } else { width } });
+                            out.push(Prim::Stroke {
+                                pts: piece,
+                                rgb,
+                                width: if wide { pw.max(width) } else { width },
+                            });
                         }
                     }
                 }
@@ -191,28 +283,58 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                 Some(sc) if sc > 0.0 => 1.0 / sc,
                 _ => (aw / bb.width().max(1e-9)).min(ah / bb.height().max(1e-9)),
             };
-            let m = Affine::translate(p2(w / 2.0, h / 2.0)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-bb.center()));
+            let m = Affine::translate(p2(w / 2.0, h / 2.0))
+                .then_pre(Affine::scale(k, k))
+                .then_pre(Affine::translate(-bb.center()));
             for e in &doc.model {
-                add_entity(&mut prims, doc, e, &m, s, k * doc.header.ltscale.max(1e-9) / doc.header.ltscale.max(1e-9));
+                add_entity(
+                    &mut prims,
+                    doc,
+                    e,
+                    &m,
+                    s,
+                    k * doc.header.ltscale.max(1e-9) / doc.header.ltscale.max(1e-9),
+                );
             }
             Sheet { w, h, prims }
         }
         Area::Layout(i) => {
-            let Some(l) = doc.layouts.get(i) else { return Sheet { w: s.paper_w, h: s.paper_h, prims } };
+            let Some(l) = doc.layouts.get(i) else {
+                return Sheet {
+                    w: s.paper_w,
+                    h: s.paper_h,
+                    prims,
+                };
+            };
             let id = Affine::IDENTITY;
             for e in &l.entities {
-                if let Geom::Viewport { c, w, h, view_c, view_h, on } = &e.geom {
+                if let Geom::Viewport {
+                    c,
+                    w,
+                    h,
+                    view_c,
+                    view_h,
+                    on,
+                } = &e.geom
+                {
                     if !*on || *view_h <= 0.0 {
                         continue;
                     }
                     let k = h / view_h;
-                    let m = Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
-                    prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
+                    let m = Affine::translate(*c)
+                        .then_pre(Affine::scale(k, k))
+                        .then_pre(Affine::translate(-*view_c));
+                    prims.push(Prim::ClipBegin {
+                        min: *c - p2(w / 2.0, h / 2.0),
+                        max: *c + p2(w / 2.0, h / 2.0),
+                    });
                     // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
                     let frozen = doc.vp_frozen.get(&e.id);
                     doc.anno_vp.set(Some(view_h / h));
                     for me in &doc.model {
-                        if frozen.is_some_and(|f| f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))) {
+                        if frozen.is_some_and(|f| {
+                            f.iter().any(|n| n.eq_ignore_ascii_case(&me.props.layer))
+                        }) {
                             continue;
                         }
                         add_entity(&mut prims, doc, me, &m, s, 1.0);
@@ -223,13 +345,25 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     let lay = doc.entity_layer(e);
                     if lay.map(|l| l.plot && l.visible()).unwrap_or(true) {
                         let (a, b) = (*c - p2(w / 2.0, h / 2.0), *c + p2(w / 2.0, h / 2.0));
-                        prims.push(Prim::Stroke { pts: vec![a, p2(b.x, a.y), b, p2(a.x, b.y), a], rgb: plot_rgb(doc, e, s), width: if s.lineweights { doc.lineweight_mm(e) } else { 0.18 } });
+                        prims.push(Prim::Stroke {
+                            pts: vec![a, p2(b.x, a.y), b, p2(a.x, b.y), a],
+                            rgb: plot_rgb(doc, e, s),
+                            width: if s.lineweights {
+                                doc.lineweight_mm(e)
+                            } else {
+                                0.18
+                            },
+                        });
                     }
                 } else {
                     add_entity(&mut prims, doc, e, &id, s, 1.0);
                 }
             }
-            Sheet { w: l.paper_w, h: l.paper_h, prims }
+            Sheet {
+                w: l.paper_w,
+                h: l.paper_h,
+                prims,
+            }
         }
     }
 }
@@ -241,14 +375,45 @@ mod tests {
     #[test]
     fn tabella_di_stampa_colore_e_spessore() {
         let mut d = Document::new();
-        d.add_with(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) }, Props { color: Color::Aci(1), ..Default::default() });
-        d.add_with(Geom::Line { a: p2(0.0, 10.0), b: p2(100.0, 10.0) }, Props { color: Color::Rgb(0, 200, 0), ..Default::default() });
+        d.add_with(
+            Geom::Line {
+                a: p2(0.0, 0.0),
+                b: p2(100.0, 0.0),
+            },
+            Props {
+                color: Color::Aci(1),
+                ..Default::default()
+            },
+        );
+        d.add_with(
+            Geom::Line {
+                a: p2(0.0, 10.0),
+                b: p2(100.0, 10.0),
+            },
+            Props {
+                color: Color::Rgb(0, 200, 0),
+                ..Default::default()
+            },
+        );
         let strokes = |s: &PlotSettings| -> Vec<([u8; 3], f64)> {
-            plot(&d, s).prims.iter().filter_map(|p| if let Prim::Stroke { rgb, width, .. } = p { Some((*rgb, *width)) } else { None }).collect()
+            plot(&d, s)
+                .prims
+                .iter()
+                .filter_map(|p| {
+                    if let Prim::Stroke { rgb, width, .. } = p {
+                        Some((*rgb, *width))
+                    } else {
+                        None
+                    }
+                })
+                .collect()
         };
         let mut t = PenTable::monochrome();
         t.pens[1].as_mut().unwrap().width = Some(0.7);
-        let s = PlotSettings { pens: Some(t), ..Default::default() };
+        let s = PlotSettings {
+            pens: Some(t),
+            ..Default::default()
+        };
         let v = strokes(&s);
         assert_eq!(v[0], ([0, 0, 0], 0.7));
         // i colori RGB non hanno un indice ACI: restano come sono
@@ -258,9 +423,30 @@ mod tests {
     #[test]
     fn plot_model_and_layout_to_pdf_and_svg() {
         let mut d = Document::new();
-        d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(1000.0, 500.0) });
+        d.add(Geom::Line {
+            a: p2(0.0, 0.0),
+            b: p2(1000.0, 500.0),
+        });
         d.add(Geom::text(p2(10.0, 10.0), 50.0, "Pianta 1:100 Ø ±"));
-        d.add(hatch::make_hatch(vec![vec![Vertex { p: p2(0.0, 0.0), bulge: 0.0 }, Vertex { p: p2(200.0, 0.0), bulge: 0.0 }, Vertex { p: p2(200.0, 200.0), bulge: 0.0 }]], "SOLID", 1.0, 0.0));
+        d.add(hatch::make_hatch(
+            vec![vec![
+                Vertex {
+                    p: p2(0.0, 0.0),
+                    bulge: 0.0,
+                },
+                Vertex {
+                    p: p2(200.0, 0.0),
+                    bulge: 0.0,
+                },
+                Vertex {
+                    p: p2(200.0, 200.0),
+                    bulge: 0.0,
+                },
+            ]],
+            "SOLID",
+            1.0,
+            0.0,
+        ));
         let sh = plot(&d, &PlotSettings::default());
         assert!(sh.prims.iter().any(|p| matches!(p, Prim::Text { .. })));
         assert!(sh.prims.iter().any(|p| matches!(p, Prim::Fill { .. })));
@@ -268,7 +454,10 @@ mod tests {
         for p in &sh.prims {
             if let Prim::Stroke { pts, .. } = p {
                 for q in pts {
-                    assert!(q.x >= 9.9 && q.x <= 410.1 && q.y >= 9.9 && q.y <= 287.1, "{q:?}");
+                    assert!(
+                        q.x >= 9.9 && q.x <= 410.1 && q.y >= 9.9 && q.y <= 287.1,
+                        "{q:?}"
+                    );
                 }
             }
         }
@@ -279,8 +468,21 @@ mod tests {
         assert!(svg.contains("<svg") && svg.contains("Pianta"));
         // layout con finestra in scala
         d.space = Space::Layout(0);
-        d.add(Geom::Viewport { c: p2(200.0, 150.0), w: 300.0, h: 200.0, view_c: p2(500.0, 250.0), view_h: 2000.0, on: true });
-        let sh = plot(&d, &PlotSettings { area: Area::Layout(0), ..Default::default() });
+        d.add(Geom::Viewport {
+            c: p2(200.0, 150.0),
+            w: 300.0,
+            h: 200.0,
+            view_c: p2(500.0, 250.0),
+            view_h: 2000.0,
+            on: true,
+        });
+        let sh = plot(
+            &d,
+            &PlotSettings {
+                area: Area::Layout(0),
+                ..Default::default()
+            },
+        );
         assert!(sh.prims.iter().any(|p| matches!(p, Prim::ClipBegin { .. })));
         assert_eq!(sh.w, 420.0);
     }

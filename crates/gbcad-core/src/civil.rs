@@ -40,12 +40,28 @@ pub fn parse_points(text: &str) -> Vec<SurveyPoint> {
         } else {
             &[' ']
         };
-        let f: Vec<&str> = l.split(sep).map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let f: Vec<&str> = l
+            .split(sep)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
         let nums: Vec<Option<f64>> = f.iter().map(|s| num(s)).collect();
         let p = if f.len() >= 4 && nums[1].is_some() && nums[2].is_some() && nums[3].is_some() {
-            SurveyPoint { id: Some(f[0].to_string()), x: nums[1].unwrap(), y: nums[2].unwrap(), z: nums[3].unwrap(), desc: f.get(4..).filter(|r| !r.is_empty()).map(|r| r.join(" ")) }
+            SurveyPoint {
+                id: Some(f[0].to_string()),
+                x: nums[1].unwrap(),
+                y: nums[2].unwrap(),
+                z: nums[3].unwrap(),
+                desc: f.get(4..).filter(|r| !r.is_empty()).map(|r| r.join(" ")),
+            }
         } else if f.len() >= 3 && nums[0].is_some() && nums[1].is_some() && nums[2].is_some() {
-            SurveyPoint { id: None, x: nums[0].unwrap(), y: nums[1].unwrap(), z: nums[2].unwrap(), desc: f.get(3..).filter(|r| !r.is_empty()).map(|r| r.join(" ")) }
+            SurveyPoint {
+                id: None,
+                x: nums[0].unwrap(),
+                y: nums[1].unwrap(),
+                z: nums[2].unwrap(),
+                desc: f.get(3..).filter(|r| !r.is_empty()).map(|r| r.join(" ")),
+            }
         } else {
             continue;
         };
@@ -67,7 +83,11 @@ pub fn triangulate(pts: &[[f64; 3]], max_edge: Option<f64>) -> Vec<[u32; 3]> {
     let mut out = Vec::new();
     for f in t.inner_faces() {
         let v = f.vertices();
-        let idx = [map[&v[0].fix().index()], map[&v[1].fix().index()], map[&v[2].fix().index()]];
+        let idx = [
+            map[&v[0].fix().index()],
+            map[&v[1].fix().index()],
+            map[&v[2].fix().index()],
+        ];
         if let Some(m) = max_edge {
             let d = |a: u32, b: u32| {
                 let (p, q) = (pts[a as usize], pts[b as usize]);
@@ -111,7 +131,11 @@ pub fn border_edges(tris: &[[u32; 3]]) -> Vec<(u32, u32)> {
             *count.entry((a.min(b), a.max(b))).or_default() += 1;
         }
     }
-    let mut v: Vec<(u32, u32)> = count.into_iter().filter(|(_, c)| *c == 1).map(|(k, _)| k).collect();
+    let mut v: Vec<(u32, u32)> = count
+        .into_iter()
+        .filter(|(_, c)| *c == 1)
+        .map(|(k, _)| k)
+        .collect();
     v.sort();
     v
 }
@@ -207,7 +231,11 @@ fn level(pts: &[[f64; 3]], tris: &[[u32; 3]], z: f64) -> Vec<Contour> {
     let mut used = vec![false; segs.len()];
     let mut out = Vec::new();
     // prima le curve aperte (partono da un lato con un solo segmento), poi quelle chiuse
-    let mut starts: Vec<Key> = adj.iter().filter(|(_, v)| v.len() == 1).map(|(k, _)| *k).collect();
+    let mut starts: Vec<Key> = adj
+        .iter()
+        .filter(|(_, v)| v.len() == 1)
+        .map(|(k, _)| *k)
+        .collect();
     starts.sort();
     let all_keys: Vec<Key> = {
         let mut v: Vec<Key> = adj.keys().cloned().collect();
@@ -215,7 +243,9 @@ fn level(pts: &[[f64; 3]], tris: &[[u32; 3]], z: f64) -> Vec<Contour> {
         v
     };
     for start in starts.into_iter().chain(all_keys) {
-        let Some(&first) = adj[&start].iter().find(|&&i| !used[i]) else { continue };
+        let Some(&first) = adj[&start].iter().find(|&&i| !used[i]) else {
+            continue;
+        };
         let mut chain = vec![start];
         let mut cur = start;
         let mut seg = first;
@@ -234,7 +264,11 @@ fn level(pts: &[[f64; 3]], tris: &[[u32; 3]], z: f64) -> Vec<Contour> {
         if closed {
             chain.pop();
         }
-        out.push(Contour { z, pts: chain.into_iter().map(at).collect(), closed });
+        out.push(Contour {
+            z,
+            pts: chain.into_iter().map(at).collect(),
+            closed,
+        });
     }
     out
 }
@@ -286,7 +320,11 @@ pub fn areas(pts: &[[f64; 3]], tris: &[[u32; 3]]) -> (f64, f64) {
         a2 += tri_area(xy(a), xy(b), xy(c));
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
         a3 += 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     }
     (a2, a3)
@@ -375,7 +413,10 @@ mod tests {
         assert!(!mid[0].closed);
         assert!(mid[0].pts.iter().all(|p| (p.x - 50.0).abs() < 1e-6));
         let ys: Vec<f64> = mid[0].pts.iter().map(|p| p.y).collect();
-        assert!((ys.iter().cloned().fold(f64::INFINITY, f64::min)).abs() < 1e-6 && (ys.iter().cloned().fold(0.0, f64::max) - 100.0).abs() < 1e-6);
+        assert!(
+            (ys.iter().cloned().fold(f64::INFINITY, f64::min)).abs() < 1e-6
+                && (ys.iter().cloned().fold(0.0, f64::max) - 100.0).abs() < 1e-6
+        );
         // volumi rispetto a quota 5: metà sterro, metà riporto, 5000 m² × 2.5 m di media
         let (cut, fill, area) = volume_to_plane(&pts, &tris, 5.0);
         assert!((cut - 12_500.0).abs() < 1e-6, "{cut}");

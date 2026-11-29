@@ -32,7 +32,11 @@ fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn norm(a: V3) -> V3 {
     let l = dot(a, a).sqrt();
@@ -83,11 +87,22 @@ impl Orbit {
         let (mn, mx) = extents3(doc);
         let c = mul(add(mn, mx), 0.5);
         let diag = dot(sub(mx, mn), sub(mx, mn)).sqrt().max(1.0);
-        Orbit { yaw: (-135f64).to_radians(), pitch: 35.264f64.to_radians(), dist: diag * 1.4, target: c, persp: true, shaded: true, zscale: 1.0 }
+        Orbit {
+            yaw: (-135f64).to_radians(),
+            pitch: 35.264f64.to_radians(),
+            dist: diag * 1.4,
+            target: c,
+            persp: true,
+            shaded: true,
+            zscale: 1.0,
+        }
     }
     fn eye(&self) -> V3 {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
-        add(self.target, mul([cp * self.yaw.cos(), cp * self.yaw.sin(), sp], self.dist))
+        add(
+            self.target,
+            mul([cp * self.yaw.cos(), cp * self.yaw.sin(), sp], self.dist),
+        )
     }
     fn basis(&self) -> (V3, V3, V3) {
         let f = norm(sub(self.target, self.eye()));
@@ -97,7 +112,11 @@ impl Orbit {
     }
     /// Punto sullo schermo e profondità; None dietro l'osservatore.
     pub fn project(&self, p: V3, rect: Rect) -> Option<(Pos2, f64)> {
-        let p = [p[0], p[1], self.target[2] + (p[2] - self.target[2]) * self.zscale];
+        let p = [
+            p[0],
+            p[1],
+            self.target[2] + (p[2] - self.target[2]) * self.zscale,
+        ];
         let (r, u, f) = self.basis();
         let v = sub(p, self.eye());
         let (x, y, z) = (dot(v, r), dot(v, u), dot(v, f));
@@ -121,7 +140,10 @@ impl Orbit {
         let (r, u, _) = self.basis();
         let half = rect.height().min(rect.width()) as f64 / 2.0;
         let k = (FOV / 2.0).tan() * self.dist / half;
-        self.target = add(self.target, add(mul(r, -dx as f64 * k), mul(u, dy as f64 * k)));
+        self.target = add(
+            self.target,
+            add(mul(r, -dx as f64 * k), mul(u, dy as f64 * k)),
+        );
     }
     pub fn zoom_by(&mut self, steps: f32) {
         self.dist = (self.dist * 0.9f64.powf(steps as f64)).max(1e-3);
@@ -146,10 +168,15 @@ struct Drape<'a> {
 
 impl<'a> Drape<'a> {
     fn new(doc: &'a Document) -> Self {
-        let surfs: Vec<(&[[f64; 3]], &[[u32; 3]])> = doc.model.iter().filter(|e| doc.is_visible(e)).filter_map(|e| match &e.geom {
-            Geom::Surface { pts, tris, .. } => Some((pts.as_slice(), tris.as_slice())),
-            _ => None,
-        }).collect();
+        let surfs: Vec<(&[[f64; 3]], &[[u32; 3]])> = doc
+            .model
+            .iter()
+            .filter(|e| doc.is_visible(e))
+            .filter_map(|e| match &e.geom {
+                Geom::Surface { pts, tris, .. } => Some((pts.as_slice(), tris.as_slice())),
+                _ => None,
+            })
+            .collect();
         let mut bb = BBox::EMPTY;
         let mut n = 0usize;
         for (pts, t) in &surfs {
@@ -159,7 +186,14 @@ impl<'a> Drape<'a> {
             }
         }
         if n == 0 || bb.is_empty() {
-            return Drape { surfs, min: P2::ZERO, cell: 1.0, nx: 0, ny: 0, grid: vec![] };
+            return Drape {
+                surfs,
+                min: P2::ZERO,
+                cell: 1.0,
+                nx: 0,
+                ny: 0,
+                grid: vec![],
+            };
         }
         let side = (n as f64).sqrt().ceil().max(1.0);
         let cell = (bb.width().max(bb.height()) / side).max(1e-9);
@@ -170,9 +204,33 @@ impl<'a> Drape<'a> {
             for (ti, tr) in t.iter().enumerate() {
                 let xs = tr.map(|i| pts[i as usize][0]);
                 let ys = tr.map(|i| pts[i as usize][1]);
-                let c = |v: f64, m: f64, k: usize| (((v - m) / cell).floor().max(0.0) as usize).min(k - 1);
-                let (x0, x1) = (c(xs.iter().copied().fold(f64::INFINITY, f64::min), bb.min.x, nx), c(xs.iter().copied().fold(f64::NEG_INFINITY, f64::max), bb.min.x, nx));
-                let (y0, y1) = (c(ys.iter().copied().fold(f64::INFINITY, f64::min), bb.min.y, ny), c(ys.iter().copied().fold(f64::NEG_INFINITY, f64::max), bb.min.y, ny));
+                let c = |v: f64, m: f64, k: usize| {
+                    (((v - m) / cell).floor().max(0.0) as usize).min(k - 1)
+                };
+                let (x0, x1) = (
+                    c(
+                        xs.iter().copied().fold(f64::INFINITY, f64::min),
+                        bb.min.x,
+                        nx,
+                    ),
+                    c(
+                        xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                        bb.min.x,
+                        nx,
+                    ),
+                );
+                let (y0, y1) = (
+                    c(
+                        ys.iter().copied().fold(f64::INFINITY, f64::min),
+                        bb.min.y,
+                        ny,
+                    ),
+                    c(
+                        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                        bb.min.y,
+                        ny,
+                    ),
+                );
                 for gy in y0..=y1 {
                     for gx in x0..=x1 {
                         grid[gy * nx + gx].push((si as u32, ti as u32));
@@ -180,7 +238,14 @@ impl<'a> Drape<'a> {
                 }
             }
         }
-        Drape { surfs, min: bb.min, cell, nx, ny, grid }
+        Drape {
+            surfs,
+            min: bb.min,
+            cell,
+            nx,
+            ny,
+            grid,
+        }
     }
     fn z(&self, q: P2) -> f64 {
         if self.nx == 0 {
@@ -212,7 +277,14 @@ impl<'a> Drape<'a> {
 
 /// Colore ipsometrico: dal blu delle quote basse al verde, giallo, marrone e bianco in cima.
 fn hypso(t: f64) -> [f32; 3] {
-    let stops: [(f64, [f32; 3]); 6] = [(0.0, [0.16, 0.36, 0.70]), (0.2, [0.20, 0.62, 0.38]), (0.45, [0.55, 0.75, 0.30]), (0.7, [0.85, 0.75, 0.35]), (0.88, [0.60, 0.42, 0.25]), (1.0, [0.95, 0.95, 0.95])];
+    let stops: [(f64, [f32; 3]); 6] = [
+        (0.0, [0.16, 0.36, 0.70]),
+        (0.2, [0.20, 0.62, 0.38]),
+        (0.45, [0.55, 0.75, 0.30]),
+        (0.7, [0.85, 0.75, 0.35]),
+        (0.88, [0.60, 0.42, 0.25]),
+        (1.0, [0.95, 0.95, 0.95]),
+    ];
     let t = t.clamp(0.0, 1.0);
     for w in stops.windows(2) {
         if t <= w[1].0 {
@@ -237,7 +309,13 @@ impl ZBuf {
         let k = 0.5;
         let w = (rect.width() * k).ceil().max(1.0) as usize + 1;
         let h = (rect.height() * k).ceil().max(1.0) as usize + 1;
-        ZBuf { w, h, org: rect.min, k, d: vec![f64::INFINITY; w * h] }
+        ZBuf {
+            w,
+            h,
+            org: rect.min,
+            k,
+            d: vec![f64::INFINITY; w * h],
+        }
     }
     fn tri(&mut self, t: &[(Pos2, f64); 3]) {
         let q = t.map(|(p, z)| ((p.x - self.org.x) * self.k, (p.y - self.org.y) * self.k, z));
@@ -245,10 +323,30 @@ impl ZBuf {
         if area.abs() < 1e-6 {
             return;
         }
-        let x0 = q.iter().map(|v| v.0).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
-        let x1 = (q.iter().map(|v| v.0).fold(f32::NEG_INFINITY, f32::max).ceil() as isize).min(self.w as isize - 1);
-        let y0 = q.iter().map(|v| v.1).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
-        let y1 = (q.iter().map(|v| v.1).fold(f32::NEG_INFINITY, f32::max).ceil() as isize).min(self.h as isize - 1);
+        let x0 = q
+            .iter()
+            .map(|v| v.0)
+            .fold(f32::INFINITY, f32::min)
+            .floor()
+            .max(0.0) as usize;
+        let x1 = (q
+            .iter()
+            .map(|v| v.0)
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil() as isize)
+            .min(self.w as isize - 1);
+        let y0 = q
+            .iter()
+            .map(|v| v.1)
+            .fold(f32::INFINITY, f32::min)
+            .floor()
+            .max(0.0) as usize;
+        let y1 = (q
+            .iter()
+            .map(|v| v.1)
+            .fold(f32::NEG_INFINITY, f32::max)
+            .ceil() as isize)
+            .min(self.h as isize - 1);
         if x1 < 0 || y1 < 0 {
             return;
         }
@@ -293,7 +391,12 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     let top = Color32::from_rgb(58, 66, 80);
     let bottom = Color32::from_rgb(24, 28, 34);
     let mut bg = egui::Mesh::default();
-    for (pos, col) in [(rect.left_top(), top), (rect.right_top(), top), (rect.right_bottom(), bottom), (rect.left_bottom(), bottom)] {
+    for (pos, col) in [
+        (rect.left_top(), top),
+        (rect.right_top(), top),
+        (rect.right_bottom(), bottom),
+        (rect.left_bottom(), bottom),
+    ] {
         bg.colored_vertex(pos, col);
     }
     bg.add_triangle(0, 1, 2);
@@ -311,7 +414,9 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     let mut overlay: Vec<((Pos2, f64), (Pos2, f64))> = Vec::new();
     // triangoli dei solidi per lo z-buffer che decide quali spigoli si vedono
     let mut ztris: Vec<[(Pos2, f64); 3]> = Vec::new();
-    let seg = |prims: &mut Vec<(f64, Prim)>, a: (Pos2, f64), b: (Pos2, f64), c: Color32| prims.push(((a.1 + b.1) / 2.0 - bias, Prim::Seg(a.0, b.0, c)));
+    let seg = |prims: &mut Vec<(f64, Prim)>, a: (Pos2, f64), b: (Pos2, f64), c: Color32| {
+        prims.push(((a.1 + b.1) / 2.0 - bias, Prim::Seg(a.0, b.0, c)))
+    };
     for e in &doc.model {
         if !doc.is_visible(e) {
             continue;
@@ -331,8 +436,15 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                     let wire = !o.shaded || t.len() <= 4000;
                     for tr in t {
                         let v = tr.map(|i| pts[i as usize]);
-                        let vz = v.map(|q| [q[0], q[1], o.target[2] + (q[2] - o.target[2]) * o.zscale]);
-                        let Some(s) = v.iter().map(|q| o.project(*q, rect)).collect::<Option<Vec<_>>>() else { continue };
+                        let vz =
+                            v.map(|q| [q[0], q[1], o.target[2] + (q[2] - o.target[2]) * o.zscale]);
+                        let Some(s) = v
+                            .iter()
+                            .map(|q| o.project(*q, rect))
+                            .collect::<Option<Vec<_>>>()
+                        else {
+                            continue;
+                        };
                         if o.shaded {
                             let mut n = norm(cross(sub(vz[1], vz[0]), sub(vz[2], vz[0])));
                             if n[2] < 0.0 {
@@ -343,10 +455,20 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                             let c = hypso((zc - zmin) / span);
                             let rgb = c.map(|x| ((x as f64 * lit).clamp(0.0, 1.0) * 255.0) as u8);
                             let depth = (s[0].1 + s[1].1 + s[2].1) / 3.0;
-                            prims.push((depth, Prim::Tri([s[0].0, s[1].0, s[2].0], Color32::from_rgb(rgb[0], rgb[1], rgb[2]))));
+                            prims.push((
+                                depth,
+                                Prim::Tri(
+                                    [s[0].0, s[1].0, s[2].0],
+                                    Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+                                ),
+                            ));
                         }
                         if wire {
-                            let ec = if o.shaded { Color32::from_black_alpha(60) } else { col };
+                            let ec = if o.shaded {
+                                Color32::from_black_alpha(60)
+                            } else {
+                                col
+                            };
                             for k in 0..3 {
                                 seg(&mut prims, s[k], s[(k + 1) % 3], ec);
                             }
@@ -359,10 +481,16 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                     // facce rivolte verso l'osservatore
                     let front: Vec<bool> = (0..mesh.faces.len())
                         .map(|f| {
-                            let v: Vec<V3> = mesh.faces[f].iter().map(|&i| zs(mesh.pts[i as usize])).collect();
+                            let v: Vec<V3> = mesh.faces[f]
+                                .iter()
+                                .map(|&i| zs(mesh.pts[i as usize]))
+                                .collect();
                             let n = mesh.face_normal(f);
                             let n = [n[0], n[1], n[2] / o.zscale.max(1e-9)];
-                            let c0 = mul(v.iter().fold([0.0; 3], |a, b| add(a, *b)), 1.0 / v.len() as f64);
+                            let c0 = mul(
+                                v.iter().fold([0.0; 3], |a, b| add(a, *b)),
+                                1.0 / v.len() as f64,
+                            );
                             dot(n, sub(eye, c0)) > 0.0
                         })
                         .collect();
@@ -382,7 +510,13 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                             let pts = &mesh.faces[f];
                             for k in 1..pts.len().saturating_sub(1) {
                                 let t = [pts[0], pts[k], pts[k + 1]].map(|i| mesh.pts[i as usize]);
-                                let Some(s) = t.iter().map(|q| o.project(*q, rect)).collect::<Option<Vec<_>>>() else { continue };
+                                let Some(s) = t
+                                    .iter()
+                                    .map(|q| o.project(*q, rect))
+                                    .collect::<Option<Vec<_>>>()
+                                else {
+                                    continue;
+                                };
                                 let depth = (s[0].1 + s[1].1 + s[2].1) / 3.0;
                                 prims.push((depth, Prim::Tri([s[0].0, s[1].0, s[2].0], fc)));
                                 ztris.push([s[0], s[1], s[2]]);
@@ -394,7 +528,10 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                     let (_, _, fwd) = o.basis();
                     for ((a, b), fs) in mesh.display_edges_faces(Some(fwd)) {
                         let (pa, pb) = (mesh.pts[a as usize], mesh.pts[b as usize]);
-                        let (Some(sa), Some(sb)) = (o.project(pa, rect), o.project(pb, rect)) else { continue };
+                        let (Some(sa), Some(sb)) = (o.project(pa, rect), o.project(pb, rect))
+                        else {
+                            continue;
+                        };
                         if !o.shaded {
                             seg(&mut prims, sa, sb, col);
                         } else if fs.iter().any(|f| front[*f]) || fs.len() < 2 {
@@ -404,14 +541,27 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                 }
                 Geom::Point { p: q, z } => {
                     if let Some((s, d)) = o.project([q.x, q.y, *z], rect) {
-                        seg(&mut prims, (s - egui::vec2(2.5, 0.0), d), (s + egui::vec2(2.5, 0.0), d), col);
-                        seg(&mut prims, (s - egui::vec2(0.0, 2.5), d), (s + egui::vec2(0.0, 2.5), d), col);
+                        seg(
+                            &mut prims,
+                            (s - egui::vec2(2.5, 0.0), d),
+                            (s + egui::vec2(2.5, 0.0), d),
+                            col,
+                        );
+                        seg(
+                            &mut prims,
+                            (s - egui::vec2(0.0, 2.5), d),
+                            (s + egui::vec2(0.0, 2.5), d),
+                            col,
+                        );
                     }
                 }
                 Geom::MText { .. } | Geom::Hatch { .. } => {}
                 g => {
                     for pl in tess::tessellate(g, (o.dist * 0.002).max(1e-6)) {
-                        let s: Vec<Option<(Pos2, f64)>> = pl.iter().map(|q| o.project([q.x, q.y, drape.z(*q)], rect)).collect();
+                        let s: Vec<Option<(Pos2, f64)>> = pl
+                            .iter()
+                            .map(|q| o.project([q.x, q.y, drape.z(*q)], rect))
+                            .collect();
                         for w in s.windows(2) {
                             if let (Some(a), Some(b)) = (w[0], w[1]) {
                                 seg(&mut prims, a, b, col);
@@ -481,14 +631,38 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     // tripode degli assi in basso a sinistra
     let base = rect.left_bottom() + egui::vec2(50.0, -50.0);
     let (r, u, _) = o.basis();
-    for (axis, col, name) in [([1.0, 0.0, 0.0], Color32::from_rgb(230, 70, 70), "X"), ([0.0, 1.0, 0.0], Color32::from_rgb(90, 200, 90), "Y"), ([0.0, 0.0, 1.0], Color32::from_rgb(90, 140, 255), "Z")] {
+    for (axis, col, name) in [
+        ([1.0, 0.0, 0.0], Color32::from_rgb(230, 70, 70), "X"),
+        ([0.0, 1.0, 0.0], Color32::from_rgb(90, 200, 90), "Y"),
+        ([0.0, 0.0, 1.0], Color32::from_rgb(90, 140, 255), "Z"),
+    ] {
         let d = egui::vec2((dot(axis, r) * 32.0) as f32, -(dot(axis, u) * 32.0) as f32);
         p.line_segment([base, base + d], Stroke::new(2.0_f32, col));
-        p.text(base + d * 1.25, egui::Align2::CENTER_CENTER, name, FontId::proportional(12.0), col);
+        p.text(
+            base + d * 1.25,
+            egui::Align2::CENTER_CENTER,
+            name,
+            FontId::proportional(12.0),
+            col,
+        );
     }
     // controlli della finestra come in AutoCAD: [-][Personalizzata][Ombreggiato]
-    let label = format!("[-][{}][{}]", if o.persp { "Prospettiva" } else { "Parallela" }, if o.shaded { "Ombreggiato" } else { "Filo di ferro" });
-    p.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, label, FontId::proportional(13.0), Color32::from_gray(210));
+    let label = format!(
+        "[-][{}][{}]",
+        if o.persp { "Prospettiva" } else { "Parallela" },
+        if o.shaded {
+            "Ombreggiato"
+        } else {
+            "Filo di ferro"
+        }
+    );
+    p.text(
+        rect.left_top() + egui::vec2(8.0, 6.0),
+        egui::Align2::LEFT_TOP,
+        label,
+        FontId::proportional(13.0),
+        Color32::from_gray(210),
+    );
     p.text(rect.right_top() + egui::vec2(-10.0, 6.0), egui::Align2::RIGHT_TOP, "Trascinare: orbita · Maiusc/rotella premuta: pan · rotella: zoom · Esc o PIANTA: torna in 2D", FontId::proportional(12.0), Color32::from_gray(160));
 }
 
@@ -499,7 +673,10 @@ mod tests {
     #[test]
     fn proiezione_centro_e_profondita() {
         let mut d = Document::new();
-        d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 100.0) });
+        d.add(Geom::Line {
+            a: p2(0.0, 0.0),
+            b: p2(100.0, 100.0),
+        });
         let o = Orbit::fit(&d);
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0));
         let (c, z) = o.project(o.target, rect).unwrap();

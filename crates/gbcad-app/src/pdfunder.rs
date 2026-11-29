@@ -13,7 +13,10 @@ fn search_dirs() -> Vec<PathBuf> {
         v.push(d.join("Library").join("bin"));
         v.push(d);
     }
-    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+    {
         v.push(exe_dir.join("poppler").join("bin"));
         v.push(exe_dir.join("poppler").join("Library").join("bin"));
         v.push(exe_dir.join("poppler"));
@@ -26,7 +29,10 @@ fn search_dirs() -> Vec<PathBuf> {
 }
 
 fn which(name: &str) -> Option<PathBuf> {
-    search_dirs().into_iter().flat_map(|d| ["", ".exe"].map(|e| d.join(format!("{name}{e}")))).find(|p| p.is_file())
+    search_dirs()
+        .into_iter()
+        .flat_map(|d| ["", ".exe"].map(|e| d.join(format!("{name}{e}"))))
+        .find(|p| p.is_file())
 }
 
 const MISSING: &str = "Per inserire un PDF servono pdfinfo e pdftoppm (Poppler): mettili nella cartella «poppler» accanto a GB-CAD, oppure indica la loro cartella con la variabile GBCAD_POPPLER.";
@@ -41,7 +47,11 @@ pub fn info(pdf: &Path, page: Option<u32>) -> Result<(u32, f64, f64), String> {
     let out = c.arg(pdf).output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("file non leggibile").to_string());
+        return Err(String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .next()
+            .unwrap_or("file non leggibile")
+            .to_string());
     }
     let mut pages = 0;
     let (mut w, mut h) = (0.0, 0.0);
@@ -52,7 +62,10 @@ pub fn info(pdf: &Path, page: Option<u32>) -> Result<(u32, f64, f64), String> {
         // "Page size:      595.276 x 841.89 pts (A4)" o "Page    3 size: ..."
         if l.starts_with("Page") && l.contains("size:") {
             let r = l.split("size:").nth(1).unwrap_or("");
-            let n: Vec<f64> = r.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+            let n: Vec<f64> = r
+                .split_whitespace()
+                .filter_map(|t| t.parse().ok())
+                .collect();
             if n.len() >= 2 {
                 (w, h) = (n[0] * 25.4 / 72.0, n[1] * 25.4 / 72.0);
             }
@@ -67,15 +80,30 @@ pub fn info(pdf: &Path, page: Option<u32>) -> Result<(u32, f64, f64), String> {
 /// Disegna la pagina in un PNG (lato lungo `px`) e restituisce il percorso dell'immagine.
 pub fn render(pdf: &Path, page: u32, px: u32) -> Result<PathBuf, String> {
     let exe = which("pdftoppm").ok_or(MISSING)?;
-    let stem = pdf.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "pdf".into());
+    let stem = pdf
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "pdf".into());
     let name = format!("{stem}-pag{page}");
     // accanto al PDF, così il disegno lo ritrova; se la cartella non è scrivibile, nella cartella temporanea
-    let dirs = [pdf.parent().map(Path::to_path_buf).unwrap_or_default(), std::env::temp_dir()];
+    let dirs = [
+        pdf.parent().map(Path::to_path_buf).unwrap_or_default(),
+        std::env::temp_dir(),
+    ];
     let mut last = String::new();
     for dir in dirs {
         let prefix = dir.join(&name);
         let out = Command::new(&exe)
-            .args(["-f", &page.to_string(), "-l", &page.to_string(), "-png", "-singlefile", "-scale-to", &px.to_string()])
+            .args([
+                "-f",
+                &page.to_string(),
+                "-l",
+                &page.to_string(),
+                "-png",
+                "-singlefile",
+                "-scale-to",
+                &px.to_string(),
+            ])
             .arg(pdf)
             .arg(&prefix)
             .output()
@@ -84,7 +112,11 @@ pub fn render(pdf: &Path, page: u32, px: u32) -> Result<PathBuf, String> {
         if out.status.success() && png.is_file() {
             return Ok(png);
         }
-        last = String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("rendering non riuscito").to_string();
+        last = String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .next()
+            .unwrap_or("rendering non riuscito")
+            .to_string();
     }
     Err(last)
 }
@@ -101,7 +133,13 @@ pub struct PdfDlg {
 impl PdfDlg {
     pub fn open(path: PathBuf) -> Result<Self, String> {
         let (pages, _, _) = info(&path, None)?;
-        Ok(PdfDlg { path, pages, page: 1, quality: 4096, err: None })
+        Ok(PdfDlg {
+            path,
+            pages,
+            page: 1,
+            quality: 4096,
+            err: None,
+        })
     }
 
     /// Some(true) = inserisci, Some(false) = annulla.
@@ -157,12 +195,22 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let pdf = dir.join("prova.pdf");
         let mut doc = gbcad_core::Document::new();
-        doc.add(gbcad_core::Geom::line(gbcad_core::p2(0.0, 0.0), gbcad_core::p2(100.0, 50.0)));
-        let s = gbcad_plot::PlotSettings { paper_w: 297.0, paper_h: 210.0, ..Default::default() };
+        doc.add(gbcad_core::Geom::line(
+            gbcad_core::p2(0.0, 0.0),
+            gbcad_core::p2(100.0, 50.0),
+        ));
+        let s = gbcad_plot::PlotSettings {
+            paper_w: 297.0,
+            paper_h: 210.0,
+            ..Default::default()
+        };
         std::fs::write(&pdf, gbcad_plot::write_pdf(&gbcad_plot::plot(&doc, &s))).unwrap();
         let (n, w, h) = info(&pdf, Some(1)).unwrap();
         assert_eq!(n, 1);
-        assert!((w - 297.0).abs() < 0.5 && (h - 210.0).abs() < 0.5, "{w} x {h}");
+        assert!(
+            (w - 297.0).abs() < 0.5 && (h - 210.0).abs() < 0.5,
+            "{w} x {h}"
+        );
         let png = render(&pdf, 1, 1024).unwrap();
         let (pw, ph) = image::image_dimensions(&png).unwrap();
         assert_eq!(pw.max(ph), 1024);

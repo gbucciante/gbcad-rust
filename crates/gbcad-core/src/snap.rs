@@ -71,13 +71,35 @@ pub struct SnapModes {
 impl Default for SnapModes {
     fn default() -> Self {
         // come GB-CAD: finale, medio, centro, quadrante, intersezione
-        SnapModes { end: true, mid: true, cen: true, qua: true, int: true, per: false, tan: false, nea: false, nod: true, ins: true }
+        SnapModes {
+            end: true,
+            mid: true,
+            cen: true,
+            qua: true,
+            int: true,
+            per: false,
+            tan: false,
+            nea: false,
+            nod: true,
+            ins: true,
+        }
     }
 }
 
 impl SnapModes {
     pub fn only(k: SnapKind) -> Self {
-        let mut m = SnapModes { end: false, mid: false, cen: false, qua: false, int: false, per: false, tan: false, nea: false, nod: false, ins: false };
+        let mut m = SnapModes {
+            end: false,
+            mid: false,
+            cen: false,
+            qua: false,
+            int: false,
+            per: false,
+            tan: false,
+            nea: false,
+            nod: false,
+            ins: false,
+        };
         m.set(k, true);
         m
     }
@@ -177,11 +199,19 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
         Geom::Circle { c, r } => {
             push(SnapKind::Center, *c);
             for k in 0..4 {
-                push(SnapKind::Quadrant, *c + P2::polar(*r, k as f64 * std::f64::consts::FRAC_PI_2));
+                push(
+                    SnapKind::Quadrant,
+                    *c + P2::polar(*r, k as f64 * std::f64::consts::FRAC_PI_2),
+                );
             }
         }
         Geom::Arc { c, r, a0, a1 } => {
-            let arc = ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 };
+            let arc = ArcGeom {
+                c: *c,
+                r: *r,
+                a0: *a0,
+                a1: *a1,
+            };
             push(SnapKind::End, arc.start());
             push(SnapKind::End, arc.end());
             push(SnapKind::Mid, arc.mid());
@@ -207,7 +237,13 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
                 }
             }
         }
-        Geom::Ellipse { c, major, ratio, t0, t1 } => {
+        Geom::Ellipse {
+            c,
+            major,
+            ratio,
+            t0,
+            t1,
+        } => {
             push(SnapKind::Center, *c);
             let full = (sweep_ccw(*t0, *t1) - std::f64::consts::TAU).abs() < 1e-9;
             if !full {
@@ -217,7 +253,10 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
             for k in 0..4 {
                 let t = k as f64 * std::f64::consts::FRAC_PI_2;
                 if full || ang_in_arc(t, *t0, *t1) {
-                    push(SnapKind::Quadrant, tess::ellipse_point(*c, *major, *ratio, t));
+                    push(
+                        SnapKind::Quadrant,
+                        tess::ellipse_point(*c, *major, *ratio, t),
+                    );
                 }
             }
         }
@@ -267,7 +306,14 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
 }
 
 /// Cerca lo snap più adatto vicino al cursore. `from` è l'ultimo punto (per perpendicolare e tangente).
-pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, modes: &SnapModes, from: Option<P2>) -> Option<SnapHit> {
+pub fn find_snap(
+    doc: &Document,
+    ents: &[Entity],
+    cursor: P2,
+    aperture: f64,
+    modes: &SnapModes,
+    from: Option<P2>,
+) -> Option<SnapHit> {
     let probe = BBox::from_pts(cursor, cursor).inflate(aperture);
     let mut flat: Vec<Entity> = Vec::new();
     let mut hits: Vec<SnapHit> = Vec::new();
@@ -281,7 +327,10 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
         }
         if let Geom::Insert { p, .. } = &e.geom {
             if modes.ins {
-                hits.push(SnapHit { p: *p, kind: SnapKind::Insertion });
+                hits.push(SnapHit {
+                    p: *p,
+                    kind: SnapKind::Insertion,
+                });
             }
         }
         let mut sub = Vec::new();
@@ -303,7 +352,10 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
                         }
                         for p in intersect::prim_prim(a, b, false, false) {
                             if p.dist(cursor) <= aperture {
-                                hits.push(SnapHit { p, kind: SnapKind::Intersection });
+                                hits.push(SnapHit {
+                                    p,
+                                    kind: SnapKind::Intersection,
+                                });
                             }
                         }
                     }
@@ -319,7 +371,10 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
                         Prim::Seg(a, b) => line_foot(f, a, b),
                         Prim::Arc(arc) => arc.c + (f - arc.c).norm() * arc.r,
                     };
-                    hits.push(SnapHit { p: q, kind: SnapKind::Perpendicular });
+                    hits.push(SnapHit {
+                        p: q,
+                        kind: SnapKind::Perpendicular,
+                    });
                 }
                 if modes.tan {
                     if let Prim::Arc(arc) = pr {
@@ -329,7 +384,10 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
                             let off = (arc.r / d).acos();
                             for a in [base + off, base - off] {
                                 if arc.contains_angle(a) {
-                                    hits.push(SnapHit { p: arc.point_at(a), kind: SnapKind::Tangent });
+                                    hits.push(SnapHit {
+                                        p: arc.point_at(a),
+                                        kind: SnapKind::Tangent,
+                                    });
                                 }
                             }
                         }
@@ -351,7 +409,13 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
                 let q = intersect::prim_closest(&pr, cursor);
                 let d = q.dist(cursor);
                 if d <= aperture && best.map(|(bd, _)| d < bd).unwrap_or(true) {
-                    best = Some((d, SnapHit { p: q, kind: SnapKind::Nearest }));
+                    best = Some((
+                        d,
+                        SnapHit {
+                            p: q,
+                            kind: SnapKind::Nearest,
+                        },
+                    ));
                 }
             }
         }
@@ -373,7 +437,9 @@ pub fn entity_distance(doc: &Document, e: &Entity, q: P2) -> f64 {
                 if point_in_poly(q, &fr) {
                     0.0
                 } else {
-                    (0..4).map(|i| seg_dist(q, fr[i], fr[(i + 1) % 4])).fold(f64::INFINITY, f64::min)
+                    (0..4)
+                        .map(|i| seg_dist(q, fr[i], fr[(i + 1) % 4]))
+                        .fold(f64::INFINITY, f64::min)
                 }
             }
             Geom::Point { p, .. } => p.dist(q),
@@ -382,10 +448,15 @@ pub fn entity_distance(doc: &Document, e: &Entity, q: P2) -> f64 {
                 if point_in_poly(q, &poly) {
                     0.0
                 } else {
-                    (0..4).map(|i| seg_dist(q, poly[i], poly[(i + 1) % 4])).fold(f64::INFINITY, f64::min)
+                    (0..4)
+                        .map(|i| seg_dist(q, poly[i], poly[(i + 1) % 4]))
+                        .fold(f64::INFINITY, f64::min)
                 }
             }
-            g => intersect::prims(g).iter().map(|p| intersect::prim_dist(p, q)).fold(f64::INFINITY, f64::min),
+            g => intersect::prims(g)
+                .iter()
+                .map(|p| intersect::prim_dist(p, q))
+                .fold(f64::INFINITY, f64::min),
         };
         best = best.min(d);
     }
@@ -415,7 +486,12 @@ fn seg_hits_box(a: P2, b: P2, bb: &BBox) -> bool {
     if bb.contains(a) || bb.contains(b) {
         return true;
     }
-    let c = [bb.min, p2(bb.max.x, bb.min.y), bb.max, p2(bb.min.x, bb.max.y)];
+    let c = [
+        bb.min,
+        p2(bb.max.x, bb.min.y),
+        bb.max,
+        p2(bb.min.x, bb.max.y),
+    ];
     (0..4).any(|i| matches!(intersect::line_line(a, b, c[i], c[(i + 1) % 4]), Some((_, t, u)) if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)))
 }
 
@@ -442,7 +518,13 @@ pub fn select_box(doc: &Document, ents: &[Entity], bb: &BBox, crossing: bool) ->
         let hit = flat.iter().any(|f| {
             tess::tessellate(&f.geom, eb.width().max(eb.height()) * 1e-3)
                 .iter()
-                .any(|pl| if pl.len() == 1 { bb.contains(pl[0]) } else { pl.windows(2).any(|w| seg_hits_box(w[0], w[1], bb)) })
+                .any(|pl| {
+                    if pl.len() == 1 {
+                        bb.contains(pl[0])
+                    } else {
+                        pl.windows(2).any(|w| seg_hits_box(w[0], w[1], bb))
+                    }
+                })
         });
         if hit {
             out.push(e.id);

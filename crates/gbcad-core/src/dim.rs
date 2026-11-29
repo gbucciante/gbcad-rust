@@ -43,7 +43,12 @@ impl ArrowKind {
             _ => ArrowKind::Closed,
         }
     }
-    pub const ALL: [ArrowKind; 4] = [ArrowKind::Closed, ArrowKind::Tick, ArrowKind::Dot, ArrowKind::Open];
+    pub const ALL: [ArrowKind; 4] = [
+        ArrowKind::Closed,
+        ArrowKind::Tick,
+        ArrowKind::Dot,
+        ArrowKind::Open,
+    ];
 }
 
 /// Stile di quota (le variabili DIMxxx principali).
@@ -80,17 +85,47 @@ pub struct DimStyle {
 impl Default for DimStyle {
     fn default() -> Self {
         // come lo stile ISO-25 dei modelli metrici
-        DimStyle { name: "ISO-25".into(), txt: 2.5, asz: 2.5, exo: 0.625, exe: 1.25, gap: 0.625, dec: 2, scale: 1.0, dsep: ',', arrow: ArrowKind::Closed, text_style: "Standard".into(), post: String::new(), lfac: 1.0, adec: 0 }
+        DimStyle {
+            name: "ISO-25".into(),
+            txt: 2.5,
+            asz: 2.5,
+            exo: 0.625,
+            exe: 1.25,
+            gap: 0.625,
+            dec: 2,
+            scale: 1.0,
+            dsep: ',',
+            arrow: ArrowKind::Closed,
+            text_style: "Standard".into(),
+            post: String::new(),
+            lfac: 1.0,
+            adec: 0,
+        }
     }
 }
 
 impl DimStyle {
     pub fn standard() -> Self {
-        DimStyle { name: "Standard".into(), txt: 2.5, asz: 2.5, exo: 0.625, exe: 1.25, gap: 0.625, dec: 2, scale: 1.0, dsep: ',', ..Default::default() }
+        DimStyle {
+            name: "Standard".into(),
+            txt: 2.5,
+            asz: 2.5,
+            exo: 0.625,
+            exe: 1.25,
+            gap: 0.625,
+            dec: 2,
+            scale: 1.0,
+            dsep: ',',
+            ..Default::default()
+        }
     }
     pub fn fmt_len(&self, v: f64) -> String {
         let s = format!("{:.*}", self.dec, v * self.lfac);
-        let s = if self.dsep == '.' { s } else { s.replace('.', &self.dsep.to_string()) };
+        let s = if self.dsep == '.' {
+            s
+        } else {
+            s.replace('.', &self.dsep.to_string())
+        };
         if self.post.contains("<>") {
             self.post.replace("<>", &s)
         } else {
@@ -99,7 +134,11 @@ impl DimStyle {
     }
     pub fn fmt_ang(&self, rad_v: f64) -> String {
         let s = format!("{:.*}", self.adec.min(8), deg(rad_v));
-        let s = if self.dsep == '.' { s } else { s.replace('.', &self.dsep.to_string()) };
+        let s = if self.dsep == '.' {
+            s
+        } else {
+            s.replace('.', &self.dsep.to_string())
+        };
         format!("{s}°")
     }
 }
@@ -187,20 +226,44 @@ fn arrow(out: &mut Vec<Geom>, tip: P2, back: P2, st: &DimStyle) {
     match st.arrow {
         ArrowKind::Closed => {
             let w = back.perp() * (asz / 6.0);
-            out.push(Geom::Solid { pts: [tip, tip, base + w, base - w] });
+            out.push(Geom::Solid {
+                pts: [tip, tip, base + w, base - w],
+            });
         }
         ArrowKind::Open => {
             let w = back.perp() * (asz / 4.0);
-            out.push(Geom::Line { a: tip, b: base + w });
-            out.push(Geom::Line { a: tip, b: base - w });
+            out.push(Geom::Line {
+                a: tip,
+                b: base + w,
+            });
+            out.push(Geom::Line {
+                a: tip,
+                b: base - w,
+            });
         }
         ArrowKind::Tick => {
             let d = (back + back.perp()).norm() * (asz * 0.5);
-            out.push(Geom::Line { a: tip - d, b: tip + d });
+            out.push(Geom::Line {
+                a: tip - d,
+                b: tip + d,
+            });
         }
         ArrowKind::Dot => {
             let r = asz / 4.0;
-            out.push(Geom::Polyline { verts: vec![Vertex { p: tip + p2(-r / 2.0, 0.0), bulge: 1.0 }, Vertex { p: tip + p2(r / 2.0, 0.0), bulge: 1.0 }], closed: true, width: r });
+            out.push(Geom::Polyline {
+                verts: vec![
+                    Vertex {
+                        p: tip + p2(-r / 2.0, 0.0),
+                        bulge: 1.0,
+                    },
+                    Vertex {
+                        p: tip + p2(r / 2.0, 0.0),
+                        bulge: 1.0,
+                    },
+                ],
+                closed: true,
+                width: r,
+            });
         }
     }
 }
@@ -212,20 +275,53 @@ fn text_at(mid: P2, dir: P2, txt: &str, h: f64, st: &DimStyle, above: bool) -> (
         rot += PI;
         up = -up;
     }
-    let p = if above { mid + up * (st.gap * st.scale) } else { mid };
+    let p = if above {
+        mid + up * (st.gap * st.scale)
+    } else {
+        mid
+    };
     (
-        Geom::Text { p, align_pt: Some(p), height: h, rot: norm_ang(rot), value: txt.to_string(), style: st.text_style.clone(), h: HAlign::Center, v: if above { VAlign::Bottom } else { VAlign::Middle }, width_factor: 1.0 },
+        Geom::Text {
+            p,
+            align_pt: Some(p),
+            height: h,
+            rot: norm_ang(rot),
+            value: txt.to_string(),
+            style: st.text_style.clone(),
+            h: HAlign::Center,
+            v: if above {
+                VAlign::Bottom
+            } else {
+                VAlign::Middle
+            },
+            width_factor: 1.0,
+        },
         up,
     )
 }
 
 /// Le parti della quota come entità semplici, con lo stile dato.
 pub fn dim_geometry_with(g: &Geom, st: &DimStyle) -> Vec<Geom> {
-    let Geom::Dim { kind, p1, p2, dim_pt, text, height, .. } = g else { return vec![] };
+    let Geom::Dim {
+        kind,
+        p1,
+        p2,
+        dim_pt,
+        text,
+        height,
+        ..
+    } = g
+    else {
+        return vec![];
+    };
     let k = st.scale.max(1e-9);
     let h = if *height > 0.0 { *height } else { st.txt * k };
     let measured = measure_text(*kind, *p1, *p2, *dim_pt, st);
-    let val = if text.is_empty() || text == "<>" { measured } else { text.replace("<>", &measured) };
+    let val = if text.is_empty() || text == "<>" {
+        measured
+    } else {
+        text.replace("<>", &measured)
+    };
     let mut out = Vec::new();
     let asz = st.asz * k;
     match *kind {
@@ -238,7 +334,10 @@ pub fn dim_geometry_with(g: &Geom, st: &DimStyle) -> Vec<Geom> {
                 let l = v.len();
                 if l > st.exo * k {
                     let n = v / l;
-                    out.push(Geom::Line { a: p + n * (st.exo * k), b: d + n * (st.exe * k) });
+                    out.push(Geom::Line {
+                        a: p + n * (st.exo * k),
+                        b: d + n * (st.exe * k),
+                    });
                 }
             }
             let dl = d1.dist(d2);
@@ -247,7 +346,10 @@ pub fn dim_geometry_with(g: &Geom, st: &DimStyle) -> Vec<Geom> {
             if inside {
                 out.push(Geom::Line { a: d1, b: d2 });
             } else {
-                out.push(Geom::Line { a: d1 - dir * (asz * 2.0), b: d2 + dir * (asz * 2.0) });
+                out.push(Geom::Line {
+                    a: d1 - dir * (asz * 2.0),
+                    b: d2 + dir * (asz * 2.0),
+                });
             }
             for (tip, sgn) in [(d1, 1.0), (d2, -1.0)] {
                 let back = dir * (if inside { sgn } else { -sgn });
@@ -259,34 +361,63 @@ pub fn dim_geometry_with(g: &Geom, st: &DimStyle) -> Vec<Geom> {
             let c = *p1;
             let r = c.dist(*p2);
             let dirv = (*dim_pt - c).norm();
-            let dirv = if dirv.len() < EPS { (*p2 - c).norm() } else { dirv };
+            let dirv = if dirv.len() < EPS {
+                (*p2 - c).norm()
+            } else {
+                dirv
+            };
             let on = c + dirv * r;
             let outside = dim_pt.dist(c) > r;
-            let start = if *kind == DimKind::Diameter { c - dirv * r } else if outside { on } else { c };
+            let start = if *kind == DimKind::Diameter {
+                c - dirv * r
+            } else if outside {
+                on
+            } else {
+                c
+            };
             let end = if outside { *dim_pt } else { on };
             out.push(Geom::Line { a: start, b: end });
             arrow(&mut out, on, if outside { dirv } else { -dirv }, st);
             if *kind == DimKind::Diameter {
-                arrow(&mut out, c - dirv * r, if outside { -dirv } else { dirv }, st);
+                arrow(
+                    &mut out,
+                    c - dirv * r,
+                    if outside { -dirv } else { dirv },
+                    st,
+                );
             }
             // centro (DIMCEN)
             let cm = asz * 0.5;
-            out.push(Geom::Line { a: c - crate::geom::p2(cm, 0.0), b: c + crate::geom::p2(cm, 0.0) });
-            out.push(Geom::Line { a: c - crate::geom::p2(0.0, cm), b: c + crate::geom::p2(0.0, cm) });
+            out.push(Geom::Line {
+                a: c - crate::geom::p2(cm, 0.0),
+                b: c + crate::geom::p2(cm, 0.0),
+            });
+            out.push(Geom::Line {
+                a: c - crate::geom::p2(0.0, cm),
+                b: c + crate::geom::p2(0.0, cm),
+            });
             let tpos = if outside { *dim_pt } else { c.mid(on) };
             out.push(text_at(tpos, dirv, &val, h, st, true).0);
         }
         DimKind::Angular(v) => {
             let (s, e) = angular_span(v, *p1, *p2, *dim_pt);
             let r = v.dist(*dim_pt).max(1e-9);
-            out.push(Geom::Arc { c: v, r, a0: s, a1: e });
+            out.push(Geom::Arc {
+                c: v,
+                r,
+                a0: s,
+                a1: e,
+            });
             // linee di estensione dai lati fino all'arco
             for (ang, p) in [(s, *p1), (e, *p2)] {
                 let dir = P2::polar(1.0, ang);
                 let from = v + dir * (v.dist(p).min(r));
                 let to = v + dir * (r + st.exe * k);
                 if from.dist(to) > st.exo * k {
-                    out.push(Geom::Line { a: from + dir * (st.exo * k) * (if r > v.dist(p) { 1.0 } else { -1.0 }), b: to });
+                    out.push(Geom::Line {
+                        a: from + dir * (st.exo * k) * (if r > v.dist(p) { 1.0 } else { -1.0 }),
+                        b: to,
+                    });
                 }
             }
             let ps = v + P2::polar(r, s);

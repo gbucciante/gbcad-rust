@@ -9,10 +9,26 @@ use crate::{Command, Flow, Input, State, Want};
 pub fn make(name: &str) -> Option<Box<dyn Command>> {
     Some(match name {
         "region" => Box::new(RegionCmd),
-        "union" => Box::new(BoolCmd { op: BoolOp::Union, first: None, xor: false }),
-        "subtract" => Box::new(BoolCmd { op: BoolOp::Subtract, first: None, xor: false }),
-        "intersect" => Box::new(BoolCmd { op: BoolOp::Intersect, first: None, xor: false }),
-        "xor" => Box::new(BoolCmd { op: BoolOp::Union, first: None, xor: true }),
+        "union" => Box::new(BoolCmd {
+            op: BoolOp::Union,
+            first: None,
+            xor: false,
+        }),
+        "subtract" => Box::new(BoolCmd {
+            op: BoolOp::Subtract,
+            first: None,
+            xor: false,
+        }),
+        "intersect" => Box::new(BoolCmd {
+            op: BoolOp::Intersect,
+            first: None,
+            xor: false,
+        }),
+        "xor" => Box::new(BoolCmd {
+            op: BoolOp::Union,
+            first: None,
+            xor: true,
+        }),
         _ => return None,
     })
 }
@@ -39,7 +55,10 @@ fn take_sel(st: &mut State) -> Option<Vec<EntityId>> {
 struct RegionCmd;
 
 fn do_region(st: &mut State, ids: Vec<EntityId>) {
-    let ents: Vec<Entity> = ids.iter().filter_map(|id| st.doc.get(*id).cloned()).collect();
+    let ents: Vec<Entity> = ids
+        .iter()
+        .filter_map(|id| st.doc.get(*id).cloned())
+        .collect();
     let mut made: Vec<(Vec<Vertex>, Props)> = Vec::new();
     let mut used: Vec<EntityId> = Vec::new();
     let mut open: Vec<Entity> = Vec::new();
@@ -52,7 +71,13 @@ fn do_region(st: &mut State, ids: Vec<EntityId>) {
                 made.push((l, e.props.clone()));
                 used.push(e.id);
             }
-            None if matches!(e.geom, Geom::Line { .. } | Geom::Arc { .. } | Geom::Polyline { .. }) => open.push(e.clone()),
+            None if matches!(
+                e.geom,
+                Geom::Line { .. } | Geom::Arc { .. } | Geom::Polyline { .. }
+            ) =>
+            {
+                open.push(e.clone())
+            }
             None => {}
         }
     }
@@ -62,7 +87,9 @@ fn do_region(st: &mut State, ids: Vec<EntityId>) {
     while open.len() >= 2 && guard < 1000 {
         guard += 1;
         let geoms: Vec<Geom> = open.iter().map(|e| e.geom.clone()).collect();
-        let Some((g, idx)) = m::join(&geoms, tol.max(1e-6)) else { break };
+        let Some((g, idx)) = m::join(&geoms, tol.max(1e-6)) else {
+            break;
+        };
         let loop_ = hatch::closed_loop(&g);
         let ids_used: Vec<EntityId> = idx.iter().map(|i| open[*i].id).collect();
         let props = open[idx[0]].props.clone();
@@ -142,7 +169,11 @@ impl BoolCmd {
     }
     fn apply(&self, st: &mut State, a: Vec<EntityId>, b: Vec<EntityId>) {
         // i solidi 3D con le booleane BSP, le regioni con quelle piane
-        let has_solid = a.iter().chain(b.iter()).any(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Solid3d { .. })));
+        let has_solid = a.iter().chain(b.iter()).any(|id| {
+            st.doc
+                .get(*id)
+                .is_some_and(|e| matches!(e.geom, Geom::Solid3d { .. }))
+        });
         let (a, b) = if has_solid {
             if self.xor {
                 st.msg("ESCLUSIONE vale solo per le regioni: i solidi sono stati ignorati.");
@@ -154,7 +185,15 @@ impl BoolCmd {
                 };
                 crate::solid3d::solid_boolean(st, &a, &b, op, self.label());
             }
-            let keep = |v: Vec<EntityId>, st: &State| -> Vec<EntityId> { v.into_iter().filter(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Region { .. }))).collect() };
+            let keep = |v: Vec<EntityId>, st: &State| -> Vec<EntityId> {
+                v.into_iter()
+                    .filter(|id| {
+                        st.doc
+                            .get(*id)
+                            .is_some_and(|e| matches!(e.geom, Geom::Region { .. }))
+                    })
+                    .collect()
+            };
             let (a, b) = (keep(a, st), keep(b, st));
             if a.len() + b.len() == 0 {
                 return;
@@ -167,7 +206,9 @@ impl BoolCmd {
         let rb = regions_of(st, &b);
         let skipped = a.len() + b.len() - ra.len() - rb.len();
         if skipped > 0 {
-            st.msg(format!("{skipped} oggetti non sono regioni e sono stati ignorati (usare prima REGIONE)."));
+            st.msg(format!(
+                "{skipped} oggetti non sono regioni e sono stati ignorati (usare prima REGIONE)."
+            ));
         }
         if self.op != BoolOp::Subtract && ra.len() + rb.len() < 2 {
             st.msg("Servono almeno due regioni.");
@@ -182,7 +223,10 @@ impl BoolCmd {
         let lb: Vec<Vec<Vec<Vertex>>> = rb.iter().map(|r| r.1.clone()).collect();
         let loops = if self.xor {
             // la prima regione contro le altre: (A - B) più (B - A), che non si toccano
-            let (a1, b1): (Vec<_>, Vec<_>) = (vec![la[0].clone()], la[1..].iter().chain(lb.iter()).cloned().collect());
+            let (a1, b1): (Vec<_>, Vec<_>) = (
+                vec![la[0].clone()],
+                la[1..].iter().chain(lb.iter()).cloned().collect(),
+            );
             let mut l = boolean::boolean(&a1, &b1, BoolOp::Subtract, tol);
             l.extend(boolean::boolean(&b1, &a1, BoolOp::Subtract, tol));
             l
@@ -190,7 +234,11 @@ impl BoolCmd {
             boolean::boolean(&la, &lb, self.op, tol)
         };
         let first = ra.first().map(|r| r.0).unwrap_or_else(|| rb[0].0);
-        let props = st.doc.get(first).map(|e| e.props.clone()).unwrap_or_default();
+        let props = st
+            .doc
+            .get(first)
+            .map(|e| e.props.clone())
+            .unwrap_or_default();
         let all: Vec<EntityId> = ra.iter().chain(rb.iter()).map(|r| r.0).collect();
         st.checkpoint(self.label());
         st.doc.remove(&all);
@@ -199,7 +247,11 @@ impl BoolCmd {
         } else {
             let area = hatch::hatch_area(&loops);
             st.doc.add_with(Geom::Region { loops }, props);
-            st.msg(format!("{}: area risultante {}", self.label(), dim::fmt_len(area, 4)));
+            st.msg(format!(
+                "{}: area risultante {}",
+                self.label(),
+                dim::fmt_len(area, 4)
+            ));
         }
     }
 }

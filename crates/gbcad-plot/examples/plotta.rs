@@ -13,7 +13,13 @@ fn main() {
         Some(n) => gbcad_plot::Area::Layout(n.parse().unwrap_or(0)),
         None => gbcad_plot::Area::ModelExtents,
     };
-    let sheet = gbcad_plot::plot(&doc, &gbcad_plot::PlotSettings { area, ..Default::default() });
+    let sheet = gbcad_plot::plot(
+        &doc,
+        &gbcad_plot::PlotSettings {
+            area,
+            ..Default::default()
+        },
+    );
     if a[2].to_lowercase().ends_with(".svg") {
         std::fs::write(&a[2], gbcad_plot::write_svg(&sheet)).unwrap();
     } else {

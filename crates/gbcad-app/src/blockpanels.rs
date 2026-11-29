@@ -27,7 +27,10 @@ fn preview(p: &egui::Painter, r: Rect, doc: &Document, ents: &[Entity]) {
         v.s = 1.0;
     }
     let m = v.to_screen(r);
-    let st = render::Style { paper_white: false, lwt: false };
+    let st = render::Style {
+        paper_white: false,
+        lwt: false,
+    };
     let p = p.with_clip_rect(r);
     for e in ents.iter().take(4000) {
         render::draw_entity(&p, doc, e, &m, &st, None);
@@ -163,24 +166,57 @@ pub struct Library {
 }
 
 fn load(path: &PathBuf) -> Result<Document, String> {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    let bytes = if ext == "dwg" { crate::dwg::dwg_to_dxf(path)? } else { std::fs::read(path).map_err(|e| e.to_string())? };
-    gbcad_dxf::read_dxf_bytes(&bytes).map(|(d, _)| d).map_err(|e| e.to_string())
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let bytes = if ext == "dwg" {
+        crate::dwg::dwg_to_dxf(path)?
+    } else {
+        std::fs::read(path).map_err(|e| e.to_string())?
+    };
+    gbcad_dxf::read_dxf_bytes(&bytes)
+        .map(|(d, _)| d)
+        .map_err(|e| e.to_string())
 }
 
 impl Library {
     fn scan(&mut self) {
-        self.items.retain(|i| self.dir.as_ref().map(|d| !i.path.starts_with(d)).unwrap_or(true));
+        self.items.retain(|i| {
+            self.dir
+                .as_ref()
+                .map(|d| !i.path.starts_with(d))
+                .unwrap_or(true)
+        });
         let Some(d) = &self.dir else { return };
         let Ok(rd) = std::fs::read_dir(d) else { return };
-        let mut v: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().map(|e| matches!(e.to_string_lossy().to_ascii_lowercase().as_str(), "dxf" | "dwg")).unwrap_or(false)).collect();
+        let mut v: Vec<PathBuf> = rd
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.extension()
+                    .map(|e| {
+                        matches!(
+                            e.to_string_lossy().to_ascii_lowercase().as_str(),
+                            "dxf" | "dwg"
+                        )
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
         v.sort();
         for p in v {
             if self.items.iter().any(|i| i.path == p) {
                 continue;
             }
-            let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-            self.items.push(LibItem { path: p, name, doc: None });
+            let name = p
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            self.items.push(LibItem {
+                path: p,
+                name,
+                doc: None,
+            });
         }
     }
 }

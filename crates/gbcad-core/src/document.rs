@@ -1,9 +1,9 @@
 //! Il documento: livelli, tipi di linea, blocchi, spazio modello e layout, annulla/ripristina.
 
 use crate::color::Color;
+use crate::dim::{self, DimStyle};
 use crate::entity::*;
 use crate::geom::*;
-use crate::dim::{self, DimStyle};
 use crate::tess;
 use std::collections::BTreeMap;
 
@@ -21,7 +21,16 @@ pub struct Layer {
 
 impl Layer {
     pub fn new(name: &str, color: u8) -> Self {
-        Layer { name: name.into(), color: Color::Aci(color), linetype: "CONTINUOUS".into(), lineweight: LineWeight::Default, on: true, frozen: false, locked: false, plot: true }
+        Layer {
+            name: name.into(),
+            color: Color::Aci(color),
+            linetype: "CONTINUOUS".into(),
+            lineweight: LineWeight::Default,
+            on: true,
+            frozen: false,
+            locked: false,
+            plot: true,
+        }
     }
     pub fn visible(&self) -> bool {
         self.on && !self.frozen
@@ -38,7 +47,11 @@ pub struct Linetype {
 
 impl Linetype {
     pub fn new(name: &str, description: &str, pattern: &[f64]) -> Self {
-        Linetype { name: name.into(), description: description.into(), pattern: pattern.to_vec() }
+        Linetype {
+            name: name.into(),
+            description: description.into(),
+            pattern: pattern.to_vec(),
+        }
     }
     pub fn total(&self) -> f64 {
         self.pattern.iter().map(|v| v.abs()).sum()
@@ -50,11 +63,27 @@ impl Linetype {
             Linetype::new("DASHED", "Tratteggiata __ __ __", &[12.7, -6.35]),
             Linetype::new("HIDDEN", "Nascosta _ _ _ _", &[6.35, -3.175]),
             Linetype::new("CENTER", "Asse ____ _ ____ _", &[31.75, -6.35, 6.35, -6.35]),
-            Linetype::new("DASHDOT", "Tratto punto __ . __ .", &[12.7, -6.35, 0.0, -6.35]),
+            Linetype::new(
+                "DASHDOT",
+                "Tratto punto __ . __ .",
+                &[12.7, -6.35, 0.0, -6.35],
+            ),
             Linetype::new("DOT", "Punteggiata . . . .", &[0.0, -6.35]),
-            Linetype::new("PHANTOM", "Fantasma ____ _ _ ____", &[31.75, -6.35, 6.35, -6.35, 6.35, -6.35]),
-            Linetype::new("BORDER", "Bordo __ __ . __ __ .", &[12.7, -6.35, 12.7, -6.35, 0.0, -6.35]),
-            Linetype::new("DIVIDE", "Divisione __ . . __ . .", &[12.7, -6.35, 0.0, -6.35, 0.0, -6.35]),
+            Linetype::new(
+                "PHANTOM",
+                "Fantasma ____ _ _ ____",
+                &[31.75, -6.35, 6.35, -6.35, 6.35, -6.35],
+            ),
+            Linetype::new(
+                "BORDER",
+                "Bordo __ __ . __ __ .",
+                &[12.7, -6.35, 12.7, -6.35, 0.0, -6.35],
+            ),
+            Linetype::new(
+                "DIVIDE",
+                "Divisione __ . . __ . .",
+                &[12.7, -6.35, 0.0, -6.35, 0.0, -6.35],
+            ),
         ]
     }
 }
@@ -113,7 +142,76 @@ pub struct TextStyle {
 
 impl TextStyle {
     pub fn new(name: &str, font: &str) -> Self {
-        TextStyle { name: name.into(), font: font.into(), height: 0.0, width_factor: 1.0, oblique: 0.0 }
+        TextStyle {
+            name: name.into(),
+            font: font.into(),
+            height: 0.0,
+            width_factor: 1.0,
+            oblique: 0.0,
+        }
+    }
+}
+
+/// Una finestra affiancata dello spazio modello (tabella VPORT *ACTIVE): angoli in frazioni
+/// dell'area di disegno (0..1, origine in basso a sinistra), centro e altezza della vista.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub ll: P2,
+    pub ur: P2,
+    pub c: P2,
+    /// altezza della vista in unità di disegno; 0 = da prendere dalla vista corrente
+    pub h: f64,
+}
+
+/// Le disposizioni di FINESTRE (VPORTS): "1", "2V", "2H", "3D", "3S", "3A", "3B", "3V", "3H", "4".
+/// 2V = affiancate, 2H = sovrapposte; 3D/3S/3A/3B = la grande a destra/sinistra/sopra/sotto.
+pub fn tile_layout(kind: &str) -> Vec<Tile> {
+    let t = |x0: f64, y0: f64, x1: f64, y1: f64| Tile {
+        ll: P2::new(x0, y0),
+        ur: P2::new(x1, y1),
+        c: P2::ZERO,
+        h: 0.0,
+    };
+    match kind.to_ascii_uppercase().as_str() {
+        "2V" => vec![t(0.0, 0.0, 0.5, 1.0), t(0.5, 0.0, 1.0, 1.0)],
+        "2H" => vec![t(0.0, 0.5, 1.0, 1.0), t(0.0, 0.0, 1.0, 0.5)],
+        "3D" | "3R" => vec![
+            t(0.5, 0.0, 1.0, 1.0),
+            t(0.0, 0.5, 0.5, 1.0),
+            t(0.0, 0.0, 0.5, 0.5),
+        ],
+        "3S" | "3L" => vec![
+            t(0.0, 0.0, 0.5, 1.0),
+            t(0.5, 0.5, 1.0, 1.0),
+            t(0.5, 0.0, 1.0, 0.5),
+        ],
+        "3A" => vec![
+            t(0.0, 0.5, 1.0, 1.0),
+            t(0.0, 0.0, 0.5, 0.5),
+            t(0.5, 0.0, 1.0, 0.5),
+        ],
+        "3B" => vec![
+            t(0.0, 0.0, 1.0, 0.5),
+            t(0.0, 0.5, 0.5, 1.0),
+            t(0.5, 0.5, 1.0, 1.0),
+        ],
+        "3V" => vec![
+            t(0.0, 0.0, 1.0 / 3.0, 1.0),
+            t(1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0),
+            t(2.0 / 3.0, 0.0, 1.0, 1.0),
+        ],
+        "3H" => vec![
+            t(0.0, 2.0 / 3.0, 1.0, 1.0),
+            t(0.0, 1.0 / 3.0, 1.0, 2.0 / 3.0),
+            t(0.0, 0.0, 1.0, 1.0 / 3.0),
+        ],
+        "4" => vec![
+            t(0.0, 0.5, 0.5, 1.0),
+            t(0.5, 0.5, 1.0, 1.0),
+            t(0.0, 0.0, 0.5, 0.5),
+            t(0.5, 0.0, 1.0, 0.5),
+        ],
+        _ => vec![],
     }
 }
 
@@ -132,7 +230,14 @@ pub struct LayerState {
 
 impl LayerState {
     pub fn capture(name: &str, doc: &Document) -> Self {
-        LayerState { name: name.to_string(), layers: doc.layers.iter().map(|l| (l.name.clone(), l.on, l.frozen, l.locked, l.color)).collect() }
+        LayerState {
+            name: name.to_string(),
+            layers: doc
+                .layers
+                .iter()
+                .map(|l| (l.name.clone(), l.on, l.frozen, l.locked, l.color))
+                .collect(),
+        }
     }
     pub fn restore(&self, doc: &mut Document) -> usize {
         let mut n = 0;
@@ -161,7 +266,15 @@ pub struct Header {
 
 impl Default for Header {
     fn default() -> Self {
-        Header { ltscale: 1.0, textsize: 2.5, dimtxt: 2.5, insunits: 4, pdmode: 0, pdsize: 0.0, luprec: 4 }
+        Header {
+            ltscale: 1.0,
+            textsize: 2.5,
+            dimtxt: 2.5,
+            insunits: 4,
+            pdmode: 0,
+            pdsize: 0.0,
+            luprec: 4,
+        }
     }
 }
 
@@ -196,6 +309,10 @@ pub struct Document {
     pub anno_vp: std::cell::Cell<Option<f64>>,
     /// Editor di blocchi aperto.
     pub bedit: Option<BlockEdit>,
+    /// Finestre affiancate dello spazio modello (vuoto o una sola = vista unica).
+    pub tiles: Vec<Tile>,
+    /// La finestra corrente fra `tiles`.
+    pub tile_active: usize,
     next_id: EntityId,
 }
 
@@ -208,7 +325,13 @@ impl Default for Document {
 impl Document {
     pub fn new() -> Self {
         Document {
-            layers: vec![Layer::new("0", 7), Layer { plot: false, ..Layer::new("Defpoints", 7) }],
+            layers: vec![
+                Layer::new("0", 7),
+                Layer {
+                    plot: false,
+                    ..Layer::new("Defpoints", 7)
+                },
+            ],
             current_layer: "0".into(),
             current_color: Color::ByLayer,
             current_linetype: None,
@@ -216,10 +339,18 @@ impl Document {
             linetypes: Linetype::standard(),
             blocks: BTreeMap::new(),
             model: Vec::new(),
-            layouts: vec![Layout { name: "Layout1".into(), paper_w: 420.0, paper_h: 297.0, entities: Vec::new() }],
+            layouts: vec![Layout {
+                name: "Layout1".into(),
+                paper_w: 420.0,
+                paper_h: 297.0,
+                entities: Vec::new(),
+            }],
             space: Space::Model,
             header: Header::default(),
-            text_styles: vec![TextStyle::new("Standard", "arial.ttf"), TextStyle::new("Annotativo", "arial.ttf")],
+            text_styles: vec![
+                TextStyle::new("Standard", "arial.ttf"),
+                TextStyle::new("Annotativo", "arial.ttf"),
+            ],
             current_text_style: "Standard".into(),
             dim_styles: vec![DimStyle::default(), DimStyle::standard()],
             current_dim_style: "ISO-25".into(),
@@ -230,6 +361,8 @@ impl Document {
             anno_scale: 1.0,
             anno_vp: std::cell::Cell::new(None),
             bedit: None,
+            tiles: Vec::new(),
+            tile_active: 0,
             next_id: 1,
         }
     }
@@ -242,10 +375,14 @@ impl Document {
 
     /* ----- livelli ----- */
     pub fn layer(&self, name: &str) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+        self.layers
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
     }
     pub fn layer_mut(&mut self, name: &str) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name))
+        self.layers
+            .iter_mut()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
     }
     pub fn ensure_layer(&mut self, name: &str) -> &mut Layer {
         if self.layer(name).is_none() {
@@ -258,28 +395,49 @@ impl Document {
         self.dim_styles
             .iter()
             .find(|d| d.name.eq_ignore_ascii_case(name))
-            .or_else(|| self.dim_styles.iter().find(|d| d.name.eq_ignore_ascii_case(&self.current_dim_style)))
+            .or_else(|| {
+                self.dim_styles
+                    .iter()
+                    .find(|d| d.name.eq_ignore_ascii_case(&self.current_dim_style))
+            })
             .or_else(|| self.dim_styles.first())
             .expect("almeno uno stile di quota")
     }
     pub fn dim_style_mut(&mut self, name: &str) -> Option<&mut DimStyle> {
-        self.dim_styles.iter_mut().find(|d| d.name.eq_ignore_ascii_case(name))
+        self.dim_styles
+            .iter_mut()
+            .find(|d| d.name.eq_ignore_ascii_case(name))
     }
     pub fn text_style(&self, name: &str) -> Option<&TextStyle> {
-        self.text_styles.iter().find(|d| d.name.eq_ignore_ascii_case(name))
+        self.text_styles
+            .iter()
+            .find(|d| d.name.eq_ignore_ascii_case(name))
     }
     /// Le parti di una quota (linee, frecce, testo) con il suo stile.
     pub fn dim_parts(&self, g: &Geom) -> Vec<Geom> {
-        let Geom::Dim { style, .. } = g else { return vec![] };
+        let Geom::Dim { style, .. } = g else {
+            return vec![];
+        };
         dim::dim_geometry_with(g, self.dim_style(style))
     }
     pub fn linetype(&self, name: &str) -> Option<&Linetype> {
-        self.linetypes.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+        self.linetypes
+            .iter()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
     }
 
     /// Proprietà correnti per una nuova entità (livello, colore, tipo e spessore correnti).
     pub fn current_props(&self) -> Props {
-        Props { layer: self.current_layer.clone(), color: self.current_color, linetype: self.current_linetype.clone(), lineweight: self.current_lineweight, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }
+        Props {
+            layer: self.current_layer.clone(),
+            color: self.current_color,
+            linetype: self.current_linetype.clone(),
+            lineweight: self.current_lineweight,
+            ltscale: 1.0,
+            annotative: false,
+            elev: 0.0,
+            zs: Vec::new(),
+        }
     }
 
     /* ----- spazi ----- */
@@ -365,8 +523,21 @@ impl Document {
     /* ----- blocchi ----- */
     /// Le entità di un INSERT nel sistema del disegno (un livello di annidamento; i blocchi annidati restano INSERT).
     pub fn explode_insert(&self, g: &Geom) -> Vec<Entity> {
-        let Geom::Insert { name, p, sx, sy, rot, attrs, dynv } = g else { return vec![] };
-        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let Geom::Insert {
+            name,
+            p,
+            sx,
+            sy,
+            rot,
+            attrs,
+            dynv,
+        } = g
+        else {
+            return vec![];
+        };
+        let Some(b) = self.blocks.get(name) else {
+            return vec![];
+        };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
         let dents;
         let src: &[Entity] = match (&b.dynamic, dynv) {
@@ -380,18 +551,25 @@ impl Document {
             }
             _ => &b.entities,
         };
-        src
-            .iter()
+        src.iter()
             .map(|e| {
                 // gli attributi mostrano il valore dell'inserimento (o quello predefinito)
                 let g = match &e.geom {
                     Geom::AttDef { tag, value, .. } => {
-                        let v = attrs.iter().find(|a| a.0.eq_ignore_ascii_case(tag)).map(|a| a.1.as_str()).unwrap_or(value);
+                        let v = attrs
+                            .iter()
+                            .find(|a| a.0.eq_ignore_ascii_case(tag))
+                            .map(|a| a.1.as_str())
+                            .unwrap_or(value);
                         e.geom.attdef_text(v).unwrap()
                     }
                     g => g.clone(),
                 };
-                Entity { id: 0, props: e.props.clone(), geom: g.transformed(&m) }
+                Entity {
+                    id: 0,
+                    props: e.props.clone(),
+                    geom: g.transformed(&m),
+                }
             })
             .collect()
     }
@@ -399,18 +577,38 @@ impl Document {
     /* ----- blocchi dinamici ----- */
     /// Le maniglie dinamiche di un inserimento: (tipo, punto nel disegno). Vedi [`crate::dynblock::DynDef::grips`].
     pub fn dyn_grips(&self, g: &Geom) -> Vec<(char, P2)> {
-        let Geom::Insert { name, p, sx, sy, rot, dynv, .. } = g else { return vec![] };
-        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let Geom::Insert {
+            name,
+            p,
+            sx,
+            sy,
+            rot,
+            dynv,
+            ..
+        } = g
+        else {
+            return vec![];
+        };
+        let Some(b) = self.blocks.get(name) else {
+            return vec![];
+        };
         let Some(d) = &b.dynamic else { return vec![] };
         let inst = dynv.as_deref().cloned().unwrap_or_default();
-        let one = crate::dynblock::DynInst { nx: 1, ny: 1, ..inst.clone() };
+        let one = crate::dynblock::DynInst {
+            nx: 1,
+            ny: 1,
+            ..inst.clone()
+        };
         let mut bb = BBox::EMPTY;
         for e in d.apply(&b.entities, &one) {
             bb.union(&self.entity_bbox(&e));
         }
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
         let ext = (!bb.is_empty()).then_some(bb);
-        d.grips(ext, b.base, &inst).into_iter().map(|(k, q)| (k, m.apply(q))).collect()
+        d.grips(ext, b.base, &inst)
+            .into_iter()
+            .map(|(k, q)| (k, m.apply(q)))
+            .collect()
     }
 
     /// Tutte le maniglie di un oggetto: quelle normali e, per i blocchi dinamici, quelle dei parametri.
@@ -433,12 +631,31 @@ impl Document {
             return crate::grips::move_grip(g, i, np);
         }
         let dg = self.dyn_grips(g);
-        let Some(&(kind, old)) = dg.get(i - n0) else { return g.clone() };
-        let Geom::Insert { name, p, sx, sy, rot, dynv, .. } = g else { return g.clone() };
-        let Some(b) = self.blocks.get(name) else { return g.clone() };
-        let Some(d) = &b.dynamic else { return g.clone() };
+        let Some(&(kind, old)) = dg.get(i - n0) else {
+            return g.clone();
+        };
+        let Geom::Insert {
+            name,
+            p,
+            sx,
+            sy,
+            rot,
+            dynv,
+            ..
+        } = g
+        else {
+            return g.clone();
+        };
+        let Some(b) = self.blocks.get(name) else {
+            return g.clone();
+        };
+        let Some(d) = &b.dynamic else {
+            return g.clone();
+        };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
-        let Some(inv) = m.invert() else { return g.clone() };
+        let Some(inv) = m.invert() else {
+            return g.clone();
+        };
         let (lo, ln) = (inv.apply(old), inv.apply(np));
         let mut inst = dynv.as_deref().cloned().unwrap_or_default();
         match kind {
@@ -462,7 +679,11 @@ impl Document {
             }
             'S' => {
                 // la maniglia degli stati passa allo stato seguente
-                let cur = d.states.iter().position(|s| s.0.eq_ignore_ascii_case(&inst.st)).unwrap_or(0);
+                let cur = d
+                    .states
+                    .iter()
+                    .position(|s| s.0.eq_ignore_ascii_case(&inst.st))
+                    .unwrap_or(0);
                 if let Some(s) = d.states.get((cur + 1) % d.states.len().max(1)) {
                     inst.st = s.0.clone();
                 }
@@ -497,7 +718,16 @@ impl Document {
             if b.xref.is_some() || bn.starts_with('*') {
                 continue;
             }
-            self.blocks.insert(pre(bn), Block { name: pre(bn), base: b.base, entities: b.entities.iter().map(fix).collect(), xref: None, dynamic: b.dynamic.clone() });
+            self.blocks.insert(
+                pre(bn),
+                Block {
+                    name: pre(bn),
+                    base: b.base,
+                    entities: b.entities.iter().map(fix).collect(),
+                    xref: None,
+                    dynamic: b.dynamic.clone(),
+                },
+            );
         }
         for l in &x.layers {
             if l.name == "0" || self.layer(&pre(&l.name)).is_some() {
@@ -508,7 +738,16 @@ impl Document {
             self.layers.push(nl);
         }
         let ents = x.model.iter().map(fix).collect();
-        self.blocks.insert(name.to_string(), Block { name: name.to_string(), base: P2::ZERO, entities: ents, xref: Some(path.to_string()), dynamic: None });
+        self.blocks.insert(
+            name.to_string(),
+            Block {
+                name: name.to_string(),
+                base: P2::ZERO,
+                entities: ents,
+                xref: Some(path.to_string()),
+                dynamic: None,
+            },
+        );
     }
 
     /// Stacca un riferimento esterno: via il blocco, i suoi dipendenti, i livelli e gli inserimenti.
@@ -517,7 +756,8 @@ impl Document {
         self.blocks.retain(|k, _| k != name && !k.starts_with(&dep));
         self.layers.retain(|l| !l.name.starts_with(&dep));
         let is_ref = |e: &Entity| matches!(&e.geom, Geom::Insert { name: n, .. } if n == name);
-        let before = self.model.len() + self.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
+        let before =
+            self.model.len() + self.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
         self.model.retain(|e| !is_ref(e));
         for l in &mut self.layouts {
             l.entities.retain(|e| !is_ref(e));
@@ -527,14 +767,31 @@ impl Document {
 
     /// Gli attributi di un inserimento come (etichetta, testo già posizionato nel disegno).
     pub fn insert_attribs(&self, g: &Geom) -> Vec<(String, Geom)> {
-        let Geom::Insert { name, p, sx, sy, rot, attrs, .. } = g else { return vec![] };
-        let Some(b) = self.blocks.get(name) else { return vec![] };
+        let Geom::Insert {
+            name,
+            p,
+            sx,
+            sy,
+            rot,
+            attrs,
+            ..
+        } = g
+        else {
+            return vec![];
+        };
+        let Some(b) = self.blocks.get(name) else {
+            return vec![];
+        };
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
         b.entities
             .iter()
             .filter_map(|e| match &e.geom {
                 Geom::AttDef { tag, value, .. } => {
-                    let v = attrs.iter().find(|a| a.0.eq_ignore_ascii_case(tag)).map(|a| a.1.as_str()).unwrap_or(value);
+                    let v = attrs
+                        .iter()
+                        .find(|a| a.0.eq_ignore_ascii_case(tag))
+                        .map(|a| a.1.as_str())
+                        .unwrap_or(value);
                     Some((tag.clone(), e.geom.attdef_text(v)?.transformed(&m)))
                 }
                 _ => None,
@@ -554,12 +811,16 @@ impl Document {
         let f = self.anno_factor();
         let mut g = g.clone();
         match &mut g {
-            Geom::Text { height, .. } | Geom::MText { height, .. } | Geom::AttDef { height, .. } => *height *= f,
+            Geom::Text { height, .. }
+            | Geom::MText { height, .. }
+            | Geom::AttDef { height, .. } => *height *= f,
             Geom::Leader { height, arrow, .. } => {
                 *height = if *height > 0.0 { *height * f } else { 2.5 * f };
                 *arrow = if *arrow > 0.0 { *arrow * f } else { 0.0 };
             }
-            Geom::Table { cols, rows, height, .. } => {
+            Geom::Table {
+                cols, rows, height, ..
+            } => {
                 cols.iter_mut().for_each(|c| *c *= f);
                 rows.iter_mut().for_each(|r| *r *= f);
                 *height *= f;
@@ -578,7 +839,11 @@ impl Document {
                 let mut ds = self.dim_style(style).clone();
                 ds.scale *= self.anno_factor();
                 for g in dim::dim_geometry_with(&e.geom, &ds) {
-                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                    out.push(Entity {
+                        id: e.id,
+                        props: e.props.clone(),
+                        geom: g,
+                    });
                 }
                 return;
             }
@@ -609,15 +874,27 @@ impl Document {
             }
             Geom::Dim { .. } => {
                 for g in self.dim_parts(&e.geom) {
-                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                    out.push(Entity {
+                        id: e.id,
+                        props: e.props.clone(),
+                        geom: g,
+                    });
                 }
             }
             Geom::Leader { .. } | Geom::Table { .. } => {
                 for g in crate::annot::parts(&e.geom) {
-                    out.push(Entity { id: e.id, props: e.props.clone(), geom: g });
+                    out.push(Entity {
+                        id: e.id,
+                        props: e.props.clone(),
+                        geom: g,
+                    });
                 }
             }
-            Geom::AttDef { tag, .. } => out.push(Entity { id: e.id, props: e.props.clone(), geom: e.geom.attdef_text(tag).unwrap() }),
+            Geom::AttDef { tag, .. } => out.push(Entity {
+                id: e.id,
+                props: e.props.clone(),
+                geom: e.geom.attdef_text(tag).unwrap(),
+            }),
             _ => out.push(e.clone()),
         }
     }
@@ -656,7 +933,10 @@ impl Document {
 
     /// Effettivo colore RGB di un'entità già "appiattita".
     pub fn rgb_of(&self, e: &Entity) -> [u8; 3] {
-        let lc = self.entity_layer(e).map(|l| l.color).unwrap_or(Color::Aci(7));
+        let lc = self
+            .entity_layer(e)
+            .map(|l| l.color)
+            .unwrap_or(Color::Aci(7));
         e.props.color.resolve(lc, None)
     }
     /// Indice ACI effettivo di un oggetto (None per i colori RGB), per le tabelle di stampa CTB.
@@ -679,11 +959,23 @@ impl Document {
             Some(n) => Some(n.clone()),
             None => None,
         };
-        let name = name.or_else(|| self.entity_layer(e).map(|l| l.linetype.clone())).unwrap_or_default();
-        self.linetype(&name).map(|l| l.pattern.iter().map(|v| v * self.header.ltscale * e.props.ltscale).collect()).unwrap_or_default()
+        let name = name
+            .or_else(|| self.entity_layer(e).map(|l| l.linetype.clone()))
+            .unwrap_or_default();
+        self.linetype(&name)
+            .map(|l| {
+                l.pattern
+                    .iter()
+                    .map(|v| v * self.header.ltscale * e.props.ltscale)
+                    .collect()
+            })
+            .unwrap_or_default()
     }
     pub fn lineweight_mm(&self, e: &Entity) -> f64 {
-        let ll = self.entity_layer(e).map(|l| l.lineweight).unwrap_or(LineWeight::Default);
+        let ll = self
+            .entity_layer(e)
+            .map(|l| l.lineweight)
+            .unwrap_or(LineWeight::Default);
         e.props.lineweight.mm(ll)
     }
 }
@@ -698,7 +990,11 @@ pub struct History {
 
 impl History {
     pub fn new() -> Self {
-        History { undo: Vec::new(), redo: Vec::new(), limit: 200 }
+        History {
+            undo: Vec::new(),
+            redo: Vec::new(),
+            limit: 200,
+        }
     }
     /// Da chiamare PRIMA di modificare il documento.
     pub fn push(&mut self, label: &str, doc: &Document) {

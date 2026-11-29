@@ -1,6 +1,7 @@
 //! Lettura (R10…2018+, ASCII) e scrittura (R12 e 2000) dei file DXF.
 
 mod dimfile;
+pub mod imgsize;
 mod reader;
 mod text;
 mod writer;
@@ -23,7 +24,12 @@ fn for_export(doc: &gbcad_core::Document) -> std::borrow::Cow<'_, gbcad_core::Do
         d.bedit = None;
         return std::borrow::Cow::Owned(for_export(&d).into_owned());
     }
-    let xrefs: Vec<String> = doc.blocks.values().filter(|b| b.xref.is_some()).map(|b| format!("{}|", b.name)).collect();
+    let xrefs: Vec<String> = doc
+        .blocks
+        .values()
+        .filter(|b| b.xref.is_some())
+        .map(|b| format!("{}|", b.name))
+        .collect();
     if xrefs.is_empty() {
         return std::borrow::Cow::Borrowed(doc);
     }

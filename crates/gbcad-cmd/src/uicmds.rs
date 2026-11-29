@@ -4,7 +4,7 @@
 use gbcad_core::*;
 
 use crate::draw::fmt;
-use crate::form::{form, Step};
+use crate::form::{form, form_p, Step};
 use crate::{State, ViewRequest};
 
 fn any(_: &Geom) -> bool {
@@ -15,10 +15,22 @@ fn is_vp(g: &Geom) -> bool {
 }
 
 /// Unità di inserimento ($INSUNITS) proposte da UNITA.
-pub const UNITS: [(i32, &str, &str); 7] = [(0, "S", "Senza unità"), (1, "P", "Pollici"), (2, "PI", "Piedi"), (4, "MM", "Millimetri"), (5, "CM", "Centimetri"), (6, "M", "Metri"), (7, "KM", "Chilometri")];
+pub const UNITS: [(i32, &str, &str); 7] = [
+    (0, "S", "Senza unità"),
+    (1, "P", "Pollici"),
+    (2, "PI", "Piedi"),
+    (4, "MM", "Millimetri"),
+    (5, "CM", "Centimetri"),
+    (6, "M", "Metri"),
+    (7, "KM", "Chilometri"),
+];
 
 pub fn units_name(u: i32) -> &'static str {
-    UNITS.iter().find(|x| x.0 == u).map(|x| x.2).unwrap_or("Altro")
+    UNITS
+        .iter()
+        .find(|x| x.0 == u)
+        .map(|x| x.2)
+        .unwrap_or("Altro")
 }
 
 /// "1:100", "100", "1/50", "2:1" → unità di modello per unità di carta.
@@ -50,7 +62,7 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
             let m = (bb.width().max(bb.height()) * 0.05).max(1.0);
             st.view_request = Some(ViewRequest::Window(BBox { min: bb.min - p2(m, m), max: bb.max + p2(m, m) }));
         }),
-        "circle2" => form("circle2", vec![Step::Point(String::from("Specificare il primo estremo del diametro del cerchio:")), Step::PointFrom(String::from("Specificare il secondo estremo del diametro del cerchio:"), 0)], |st, a| {
+        "circle2" => form_p("circle2", vec![Step::Point(String::from("Specificare il primo estremo del diametro del cerchio:")), Step::PointFrom(String::from("Specificare il secondo estremo del diametro del cerchio:"), 0)], |st, a| {
             let (p, q) = (a[0].pt(), a[1].pt());
             if p.dist(q) < 1e-9 {
                 st.msg("I due punti coincidono.");
@@ -58,8 +70,11 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
             }
             st.checkpoint("Cerchio");
             st.add(Geom::Circle { c: (p + q) * 0.5, r: p.dist(q) / 2.0 });
+        }, |_, a, c| match a {
+            [p] => vec![Geom::Circle { c: (p.pt() + c) * 0.5, r: (p.pt().dist(c) / 2.0).max(1e-9) }],
+            _ => vec![],
         }),
-        "circle3" => form(
+        "circle3" => form_p(
             "circle3",
             vec![Step::Point(String::from("Specificare il primo punto sul cerchio:")), Step::PointFrom(String::from("Specificare il secondo punto sul cerchio:"), 0), Step::PointFrom(String::from("Specificare il terzo punto sul cerchio:"), 1)],
             |st, a| match geom::circle_from_3(a[0].pt(), a[1].pt(), a[2].pt()) {
@@ -68,6 +83,10 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
                     st.add(Geom::Circle { c, r });
                 }
                 None => st.msg("I tre punti sono allineati: nessun cerchio."),
+            },
+            |_, a, c| match a {
+                [p, q] => geom::circle_from_3(p.pt(), q.pt(), c).map(|(c, r)| vec![Geom::Circle { c, r }]).unwrap_or_else(|| vec![Geom::Line { a: p.pt(), b: c }]),
+                _ => vec![],
             },
         ),
         "ucsg" => form("ucsg", vec![], |st, _| {
@@ -203,14 +222,28 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
 }
 
 fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
-    let find = |st: &State, n: &str| st.doc.layouts.iter().position(|l| l.name.eq_ignore_ascii_case(n));
+    let find = |st: &State, n: &str| {
+        st.doc
+            .layouts
+            .iter()
+            .position(|l| l.name.eq_ignore_ascii_case(n))
+    };
     match op {
         "?" => {
-            let list: Vec<String> = st.doc.layouts.iter().map(|l| format!("{} ({:.0} x {:.0} mm)", l.name, l.paper_w, l.paper_h)).collect();
+            let list: Vec<String> = st
+                .doc
+                .layouts
+                .iter()
+                .map(|l| format!("{} ({:.0} x {:.0} mm)", l.name, l.paper_w, l.paper_h))
+                .collect();
             st.msg(format!("Layout: {}", list.join(", ")));
         }
         "N" | "C" => {
-            let (src, newname) = if op == "N" { (None, name) } else { (find(st, name), name2) };
+            let (src, newname) = if op == "N" {
+                (None, name)
+            } else {
+                (find(st, name), name2)
+            };
             if op == "C" && src.is_none() {
                 st.msg(format!("Layout «{name}» non trovato."));
                 return;
@@ -222,7 +255,12 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
             st.checkpoint("Layout");
             let mut l = match src {
                 Some(i) => st.doc.layouts[i].clone(),
-                None => Layout { name: String::new(), paper_w: 420.0, paper_h: 297.0, entities: vec![] },
+                None => Layout {
+                    name: String::new(),
+                    paper_w: 420.0,
+                    paper_h: 297.0,
+                    entities: vec![],
+                },
             };
             l.name = newname.to_string();
             if src.is_some() {
@@ -250,7 +288,11 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
                 st.doc.layouts.remove(i);
                 if let Space::Layout(k) = st.doc.space {
                     if k >= i {
-                        st.space_request = Some(if k == i { Space::Model } else { Space::Layout(k - 1) });
+                        st.space_request = Some(if k == i {
+                            Space::Model
+                        } else {
+                            Space::Layout(k - 1)
+                        });
                         st.doc.space = Space::Model;
                     }
                 }
@@ -260,7 +302,9 @@ fn layout_cmd(st: &mut State, op: &str, name: &str, name2: &str) {
         },
         _ => match find(st, name) {
             Some(i) => st.space_request = Some(Space::Layout(i)),
-            None if name.eq_ignore_ascii_case("modello") || name.eq_ignore_ascii_case("model") => st.space_request = Some(Space::Model),
+            None if name.eq_ignore_ascii_case("modello") || name.eq_ignore_ascii_case("model") => {
+                st.space_request = Some(Space::Model)
+            }
             None => st.msg(format!("Layout «{name}» non trovato.")),
         },
     }

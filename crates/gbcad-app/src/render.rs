@@ -14,7 +14,10 @@ pub struct View {
 
 impl Default for View {
     fn default() -> Self {
-        View { c: P2::new(210.0, 148.5), s: 2.0 }
+        View {
+            c: P2::new(210.0, 148.5),
+            s: 2.0,
+        }
     }
 }
 
@@ -22,11 +25,16 @@ impl View {
     /// Affine schermo ← disegno (con l'asse Y rovesciato).
     pub fn to_screen(&self, rect: Rect) -> Affine {
         let rc = rect.center();
-        Affine::translate(P2::new(rc.x as f64, rc.y as f64)).then_pre(Affine::scale(self.s, -self.s)).then_pre(Affine::translate(-self.c))
+        Affine::translate(P2::new(rc.x as f64, rc.y as f64))
+            .then_pre(Affine::scale(self.s, -self.s))
+            .then_pre(Affine::translate(-self.c))
     }
     pub fn to_world(&self, rect: Rect, p: Pos2) -> P2 {
         let rc = rect.center();
-        P2::new(self.c.x + (p.x - rc.x) as f64 / self.s, self.c.y - (p.y - rc.y) as f64 / self.s)
+        P2::new(
+            self.c.x + (p.x - rc.x) as f64 / self.s,
+            self.c.y - (p.y - rc.y) as f64 / self.s,
+        )
     }
     pub fn fit(&mut self, bb: &BBox, rect: Rect) {
         if bb.is_empty() {
@@ -73,7 +81,14 @@ pub fn display_color(c: [u8; 3], paper_white: bool) -> Color32 {
 }
 
 /// Disegna un'entità (con tutti i blocchi esplosi) con l'affine schermo←disegno `m`.
-pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Style, over: Option<(Color32, f32)>) {
+pub fn draw_entity(
+    p: &Painter,
+    doc: &Document,
+    e: &Entity,
+    m: &Affine,
+    st: &Style,
+    over: Option<(Color32, f32)>,
+) {
     let mut flat = Vec::new();
     doc.flatten(e, &mut flat, 0);
     let k = m.scale_factor().max(1e-12);
@@ -82,7 +97,9 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
         if !doc.is_visible(f) {
             continue;
         }
-        let col = over.map(|o| o.0).unwrap_or_else(|| display_color(doc.rgb_of(f), st.paper_white));
+        let col = over
+            .map(|o| o.0)
+            .unwrap_or_else(|| display_color(doc.rgb_of(f), st.paper_white));
         let w = match over {
             Some(o) => o.1,
             None if st.lwt => ((doc.lineweight_mm(f) * 3.78) as f32).max(1.0),
@@ -92,7 +109,10 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
         match &f.geom {
             g @ (Geom::Text { .. } | Geom::MText { .. }) => draw_text(p, g, m, col),
             Geom::Solid { pts } => {
-                let poly: Vec<Pos2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|q| pos(m, *q)).collect();
+                let poly: Vec<Pos2> = [pts[0], pts[1], pts[3], pts[2]]
+                    .iter()
+                    .map(|q| pos(m, *q))
+                    .collect();
                 p.add(Shape::convex_polygon(poly, col, Stroke::new(1.0_f32, col)));
             }
             Geom::Point { p: q, .. } => {
@@ -100,13 +120,30 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
                 p.circle_filled(s, 1.5, col);
             }
             Geom::Viewport { .. } => {}
-            Geom::Hatch { grad: Some(_), .. } if over.is_none() => draw_hatch_gradient(p, &f.geom, m, doc.rgb_of(f), st.paper_white),
+            Geom::Hatch { grad: Some(_), .. } if over.is_none() => {
+                draw_hatch_gradient(p, &f.geom, m, doc.rgb_of(f), st.paper_white)
+            }
             Geom::Hatch { .. } => draw_hatch(p, &f.geom, m, col, over.is_some()),
             Geom::Wipeout { pts, frame } => {
                 if over.is_none() {
-                    let bg = if st.paper_white { Color32::WHITE } else { BG_MODEL };
-                    let loops = vec![pts.iter().map(|q| Vertex { p: *q, bulge: 0.0 }).collect::<Vec<_>>()];
-                    let h = Geom::Hatch { loops, pattern: "SOLID".into(), scale: 1.0, angle: 0.0, solid: true, lines: vec![], grad: None };
+                    let bg = if st.paper_white {
+                        Color32::WHITE
+                    } else {
+                        BG_MODEL
+                    };
+                    let loops = vec![pts
+                        .iter()
+                        .map(|q| Vertex { p: *q, bulge: 0.0 })
+                        .collect::<Vec<_>>()];
+                    let h = Geom::Hatch {
+                        loops,
+                        pattern: "SOLID".into(),
+                        scale: 1.0,
+                        angle: 0.0,
+                        solid: true,
+                        lines: vec![],
+                        grad: None,
+                    };
                     draw_hatch(p, &h, m, bg, false);
                 }
                 if *frame || over.is_some() {
@@ -118,7 +155,11 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
                 }
             }
             g => {
-                let pattern = if over.is_some() { vec![] } else { doc.pattern_of(f) };
+                let pattern = if over.is_some() {
+                    vec![]
+                } else {
+                    doc.pattern_of(f)
+                };
                 for pl in tess::tessellate(g, tol) {
                     let pieces = pattern::apply_pattern(&pl, &pattern, 4.0 / k);
                     for piece in pieces {
@@ -147,16 +188,32 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
 /// è un tratteggio orizzontale con passo di un pixel, così le isole funzionano senza triangolare.
 fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) {
     let sg = g.transformed(m);
-    let Geom::Hatch { loops, solid, lines, .. } = &sg else { return };
+    let Geom::Hatch {
+        loops,
+        solid,
+        lines,
+        ..
+    } = &sg
+    else {
+        return;
+    };
     let polys = gbcad_core::hatch::loop_polys(loops, 0.4);
     let bb = gbcad_core::hatch::loops_bbox(&polys);
     let clip = p.clip_rect();
-    if bb.is_empty() || bb.max.x < clip.min.x as f64 || bb.min.x > clip.max.x as f64 || bb.max.y < clip.min.y as f64 || bb.min.y > clip.max.y as f64 {
+    if bb.is_empty()
+        || bb.max.x < clip.min.x as f64
+        || bb.min.x > clip.max.x as f64
+        || bb.max.y < clip.min.y as f64
+        || bb.min.y > clip.max.y as f64
+    {
         return;
     }
     let boundary = |p: &Painter, c: Color32| {
         for l in &polys {
-            let mut pts: Vec<Pos2> = l.iter().map(|q| Pos2::new(q.x as f32, q.y as f32)).collect();
+            let mut pts: Vec<Pos2> = l
+                .iter()
+                .map(|q| Pos2::new(q.x as f32, q.y as f32))
+                .collect();
             pts.push(pts[0]);
             p.add(Shape::line(pts, Stroke::new(1.0_f32, c)));
         }
@@ -166,7 +223,12 @@ fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) 
         return;
     }
     let segs = if *solid {
-        let fill = vec![gbcad_core::PatLine { angle: 0.0, base: gbcad_core::p2(0.0, 0.5), offset: gbcad_core::p2(0.0, 1.0), dashes: vec![] }];
+        let fill = vec![gbcad_core::PatLine {
+            angle: 0.0,
+            base: gbcad_core::p2(0.0, 0.5),
+            offset: gbcad_core::p2(0.0, 1.0),
+            dashes: vec![],
+        }];
         gbcad_core::hatch::hatch_segments(&polys, &fill, 0.5, 6000)
     } else {
         gbcad_core::hatch::hatch_segments(&polys, lines, 0.8, 4000)
@@ -175,7 +237,13 @@ fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) 
         Some(s) => {
             let w = if *solid { 1.3_f32 } else { 1.0_f32 };
             for (a, b) in s {
-                p.line_segment([Pos2::new(a.x as f32, a.y as f32), Pos2::new(b.x as f32, b.y as f32)], Stroke::new(w, col));
+                p.line_segment(
+                    [
+                        Pos2::new(a.x as f32, a.y as f32),
+                        Pos2::new(b.x as f32, b.y as f32),
+                    ],
+                    Stroke::new(w, col),
+                );
             }
         }
         // troppo fitto a questo zoom: solo il contorno, come AutoCAD
@@ -189,22 +257,50 @@ pub const BG_MODEL: Color32 = Color32::from_rgb(33, 40, 48);
 /// Tratteggio sfumato: righe orizzontali di un pixel divise in pezzi, ciascuno col suo colore.
 fn draw_hatch_gradient(p: &Painter, g: &Geom, m: &Affine, c1: [u8; 3], paper_white: bool) {
     let sg = g.transformed(m);
-    let Geom::Hatch { loops, grad: Some(gr), .. } = &sg else { return };
+    let Geom::Hatch {
+        loops,
+        grad: Some(gr),
+        ..
+    } = &sg
+    else {
+        return;
+    };
     let polys = gbcad_core::hatch::loop_polys(loops, 0.4);
     let bb = gbcad_core::hatch::loops_bbox(&polys);
     let clip = p.clip_rect();
-    if bb.is_empty() || bb.max.x < clip.min.x as f64 || bb.min.x > clip.max.x as f64 || bb.max.y < clip.min.y as f64 || bb.min.y > clip.max.y as f64 {
+    if bb.is_empty()
+        || bb.max.x < clip.min.x as f64
+        || bb.min.x > clip.max.x as f64
+        || bb.max.y < clip.min.y as f64
+        || bb.min.y > clip.max.y as f64
+    {
         return;
     }
-    let fill = vec![gbcad_core::PatLine { angle: 0.0, base: gbcad_core::p2(0.0, 0.5), offset: gbcad_core::p2(0.0, 1.0), dashes: vec![] }];
-    let Some(segs) = gbcad_core::hatch::hatch_segments(&polys, &fill, 0.5, 6000) else { return };
+    let fill = vec![gbcad_core::PatLine {
+        angle: 0.0,
+        base: gbcad_core::p2(0.0, 0.5),
+        offset: gbcad_core::p2(0.0, 1.0),
+        dashes: vec![],
+    }];
+    let Some(segs) = gbcad_core::hatch::hatch_segments(&polys, &fill, 0.5, 6000) else {
+        return;
+    };
     let _ = paper_white;
     for (a, b) in segs {
         let n = (((b - a).len() / 6.0).ceil() as usize).max(1);
         for k in 0..n {
-            let (s0, s1) = (a + (b - a) * (k as f64 / n as f64), a + (b - a) * ((k + 1) as f64 / n as f64));
+            let (s0, s1) = (
+                a + (b - a) * (k as f64 / n as f64),
+                a + (b - a) * ((k + 1) as f64 / n as f64),
+            );
             let c = gr.color_at(c1, (s0 + s1) * 0.5, bb.min, bb.max);
-            p.line_segment([Pos2::new(s0.x as f32, s0.y as f32), Pos2::new(s1.x as f32 + 0.5, s1.y as f32)], Stroke::new(1.3_f32, Color32::from_rgb(c[0], c[1], c[2])));
+            p.line_segment(
+                [
+                    Pos2::new(s0.x as f32, s0.y as f32),
+                    Pos2::new(s1.x as f32 + 0.5, s1.y as f32),
+                ],
+                Stroke::new(1.3_f32, Color32::from_rgb(c[0], c[1], c[2])),
+            );
         }
     }
 }
@@ -212,8 +308,22 @@ fn draw_hatch_gradient(p: &Painter, g: &Geom, m: &Affine, c1: [u8; 3], paper_whi
 fn draw_text(p: &Painter, g: &Geom, m: &Affine, col: Color32) {
     let k = m.scale_factor();
     let (lines, height, rot, frame) = match g {
-        Geom::Text { value, height, rot, .. } => (vec![value.clone()], *height, *rot, tess::text_frame(g).unwrap()),
-        Geom::MText { value, height, rot, .. } => (value.split("\\P").map(|s| s.to_string()).collect(), *height, *rot, tess::text_frame(g).unwrap()),
+        Geom::Text {
+            value, height, rot, ..
+        } => (
+            vec![value.clone()],
+            *height,
+            *rot,
+            tess::text_frame(g).unwrap(),
+        ),
+        Geom::MText {
+            value, height, rot, ..
+        } => (
+            value.split("\\P").map(|s| s.to_string()).collect(),
+            *height,
+            *rot,
+            tess::text_frame(g).unwrap(),
+        ),
         _ => return,
     };
     let hpx = height * k;
@@ -221,7 +331,10 @@ fn draw_text(p: &Painter, g: &Geom, m: &Affine, col: Color32) {
         // troppo piccolo: si disegna il riquadro, come fa AutoCAD con i testi minuscoli
         if hpx > 0.3 {
             let pts: Vec<Pos2> = [frame[0], frame[1]].iter().map(|q| pos(m, *q)).collect();
-            p.add(Shape::line(pts, Stroke::new(1.0_f32, col.gamma_multiply(0.6))));
+            p.add(Shape::line(
+                pts,
+                Stroke::new(1.0_f32, col.gamma_multiply(0.6)),
+            ));
         }
         return;
     }
@@ -246,7 +359,15 @@ fn draw_text(p: &Painter, g: &Geom, m: &Affine, col: Color32) {
 
 /// Griglia a punti adattiva (come la griglia di AutoCAD a quadretti chiari).
 /// Griglia allineata all'UCS (origine e rotazione).
-pub fn draw_grid(p: &Painter, rect: Rect, view: &View, spacing: f64, dark: bool, origin: P2, angle: f64) {
+pub fn draw_grid(
+    p: &Painter,
+    rect: Rect,
+    view: &View,
+    spacing: f64,
+    dark: bool,
+    origin: P2,
+    angle: f64,
+) {
     let mut s = spacing.max(1e-9);
     while s * view.s < 12.0 {
         s *= 5.0;
@@ -261,7 +382,12 @@ pub fn draw_grid(p: &Painter, rect: Rect, view: &View, spacing: f64, dark: bool,
     };
     let to_w = |q: P2| origin + P2::new(q.x * cs - q.y * sn, q.x * sn + q.y * cs);
     let mut bb = gbcad_core::BBox::EMPTY;
-    for c in [rect.left_bottom(), rect.right_top(), rect.left_top(), rect.right_bottom()] {
+    for c in [
+        rect.left_bottom(),
+        rect.right_top(),
+        rect.left_top(),
+        rect.right_bottom(),
+    ] {
         bb.add(to_ucs(view.to_world(rect, c)));
     }
     let x0 = (bb.min.x / s).floor() as i64;
@@ -272,18 +398,50 @@ pub fn draw_grid(p: &Painter, rect: Rect, view: &View, spacing: f64, dark: bool,
         return;
     }
     let m = view.to_screen(rect);
-    let minor = if dark { Color32::from_rgb(46, 54, 66) } else { Color32::from_rgb(225, 225, 225) };
-    let major = if dark { Color32::from_rgb(60, 70, 86) } else { Color32::from_rgb(200, 200, 200) };
+    let minor = if dark {
+        Color32::from_rgb(46, 54, 66)
+    } else {
+        Color32::from_rgb(225, 225, 225)
+    };
+    let major = if dark {
+        Color32::from_rgb(60, 70, 86)
+    } else {
+        Color32::from_rgb(200, 200, 200)
+    };
     let clip = p.with_clip_rect(rect);
     for i in x0..=x1 {
         let a = pos(&m, to_w(P2::new(i as f64 * s, bb.min.y)));
         let b = pos(&m, to_w(P2::new(i as f64 * s, bb.max.y)));
-        clip.line_segment([a, b], Stroke::new(1.0_f32, if i == 0 { Color32::from_rgb(70, 110, 70) } else if i % 5 == 0 { major } else { minor }));
+        clip.line_segment(
+            [a, b],
+            Stroke::new(
+                1.0_f32,
+                if i == 0 {
+                    Color32::from_rgb(70, 110, 70)
+                } else if i % 5 == 0 {
+                    major
+                } else {
+                    minor
+                },
+            ),
+        );
     }
     for j in y0..=y1 {
         let a = pos(&m, to_w(P2::new(bb.min.x, j as f64 * s)));
         let b = pos(&m, to_w(P2::new(bb.max.x, j as f64 * s)));
-        clip.line_segment([a, b], Stroke::new(1.0_f32, if j == 0 { Color32::from_rgb(120, 70, 70) } else if j % 5 == 0 { major } else { minor }));
+        clip.line_segment(
+            [a, b],
+            Stroke::new(
+                1.0_f32,
+                if j == 0 {
+                    Color32::from_rgb(120, 70, 70)
+                } else if j % 5 == 0 {
+                    major
+                } else {
+                    minor
+                },
+            ),
+        );
     }
 }
 
@@ -298,10 +456,26 @@ pub fn draw_ucs_icon(p: &Painter, rect: Rect, angle: f64, world: bool) {
     let vy = egui::vec2(-s, -c) * 36.0;
     p.arrow(o, vx, Stroke::new(2.0_f32, red));
     p.arrow(o, vy, Stroke::new(2.0_f32, green));
-    p.text(o + vx * 1.22, egui::Align2::CENTER_CENTER, "X", FontId::proportional(12.0), red);
-    p.text(o + vy * 1.22, egui::Align2::CENTER_CENTER, "Y", FontId::proportional(12.0), green);
+    p.text(
+        o + vx * 1.22,
+        egui::Align2::CENTER_CENTER,
+        "X",
+        FontId::proportional(12.0),
+        red,
+    );
+    p.text(
+        o + vy * 1.22,
+        egui::Align2::CENTER_CENTER,
+        "Y",
+        FontId::proportional(12.0),
+        green,
+    );
     if world {
-        p.rect_stroke(Rect::from_center_size(o + (vx + vy) * 0.12, egui::vec2(8.0, 8.0)), 0.0, Stroke::new(1.5_f32, Color32::from_gray(200)));
+        p.rect_stroke(
+            Rect::from_center_size(o + (vx + vy) * 0.12, egui::vec2(8.0, 8.0)),
+            0.0,
+            Stroke::new(1.5_f32, Color32::from_gray(200)),
+        );
     }
 }
 
@@ -312,17 +486,30 @@ pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
     let r = 6.0;
     match kind {
         SnapKind::End => {
-            p.rect_stroke(Rect::from_center_size(at, egui::vec2(2.0 * r, 2.0 * r)), 0.0, s);
+            p.rect_stroke(
+                Rect::from_center_size(at, egui::vec2(2.0 * r, 2.0 * r)),
+                0.0,
+                s,
+            );
         }
         SnapKind::Mid => {
-            let pts = vec![at + egui::vec2(0.0, -r), at + egui::vec2(r, r * 0.8), at + egui::vec2(-r, r * 0.8)];
+            let pts = vec![
+                at + egui::vec2(0.0, -r),
+                at + egui::vec2(r, r * 0.8),
+                at + egui::vec2(-r, r * 0.8),
+            ];
             p.add(Shape::closed_line(pts, s));
         }
         SnapKind::Center => {
             p.circle_stroke(at, r, s);
         }
         SnapKind::Quadrant => {
-            let pts = vec![at + egui::vec2(0.0, -r), at + egui::vec2(r, 0.0), at + egui::vec2(0.0, r), at + egui::vec2(-r, 0.0)];
+            let pts = vec![
+                at + egui::vec2(0.0, -r),
+                at + egui::vec2(r, 0.0),
+                at + egui::vec2(0.0, r),
+                at + egui::vec2(-r, 0.0),
+            ];
             p.add(Shape::closed_line(pts, s));
         }
         SnapKind::Intersection => {
@@ -340,7 +527,12 @@ pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
             p.line_segment([at + egui::vec2(-r, -r), at + egui::vec2(r, -r)], s);
         }
         SnapKind::Nearest => {
-            let pts = vec![at + egui::vec2(-r, -r), at + egui::vec2(r, -r), at + egui::vec2(-r, r), at + egui::vec2(r, r)];
+            let pts = vec![
+                at + egui::vec2(-r, -r),
+                at + egui::vec2(r, -r),
+                at + egui::vec2(-r, r),
+                at + egui::vec2(r, r),
+            ];
             p.add(Shape::closed_line(pts, s));
         }
         SnapKind::Node => {
@@ -349,7 +541,11 @@ pub fn draw_snap_marker(p: &Painter, at: Pos2, kind: SnapKind) {
             p.line_segment([at + egui::vec2(-r, r), at + egui::vec2(r, -r)], s);
         }
         SnapKind::Insertion => {
-            p.rect_stroke(Rect::from_min_size(at + egui::vec2(-r, -r), egui::vec2(r, r)), 0.0, s);
+            p.rect_stroke(
+                Rect::from_min_size(at + egui::vec2(-r, -r), egui::vec2(r, r)),
+                0.0,
+                s,
+            );
             p.rect_stroke(Rect::from_min_size(at, egui::vec2(r, r)), 0.0, s);
         }
     }
@@ -361,7 +557,13 @@ pub fn dashed_line(p: &Painter, a: Pos2, b: Pos2, stroke: Stroke) {
 }
 
 pub fn dashed_rect(p: &Painter, r: Rect, stroke: Stroke) {
-    let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    let pts = [
+        r.left_top(),
+        r.right_top(),
+        r.right_bottom(),
+        r.left_bottom(),
+        r.left_top(),
+    ];
     for w in pts.windows(2) {
         p.extend(Shape::dashed_line(&[w[0], w[1]], stroke, 6.0, 4.0));
     }
@@ -377,7 +579,9 @@ pub fn draw_constraint_bars(p: &Painter, doc: &Document, m: &Affine) {
     for c in doc.constraints.iter().filter(|c| !c.kind.dimensional()) {
         for r in c.refs() {
             let Some(e) = doc.get(r.ent) else { continue };
-            let Some(a) = bar_anchor(&e.geom, r) else { continue };
+            let Some(a) = bar_anchor(&e.geom, r) else {
+                continue;
+            };
             let sp = pos(m, a) + egui::vec2(0.0, 14.0);
             let key = ((sp.x / 4.0) as i32, (sp.y / 4.0) as i32);
             let entry = bars.entry(key).or_insert((sp, vec![]));
@@ -387,7 +591,10 @@ pub fn draw_constraint_bars(p: &Painter, doc: &Document, m: &Affine) {
     let s = 14.0;
     for (_, (sp, kinds)) in bars {
         let w = kinds.len() as f32 * (s + 2.0) + 2.0;
-        let r0 = Rect::from_min_size(sp - egui::vec2(w / 2.0, s / 2.0 + 2.0), egui::vec2(w, s + 4.0));
+        let r0 = Rect::from_min_size(
+            sp - egui::vec2(w / 2.0, s / 2.0 + 2.0),
+            egui::vec2(w, s + 4.0),
+        );
         p.rect_filled(r0, 2.0, Color32::from_rgb(70, 74, 82));
         p.rect_stroke(r0, 2.0, Stroke::new(1.0_f32, Color32::from_gray(140)));
         for (i, k) in kinds.iter().enumerate() {
@@ -421,11 +628,23 @@ fn constraint_icon(p: &Painter, c: Pos2, h: f32, k: gbcad_core::constraint::ConK
             p.line_segment([v(0.0, 0.8), v(0.0, -0.9)], st);
         }
         Coincident => {
-            p.rect_filled(Rect::from_center_size(c, egui::vec2(h * 0.9, h * 0.9)), 0.0, Color32::from_rgb(120, 200, 255));
+            p.rect_filled(
+                Rect::from_center_size(c, egui::vec2(h * 0.9, h * 0.9)),
+                0.0,
+                Color32::from_rgb(120, 200, 255),
+            );
         }
         Fix => {
-            p.rect_filled(Rect::from_min_max(v(-0.7, -0.1), v(0.7, 0.9)), 1.0, Color32::from_rgb(240, 200, 90));
-            p.circle_stroke(v(0.0, -0.3), h * 0.45, Stroke::new(1.5_f32, Color32::from_rgb(240, 200, 90)));
+            p.rect_filled(
+                Rect::from_min_max(v(-0.7, -0.1), v(0.7, 0.9)),
+                1.0,
+                Color32::from_rgb(240, 200, 90),
+            );
+            p.circle_stroke(
+                v(0.0, -0.3),
+                h * 0.45,
+                Stroke::new(1.5_f32, Color32::from_rgb(240, 200, 90)),
+            );
         }
         Equal => {
             p.line_segment([v(-0.8, -0.35), v(0.8, -0.35)], st);
@@ -445,12 +664,21 @@ fn constraint_icon(p: &Painter, c: Pos2, h: f32, k: gbcad_core::constraint::ConK
             p.circle_filled(v(0.5, -0.3), 1.8, Color32::from_gray(235));
         }
         Symmetric => {
-            p.line_segment([v(0.0, -1.0), v(0.0, 1.0)], Stroke::new(1.0_f32, Color32::from_gray(180)));
+            p.line_segment(
+                [v(0.0, -1.0), v(0.0, 1.0)],
+                Stroke::new(1.0_f32, Color32::from_gray(180)),
+            );
             p.line_segment([v(-0.9, -0.6), v(-0.3, 0.6)], st);
             p.line_segment([v(0.9, -0.6), v(0.3, 0.6)], st);
         }
         Distance | DistH | DistV | Angle | Radius | Diameter => {
-            p.text(c, egui::Align2::CENTER_CENTER, "d", FontId::proportional(h * 2.0), Color32::from_gray(235));
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "d",
+                FontId::proportional(h * 2.0),
+                Color32::from_gray(235),
+            );
         }
     }
 }
@@ -461,16 +689,25 @@ fn draw_dim_constraints(p: &Painter, doc: &Document, m: &Affine) {
     let col = Color32::from_rgb(90, 170, 255);
     let st = Stroke::new(1.0_f32, col);
     for c in doc.constraints.iter().filter(|c| c.kind.dimensional()) {
-        let pt = |r: &gbcad_core::constraint::Ref| doc.get(r.ent).and_then(|e| points(&e.geom).get(r.vtx.unwrap_or(0)).copied());
-        let label = format!("{}={}", c.name, match c.kind {
-            ConKind::Angle => format!("{:.1}°", c.value.unwrap_or(0.0).to_degrees()),
-            ConKind::Radius => format!("R{}", trim_num(c.value.unwrap_or(0.0))),
-            ConKind::Diameter => format!("Ø{}", trim_num(c.value.unwrap_or(0.0))),
-            _ => trim_num(c.value.unwrap_or(0.0)),
-        });
+        let pt = |r: &gbcad_core::constraint::Ref| {
+            doc.get(r.ent)
+                .and_then(|e| points(&e.geom).get(r.vtx.unwrap_or(0)).copied())
+        };
+        let label = format!(
+            "{}={}",
+            c.name,
+            match c.kind {
+                ConKind::Angle => format!("{:.1}°", c.value.unwrap_or(0.0).to_degrees()),
+                ConKind::Radius => format!("R{}", trim_num(c.value.unwrap_or(0.0))),
+                ConKind::Diameter => format!("Ø{}", trim_num(c.value.unwrap_or(0.0))),
+                _ => trim_num(c.value.unwrap_or(0.0)),
+            }
+        );
         let (a, b, at) = match c.kind {
             ConKind::Distance | ConKind::DistH | ConKind::DistV => {
-                let (Some(pa), Some(pb)) = (pt(&c.a), c.b.as_ref().and_then(pt)) else { continue };
+                let (Some(pa), Some(pb)) = (pt(&c.a), c.b.as_ref().and_then(pt)) else {
+                    continue;
+                };
                 let (sa, sb) = (pos(m, pa), pos(m, pb));
                 // linea di quota spostata di 18 px
                 let (qa, qb) = match c.kind {
@@ -493,14 +730,23 @@ fn draw_dim_constraints(p: &Painter, doc: &Document, m: &Affine) {
                 (qa, qb, qa + (qb - qa) * 0.5)
             }
             ConKind::Radius | ConKind::Diameter => {
-                let Some(Geom::Circle { c: cc, r } | Geom::Arc { c: cc, r, .. }) = doc.get(c.a.ent).map(|e| &e.geom) else { continue };
+                let Some(Geom::Circle { c: cc, r } | Geom::Arc { c: cc, r, .. }) =
+                    doc.get(c.a.ent).map(|e| &e.geom)
+                else {
+                    continue;
+                };
                 let (sa, sb) = (pos(m, *cc), pos(m, *cc + P2::polar(*r, 0.8)));
                 (sa, sb, sa + (sb - sa) * 0.6)
             }
             ConKind::Angle => {
                 // l'etichetta fra i due lati
-                let anchor = |r: &gbcad_core::constraint::Ref| doc.get(r.ent).and_then(|e| gbcad_core::constraint::bar_anchor(&e.geom, r));
-                let (Some(qa), Some(qb)) = (anchor(&c.a), c.b.as_ref().and_then(anchor)) else { continue };
+                let anchor = |r: &gbcad_core::constraint::Ref| {
+                    doc.get(r.ent)
+                        .and_then(|e| gbcad_core::constraint::bar_anchor(&e.geom, r))
+                };
+                let (Some(qa), Some(qb)) = (anchor(&c.a), c.b.as_ref().and_then(anchor)) else {
+                    continue;
+                };
                 let s = pos(m, qa.lerp(qb, 0.5));
                 (s, s, s + egui::vec2(0.0, -16.0))
             }
@@ -511,7 +757,11 @@ fn draw_dim_constraints(p: &Painter, doc: &Document, m: &Affine) {
             for (x, y) in [(a, b), (b, a)] {
                 let d = (y - x).normalized() * 7.0;
                 let n = egui::vec2(-d.y, d.x) * 0.35;
-                p.add(Shape::convex_polygon(vec![x, x + d + n, x + d - n], col, Stroke::NONE));
+                p.add(Shape::convex_polygon(
+                    vec![x, x + d + n, x + d - n],
+                    col,
+                    Stroke::NONE,
+                ));
             }
         }
         let g = p.layout_no_wrap(label, FontId::proportional(12.0), col);
@@ -538,16 +788,40 @@ pub fn draw_dyn_grip(p: &Painter, c: Pos2, kind: char, col: Color32) {
     };
     match kind {
         'X' | 'A' => {
-            tri(vec![c + vec2(-s, -s * 0.8), c + vec2(s, 0.0), c + vec2(-s, s * 0.8)]);
+            tri(vec![
+                c + vec2(-s, -s * 0.8),
+                c + vec2(s, 0.0),
+                c + vec2(-s, s * 0.8),
+            ]);
             if kind == 'A' {
-                tri(vec![c + vec2(-s * 0.8, s), c + vec2(0.0, -s), c + vec2(s * 0.8, s)]);
+                tri(vec![
+                    c + vec2(-s * 0.8, s),
+                    c + vec2(0.0, -s),
+                    c + vec2(s * 0.8, s),
+                ]);
             }
         }
-        'Y' => tri(vec![c + vec2(-s * 0.8, s), c + vec2(0.0, -s), c + vec2(s * 0.8, s)]),
+        'Y' => tri(vec![
+            c + vec2(-s * 0.8, s),
+            c + vec2(0.0, -s),
+            c + vec2(s * 0.8, s),
+        ]),
         'F' | 'G' => {
-            tri(vec![c + vec2(-s, 0.0), c + vec2(-s * 0.2, -s), c + vec2(-s * 0.2, s)]);
-            tri(vec![c + vec2(s, 0.0), c + vec2(s * 0.2, -s), c + vec2(s * 0.2, s)]);
+            tri(vec![
+                c + vec2(-s, 0.0),
+                c + vec2(-s * 0.2, -s),
+                c + vec2(-s * 0.2, s),
+            ]);
+            tri(vec![
+                c + vec2(s, 0.0),
+                c + vec2(s * 0.2, -s),
+                c + vec2(s * 0.2, s),
+            ]);
         }
-        _ => tri(vec![c + vec2(-s, -s * 0.6), c + vec2(s, -s * 0.6), c + vec2(0.0, s * 0.8)]),
+        _ => tri(vec![
+            c + vec2(-s, -s * 0.6),
+            c + vec2(s, -s * 0.6),
+            c + vec2(0.0, s * 0.8),
+        ]),
     }
 }

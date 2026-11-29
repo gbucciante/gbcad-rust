@@ -2,9 +2,9 @@
 
 use crate::text::{clean_mtext, decode_dxf_text};
 use crate::DxfError;
+use gbcad_core::dim::{ArrowKind, DimStyle};
 use gbcad_core::geom::rad;
 use gbcad_core::*;
-use gbcad_core::dim::{ArrowKind, DimStyle};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Default, Clone)]
@@ -39,7 +39,10 @@ struct Rec<'a> {
 
 impl<'a> Rec<'a> {
     fn s(&self, c: i32) -> Option<&'a str> {
-        self.codes.iter().position(|&k| k == c).map(|i| self.vals[i].trim_end())
+        self.codes
+            .iter()
+            .position(|&k| k == c)
+            .map(|i| self.vals[i].trim_end())
     }
     fn f(&self, c: i32) -> Option<f64> {
         self.s(c).and_then(|v| v.trim().parse::<f64>().ok())
@@ -48,13 +51,20 @@ impl<'a> Rec<'a> {
         self.f(c).unwrap_or(d)
     }
     fn i(&self, c: i32) -> Option<i32> {
-        self.s(c).and_then(|v| v.trim().parse::<f64>().ok()).map(|v| v as i32)
+        self.s(c)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .map(|v| v as i32)
     }
     fn p(&self, cx: i32) -> P2 {
         P2::new(self.fd(cx, 0.0), self.fd(cx + 10, 0.0))
     }
     fn all_f(&self, c: i32) -> Vec<f64> {
-        self.codes.iter().enumerate().filter(|(_, &k)| k == c).filter_map(|(i, _)| self.vals[i].trim().parse().ok()).collect()
+        self.codes
+            .iter()
+            .enumerate()
+            .filter(|(_, &k)| k == c)
+            .filter_map(|(i, _)| self.vals[i].trim().parse().ok())
+            .collect()
     }
     /// Coppie di punti ripetuti (es. 10/20 delle LWPOLYLINE) in ordine.
     fn all_p(&self, cx: i32) -> Vec<P2> {
@@ -94,7 +104,10 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
         return Err(DxfError::Empty);
     }
     let lines: Vec<&str> = text.lines().collect();
-    let mut pairs = Pairs { codes: Vec::with_capacity(lines.len() / 2), vals: Vec::with_capacity(lines.len() / 2) };
+    let mut pairs = Pairs {
+        codes: Vec::with_capacity(lines.len() / 2),
+        vals: Vec::with_capacity(lines.len() / 2),
+    };
     let mut k = 0;
     while k + 1 < lines.len() {
         let c = lines[k].trim().parse::<i32>().unwrap_or(-9999);
@@ -143,31 +156,53 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
         }
         i += 1;
     }
+    resolve_imagedefs(&pairs, &mut doc);
     if doc.layer("0").is_none() {
         doc.layers.insert(0, Layer::new("0", 7));
     }
     // livelli usati ma non dichiarati
-    let used: Vec<String> = doc.model.iter().chain(doc.layouts.iter().flat_map(|l| l.entities.iter())).map(|e| e.props.layer.clone()).collect();
+    let used: Vec<String> = doc
+        .model
+        .iter()
+        .chain(doc.layouts.iter().flat_map(|l| l.entities.iter()))
+        .map(|e| e.props.layer.clone())
+        .collect();
     for l in used {
         doc.ensure_layer(&l);
     }
     // se nel file non c'è una finestra di layout, se ne crea una che mostra tutto
-    if !doc.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Viewport { .. })) {
+    if !doc.layouts[0]
+        .entities
+        .iter()
+        .any(|e| matches!(e.geom, Geom::Viewport { .. }))
+    {
         add_default_viewport(&mut doc);
     }
     // gli oggetti vincolati: dal numero che avevano nel file al nuovo numero
-    let model_pos: std::collections::HashMap<usize, usize> = doc.model.iter().enumerate().map(|(i, e)| (e.id as usize, i)).filter(|(k, _)| *k != 0).collect();
+    let model_pos: std::collections::HashMap<usize, usize> = doc
+        .model
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id as usize, i))
+        .filter(|(k, _)| *k != 0)
+        .collect();
     doc.renumber();
     if !rep.cons.is_empty() {
-        let map: std::collections::HashMap<EntityId, EntityId> = model_pos.iter().map(|(old, i)| (*old as EntityId, doc.model[*i].id)).collect();
+        let map: std::collections::HashMap<EntityId, EntityId> = model_pos
+            .iter()
+            .map(|(old, i)| (*old as EntityId, doc.model[*i].id))
+            .collect();
         for mut c in std::mem::take(&mut rep.cons) {
-            let ok = [Some(&mut c.a), c.b.as_mut(), c.c.as_mut()].into_iter().flatten().all(|r| match map.get(&r.ent) {
-                Some(n) => {
-                    r.ent = *n;
-                    true
-                }
-                None => false,
-            });
+            let ok = [Some(&mut c.a), c.b.as_mut(), c.c.as_mut()]
+                .into_iter()
+                .flatten()
+                .all(|r| match map.get(&r.ent) {
+                    Some(n) => {
+                        r.ent = *n;
+                        true
+                    }
+                    None => false,
+                });
             if ok {
                 doc.constraints.push(c);
             }
@@ -177,21 +212,85 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
     rep.entities = doc.model.len() + doc.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
     // i blocchi anonimi *U delle direttrici e delle tabelle ricostruite non servono più
     let mut used = std::collections::BTreeSet::new();
-    for e in doc.model.iter().chain(doc.layouts.iter().flat_map(|l| l.entities.iter())).chain(doc.blocks.values().flat_map(|b| b.entities.iter())) {
+    for e in doc
+        .model
+        .iter()
+        .chain(doc.layouts.iter().flat_map(|l| l.entities.iter()))
+        .chain(doc.blocks.values().flat_map(|b| b.entities.iter()))
+    {
         if let Geom::Insert { name, .. } = &e.geom {
             used.insert(name.to_ascii_uppercase());
         }
     }
-    doc.blocks.retain(|k, _| !k.to_ascii_uppercase().starts_with("*U") || used.contains(&k.to_ascii_uppercase()));
+    doc.blocks.retain(|k, _| {
+        !k.to_ascii_uppercase().starts_with("*U") || used.contains(&k.to_ascii_uppercase())
+    });
     Ok((doc, rep))
+}
+
+/// IMAGE → IMAGEDEF: il nome del file dell'immagine dal suo oggetto di definizione.
+fn resolve_imagedefs(p: &Pairs, doc: &mut Document) {
+    let mut defs = std::collections::HashMap::new();
+    let n = p.len();
+    let mut i = 0;
+    while i < n {
+        if p.codes[i] == 0 && p.vals[i].trim() == "IMAGEDEF" {
+            let (mut h, mut f) = (None, None);
+            let mut j = i + 1;
+            while j < n && p.codes[j] != 0 {
+                match p.codes[j] {
+                    5 if h.is_none() => h = Some(p.vals[j].trim().to_ascii_uppercase()),
+                    1 => f = Some(p.vals[j].trim().to_string()),
+                    _ => {}
+                }
+                j += 1;
+            }
+            if let (Some(h), Some(f)) = (h, f) {
+                defs.insert(h, f);
+            }
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    let fix = |e: &mut Entity| {
+        if let Geom::Image { path, .. } = &mut e.geom {
+            if let Some(h) = path.strip_prefix("\u{0}IMAGEDEF:") {
+                *path = defs.get(h).cloned().unwrap_or_default();
+            }
+        }
+    };
+    doc.model.iter_mut().for_each(fix);
+    doc.layouts
+        .iter_mut()
+        .flat_map(|l| l.entities.iter_mut())
+        .for_each(fix);
+    doc.blocks
+        .values_mut()
+        .flat_map(|b| b.entities.iter_mut())
+        .for_each(fix);
 }
 
 /// Finestra standard del Layout1: il foglio meno i margini, con la vista estesa del modello.
 pub fn add_default_viewport(doc: &mut Document) {
     let (w, h) = (doc.layouts[0].paper_w, doc.layouts[0].paper_h);
     let bb = doc.extents(Space::Model);
-    let (vc, vh) = if bb.is_empty() { (P2::new(w / 2.0, h / 2.0), h - 20.0) } else { (bb.center(), (bb.height()).max(bb.width() * (h - 20.0) / (w - 20.0)) * 1.05) };
-    let mut e = Entity::new(Geom::Viewport { c: P2::new(w / 2.0, h / 2.0), w: w - 20.0, h: h - 20.0, view_c: vc, view_h: vh.max(1e-6), on: true });
+    let (vc, vh) = if bb.is_empty() {
+        (P2::new(w / 2.0, h / 2.0), h - 20.0)
+    } else {
+        (
+            bb.center(),
+            (bb.height()).max(bb.width() * (h - 20.0) / (w - 20.0)) * 1.05,
+        )
+    };
+    let mut e = Entity::new(Geom::Viewport {
+        c: P2::new(w / 2.0, h / 2.0),
+        w: w - 20.0,
+        h: h - 20.0,
+        view_c: vc,
+        view_h: vh.max(1e-6),
+        on: true,
+    });
     e.props.layer = "0".into();
     doc.layouts[0].entities.insert(0, e);
 }
@@ -206,7 +305,9 @@ fn read_header(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                 "$ACADVER" => rep.version = v.to_string(),
                 "$LTSCALE" => doc.header.ltscale = v.parse().unwrap_or(1.0),
                 "$TEXTSIZE" => doc.header.textsize = v.parse().unwrap_or(2.5),
-                "$USERR5" => doc.anno_scale = v.parse::<f64>().ok().filter(|x| *x > 0.0).unwrap_or(1.0),
+                "$USERR5" => {
+                    doc.anno_scale = v.parse::<f64>().ok().filter(|x| *x > 0.0).unwrap_or(1.0)
+                }
                 "$DIMTXT" => doc.header.dimtxt = v.parse().unwrap_or(2.5),
                 "$INSUNITS" => doc.header.insunits = v.parse().unwrap_or(4),
                 "$LUPREC" => doc.header.luprec = v.trim().parse().unwrap_or(4),
@@ -246,28 +347,57 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
     let mut brec: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (t, a, b) in records(p, s, e) {
         if t == "BLOCK_RECORD" {
-            let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+            let r = Rec {
+                codes: &p.codes[a..b],
+                vals: &p.vals[a..b],
+            };
             if let (Some(h), Some(n)) = (r.s(5), r.s(2)) {
                 brec.insert(h.trim().to_ascii_uppercase(), n.to_string());
             }
         }
     }
+    let mut tiles = Vec::new();
     for (t, a, b) in records(p, s, e) {
-        let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+        let r = Rec {
+            codes: &p.codes[a..b],
+            vals: &p.vals[a..b],
+        };
         match t.as_str() {
+            "VPORT"
+                if r.s(2)
+                    .is_some_and(|n| n.trim().eq_ignore_ascii_case("*ACTIVE")) =>
+            {
+                // le finestre affiancate del modello: la prima è quella corrente
+                let (ll, ur) = (r.p(10), r.p(11));
+                if ur.x > ll.x && ur.y > ll.y {
+                    tiles.push(Tile {
+                        ll,
+                        ur,
+                        c: r.p(12),
+                        h: r.fd(40, 0.0).max(0.0),
+                    });
+                }
+            }
             "LAYER" => {
                 let Some(name) = r.s(2) else { continue };
                 let c = r.i(62).unwrap_or(7);
                 let flags = r.i(70).unwrap_or(0);
                 let mut l = Layer::new(name, c.unsigned_abs().clamp(1, 255) as u8);
                 if let Some(tc) = r.i(420) {
-                    l.color = Color::Rgb(((tc >> 16) & 255) as u8, ((tc >> 8) & 255) as u8, (tc & 255) as u8);
+                    l.color = Color::Rgb(
+                        ((tc >> 16) & 255) as u8,
+                        ((tc >> 8) & 255) as u8,
+                        (tc & 255) as u8,
+                    );
                 }
                 l.on = c >= 0;
                 l.frozen = flags & 1 != 0;
                 l.locked = flags & 4 != 0;
                 l.linetype = r.s(6).unwrap_or("CONTINUOUS").to_string();
-                l.lineweight = r.i(370).map(LineWeight::from_code).unwrap_or(LineWeight::Default);
+                l.lineweight = r
+                    .i(370)
+                    .map(LineWeight::from_code)
+                    .unwrap_or(LineWeight::Default);
                 l.plot = r.i(290).map(|v| v != 0).unwrap_or(true);
                 if doc.layer(name).is_none() {
                     doc.layers.push(l);
@@ -280,12 +410,20 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
                 }
                 let pat = r.all_f(49);
                 let desc = r.s(3).unwrap_or("").to_string();
-                if let Some(lt) = doc.linetypes.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name)) {
+                if let Some(lt) = doc
+                    .linetypes
+                    .iter_mut()
+                    .find(|l| l.name.eq_ignore_ascii_case(name))
+                {
                     if !pat.is_empty() {
                         lt.pattern = pat;
                     }
                 } else {
-                    doc.linetypes.push(Linetype { name: name.into(), description: desc, pattern: pat });
+                    doc.linetypes.push(Linetype {
+                        name: name.into(),
+                        description: desc,
+                        pattern: pat,
+                    });
                 }
             }
             "STYLE" => {
@@ -293,8 +431,18 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
                 if name.is_empty() || r.i(70).unwrap_or(0) & 1 != 0 {
                     continue;
                 }
-                let ts = TextStyle { name: name.into(), font: r.s(3).unwrap_or("").to_string(), height: r.fd(40, 0.0), width_factor: r.fd(41, 1.0), oblique: r.fd(50, 0.0) };
-                if let Some(x) = doc.text_styles.iter_mut().find(|t| t.name.eq_ignore_ascii_case(name)) {
+                let ts = TextStyle {
+                    name: name.into(),
+                    font: r.s(3).unwrap_or("").to_string(),
+                    height: r.fd(40, 0.0),
+                    width_factor: r.fd(41, 1.0),
+                    oblique: r.fd(50, 0.0),
+                };
+                if let Some(x) = doc
+                    .text_styles
+                    .iter_mut()
+                    .find(|t| t.name.eq_ignore_ascii_case(name))
+                {
                     *x = ts;
                 } else {
                     doc.text_styles.push(ts);
@@ -311,18 +459,44 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
                     exe: r.fd(44, base.exe),
                     gap: r.fd(147, base.gap).abs(),
                     dec: r.i(271).map(|v| v.clamp(0, 8) as usize).unwrap_or(base.dec),
-                    scale: { let v = r.fd(40, 1.0); if v > 0.0 { v } else { 1.0 } },
-                    dsep: r.i(278).and_then(|c| char::from_u32(c as u32)).filter(|c| *c == ',' || *c == '.').unwrap_or('.'),
-                    arrow: match r.s(342).or(r.s(343)).and_then(|h| brec.get(&h.trim().to_ascii_uppercase())) {
+                    scale: {
+                        let v = r.fd(40, 1.0);
+                        if v > 0.0 {
+                            v
+                        } else {
+                            1.0
+                        }
+                    },
+                    dsep: r
+                        .i(278)
+                        .and_then(|c| char::from_u32(c as u32))
+                        .filter(|c| *c == ',' || *c == '.')
+                        .unwrap_or('.'),
+                    arrow: match r
+                        .s(342)
+                        .or(r.s(343))
+                        .and_then(|h| brec.get(&h.trim().to_ascii_uppercase()))
+                    {
                         Some(n) => ArrowKind::from_block(n),
                         None => ArrowKind::from_block(r.s(5).unwrap_or("")),
                     },
                     text_style: "Standard".into(),
                     post: r.s(3).unwrap_or("").to_string(),
-                    lfac: { let v = r.fd(144, 1.0); if v != 0.0 { v.abs() } else { 1.0 } },
+                    lfac: {
+                        let v = r.fd(144, 1.0);
+                        if v != 0.0 {
+                            v.abs()
+                        } else {
+                            1.0
+                        }
+                    },
                     adec: r.i(179).map(|v| v.clamp(0, 8) as usize).unwrap_or(0),
                 };
-                if let Some(x) = doc.dim_styles.iter_mut().find(|t| t.name.eq_ignore_ascii_case(name)) {
+                if let Some(x) = doc
+                    .dim_styles
+                    .iter_mut()
+                    .find(|t| t.name.eq_ignore_ascii_case(name))
+                {
                     *x = ds;
                 } else {
                     doc.dim_styles.push(ds);
@@ -331,6 +505,10 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
             _ => {}
         }
     }
+    if tiles.len() > 1 {
+        doc.tiles = tiles;
+        doc.tile_active = 0;
+    }
 }
 
 /// Legge gli oggetti LAYOUT e prepara i layout del documento; restituisce nome del blocco → indice.
@@ -338,7 +516,10 @@ fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<Stri
     let mut brec: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut lays: Vec<(i32, String, f64, f64, String)> = Vec::new();
     for (t, a, b) in records(p, 0, p.len()) {
-        let r = Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] };
+        let r = Rec {
+            codes: &p.codes[a..b],
+            vals: &p.vals[a..b],
+        };
         match t.as_str() {
             "BLOCK_RECORD" => {
                 if let (Some(h), Some(n)) = (r.s(5), r.s(2)) {
@@ -347,11 +528,24 @@ fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<Stri
             }
             "LAYOUT" => {
                 // il nome è il codice 1 dopo il marcatore AcDbLayout
-                let sub = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 100 && v.trim() == "AcDbLayout").unwrap_or(0);
-                let tail = Rec { codes: &r.codes[sub..], vals: &r.vals[sub..] };
+                let sub = r
+                    .codes
+                    .iter()
+                    .zip(r.vals.iter())
+                    .position(|(c, v)| *c == 100 && v.trim() == "AcDbLayout")
+                    .unwrap_or(0);
+                let tail = Rec {
+                    codes: &r.codes[sub..],
+                    vals: &r.vals[sub..],
+                };
                 let name = tail.s(1).unwrap_or("").to_string();
                 let order = tail.i(71).unwrap_or(0);
-                let owner = tail.codes.iter().rposition(|c| *c == 330).map(|i| tail.vals[i].trim().to_ascii_uppercase()).unwrap_or_default();
+                let owner = tail
+                    .codes
+                    .iter()
+                    .rposition(|c| *c == 330)
+                    .map(|i| tail.vals[i].trim().to_ascii_uppercase())
+                    .unwrap_or_default();
                 let (mut w, mut h) = (r.fd(44, 420.0), r.fd(45, 297.0));
                 if r.i(73).unwrap_or(0) % 2 == 1 {
                     std::mem::swap(&mut w, &mut h);
@@ -376,8 +570,17 @@ fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<Stri
     lays.sort_by_key(|l| l.0);
     doc.layouts.clear();
     for (i, (_, name, w, h, owner)) in lays.into_iter().enumerate() {
-        let (w, h) = if w > 1.0 && h > 1.0 { (w, h) } else { (420.0, 297.0) };
-        doc.layouts.push(Layout { name, paper_w: w, paper_h: h, entities: Vec::new() });
+        let (w, h) = if w > 1.0 && h > 1.0 {
+            (w, h)
+        } else {
+            (420.0, 297.0)
+        };
+        doc.layouts.push(Layout {
+            name,
+            paper_w: w,
+            paper_h: h,
+            entities: Vec::new(),
+        });
         if let Some(bn) = brec.get(&owner) {
             map.insert(bn.clone(), i);
         }
@@ -385,7 +588,14 @@ fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<Stri
     map
 }
 
-fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut ReadReport, paper_map: &std::collections::HashMap<String, usize>) {
+fn read_blocks(
+    p: &Pairs,
+    s: usize,
+    e: usize,
+    doc: &mut Document,
+    rep: &mut ReadReport,
+    paper_map: &std::collections::HashMap<String, usize>,
+) {
     let mut i = s;
     while i < e {
         if p.codes[i] == 0 && p.vals[i].trim() == "BLOCK" {
@@ -394,7 +604,10 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
             while j < e && p.codes[j] != 0 {
                 j += 1;
             }
-            let r = Rec { codes: &p.codes[st..j], vals: &p.vals[st..j] };
+            let r = Rec {
+                codes: &p.codes[st..j],
+                vals: &p.vals[st..j],
+            };
             let name = r.s(2).unwrap_or("").to_string();
             let base = r.p(10);
             let es = j;
@@ -403,17 +616,40 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                 k += 1;
             }
             let upper = name.to_ascii_uppercase();
-            let ents: Vec<Entity> = read_entities(p, es, k, rep).into_iter().map(|(e, _)| e).collect();
+            let ents: Vec<Entity> = read_entities(p, es, k, rep)
+                .into_iter()
+                .map(|(e, _)| e)
+                .collect();
             if upper.starts_with("*PAPER_SPACE") {
-                let li = paper_map.get(&upper).copied().unwrap_or(0).min(doc.layouts.len() - 1);
+                let li = paper_map
+                    .get(&upper)
+                    .copied()
+                    .unwrap_or(0)
+                    .min(doc.layouts.len() - 1);
                 for en in ents {
                     doc.layouts[li].entities.push(en);
                 }
             } else if !upper.starts_with("*MODEL_SPACE") && !name.is_empty() {
                 // 70 & 4: riferimento esterno, il percorso nel codice 1 (il contenuto si ricarica dal file)
-                let xref = if r.i(70).unwrap_or(0) & 4 != 0 { r.s(1).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) } else { None };
-                let dynamic = gbcad_strings(&r, "DYN").and_then(|v| gbcad_core::dynblock::decode_def(&v));
-                doc.blocks.insert(name.clone(), Block { name, base, entities: ents, xref, dynamic });
+                let xref = if r.i(70).unwrap_or(0) & 4 != 0 {
+                    r.s(1)
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                } else {
+                    None
+                };
+                let dynamic =
+                    gbcad_strings(&r, "DYN").and_then(|v| gbcad_core::dynblock::decode_def(&v));
+                doc.blocks.insert(
+                    name.clone(),
+                    Block {
+                        name,
+                        base,
+                        entities: ents,
+                        xref,
+                        dynamic,
+                    },
+                );
             }
             i = k + 1;
             continue;
@@ -423,13 +659,24 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
 }
 
 fn props_of(r: &Rec) -> Props {
-    let mut pr = Props { layer: r.s(8).unwrap_or("0").to_string(), ..Props::default() };
-    pr.annotative = r.codes.iter().zip(r.vals.iter()).any(|(c, v)| *c == 1001 && v.trim() == "GBCAD_ANNO");
+    let mut pr = Props {
+        layer: r.s(8).unwrap_or("0").to_string(),
+        ..Props::default()
+    };
+    pr.annotative = r
+        .codes
+        .iter()
+        .zip(r.vals.iter())
+        .any(|(c, v)| *c == 1001 && v.trim() == "GBCAD_ANNO");
     if let Some(c) = r.i(62) {
         pr.color = Color::from_aci_code(c);
     }
     if let Some(tc) = r.i(420) {
-        pr.color = Color::Rgb(((tc >> 16) & 255) as u8, ((tc >> 8) & 255) as u8, (tc & 255) as u8);
+        pr.color = Color::Rgb(
+            ((tc >> 16) & 255) as u8,
+            ((tc >> 8) & 255) as u8,
+            (tc & 255) as u8,
+        );
     }
     if let Some(lt) = r.s(6) {
         if !lt.eq_ignore_ascii_case("BYLAYER") {
@@ -455,7 +702,10 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
     let mut k = 0;
     while k < recs.len() {
         let (t, a, b) = &recs[k];
-        let r = Rec { codes: &p.codes[*a..*b], vals: &p.vals[*a..*b] };
+        let r = Rec {
+            codes: &p.codes[*a..*b],
+            vals: &p.vals[*a..*b],
+        };
         let paper = r.i(67).unwrap_or(0) == 1;
         let props = props_of(&r);
         let n_before = out.len();
@@ -472,11 +722,37 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         props.set_z(za);
                     }
                 }
-                push(Geom::Line { a: r.p(10), b: r.p(11) }, props)
+                push(
+                    Geom::Line {
+                        a: r.p(10),
+                        b: r.p(11),
+                    },
+                    props,
+                )
             }
-            "CIRCLE" => push(Geom::Circle { c: r.p(10), r: r.fd(40, 0.0) }, props),
-            "ARC" => push(Geom::Arc { c: r.p(10), r: r.fd(40, 0.0), a0: rad(r.fd(50, 0.0)), a1: rad(r.fd(51, 360.0)) }, props),
-            "POINT" => push(Geom::Point { p: r.p(10), z: r.fd(30, 0.0) }, Props { elev: 0.0, ..props }),
+            "CIRCLE" => push(
+                Geom::Circle {
+                    c: r.p(10),
+                    r: r.fd(40, 0.0),
+                },
+                props,
+            ),
+            "ARC" => push(
+                Geom::Arc {
+                    c: r.p(10),
+                    r: r.fd(40, 0.0),
+                    a0: rad(r.fd(50, 0.0)),
+                    a1: rad(r.fd(51, 360.0)),
+                },
+                props,
+            ),
+            "POINT" => push(
+                Geom::Point {
+                    p: r.p(10),
+                    z: r.fd(30, 0.0),
+                },
+                Props { elev: 0.0, ..props },
+            ),
             "LWPOLYLINE" => {
                 let flags = r.i(70).unwrap_or(0);
                 let mut verts: Vec<Vertex> = Vec::new();
@@ -487,7 +763,10 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         10 => x = v.parse().ok(),
                         20 => {
                             if let Some(xx) = x.take() {
-                                verts.push(Vertex { p: P2::new(xx, v.parse().unwrap_or(0.0)), bulge: 0.0 });
+                                verts.push(Vertex {
+                                    p: P2::new(xx, v.parse().unwrap_or(0.0)),
+                                    bulge: 0.0,
+                                });
                             }
                         }
                         42 => {
@@ -498,14 +777,45 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         _ => {}
                     }
                 }
-                let xd: Vec<&str> = r.codes.iter().enumerate().filter(|(_, &c)| c == 1000).map(|(i, _)| r.vals[i].trim()).collect();
+                let xd: Vec<&str> = r
+                    .codes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, &c)| c == 1000)
+                    .map(|(i, _)| r.vals[i].trim())
+                    .collect();
                 if r.s(1001) == Some("GBCAD") && xd.first() == Some(&"WIPEOUT") {
-                    push(Geom::Wipeout { pts: verts.iter().map(|v| v.p).collect(), frame: r.i(1070).unwrap_or(1) != 0 }, props);
-                } else if r.s(1001) == Some("GBCAD") && xd.first() == Some(&"IMAGE") && verts.len() == 4 {
+                    push(
+                        Geom::Wipeout {
+                            pts: verts.iter().map(|v| v.p).collect(),
+                            frame: r.i(1070).unwrap_or(1) != 0,
+                        },
+                        props,
+                    );
+                } else if r.s(1001) == Some("GBCAD")
+                    && xd.first() == Some(&"IMAGE")
+                    && verts.len() == 4
+                {
                     let (o, a, c) = (verts[0].p, verts[1].p, verts[3].p);
-                    push(Geom::Image { path: xd.get(1).unwrap_or(&"").to_string(), p: o, w: (a - o).len(), h: (c - o).len(), rot: (a - o).angle() }, props);
+                    push(
+                        Geom::Image {
+                            path: xd.get(1).unwrap_or(&"").to_string(),
+                            p: o,
+                            w: (a - o).len(),
+                            h: (c - o).len(),
+                            rot: (a - o).angle(),
+                        },
+                        props,
+                    );
                 } else {
-                    push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(43, 0.0) }, props);
+                    push(
+                        Geom::Polyline {
+                            verts,
+                            closed: flags & 1 != 0,
+                            width: r.fd(43, 0.0),
+                        },
+                        props,
+                    );
                 }
             }
             "POLYLINE" => {
@@ -517,7 +827,10 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let mut j = k + 1;
                 while j < recs.len() && recs[j].0 == "VERTEX" {
                     let (_, va, vb) = recs[j];
-                    let vr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
+                    let vr = Rec {
+                        codes: &p.codes[va..vb],
+                        vals: &p.vals[va..vb],
+                    };
                     let vf = vr.i(70).unwrap_or(0);
                     if flags & 64 != 0 {
                         // mesh polifaccia: vertici (128 + 64) e facce (solo 128)
@@ -529,7 +842,10 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     }
                     // 16 = punto di controllo di una spline adattata: non è un vertice da disegnare
                     if vf & 16 == 0 && vf & 128 == 0 {
-                        verts.push(Vertex { p: vr.p(10), bulge: vr.fd(42, 0.0) });
+                        verts.push(Vertex {
+                            p: vr.p(10),
+                            bulge: vr.fd(42, 0.0),
+                        });
                         zs.push(vr.fd(30, 0.0));
                     }
                     j += 1;
@@ -549,11 +865,23 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 }
                 k = j;
                 if flags & 64 != 0 && !pf_faces.is_empty() {
-                    push(Geom::Solid3d { mesh: gbcad_core::solid::Mesh3::from_polyface(&pf_pts, &pf_faces) }, props);
+                    push(
+                        Geom::Solid3d {
+                            mesh: gbcad_core::solid::Mesh3::from_polyface(&pf_pts, &pf_faces),
+                        },
+                        props,
+                    );
                 } else if flags & (16 | 64) != 0 {
                     *rep.skipped.entry("POLYLINE (mesh)".into()).or_default() += 1;
                 } else {
-                    push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(40, 0.0) }, props);
+                    push(
+                        Geom::Polyline {
+                            verts,
+                            closed: flags & 1 != 0,
+                            width: r.fd(40, 0.0),
+                        },
+                        props,
+                    );
                 }
                 continue;
             }
@@ -579,7 +907,11 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         _ => VAlign::Baseline,
                     }
                 };
-                let align_pt = if hj != 0 || vj != 0 { r.f(11).map(|_| r.p(11)) } else { None };
+                let align_pt = if hj != 0 || vj != 0 {
+                    r.f(11).map(|_| r.p(11))
+                } else {
+                    None
+                };
                 push(
                     Geom::Text {
                         p: r.p(10),
@@ -609,14 +941,40 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => rad(r.fd(50, 0.0)),
                 };
                 push(
-                    Geom::MText { p: r.p(10), height: r.fd(40, 2.5), width: r.fd(41, 0.0), rot, value: clean_mtext(&raw), style: r.s(7).unwrap_or("Standard").to_string(), attach: r.i(71).unwrap_or(1).clamp(1, 9) as u8 },
+                    Geom::MText {
+                        p: r.p(10),
+                        height: r.fd(40, 2.5),
+                        width: r.fd(41, 0.0),
+                        rot,
+                        value: clean_mtext(&raw),
+                        style: r.s(7).unwrap_or("Standard").to_string(),
+                        attach: r.i(71).unwrap_or(1).clamp(1, 9) as u8,
+                    },
                     props,
                 );
             }
-            "ELLIPSE" => push(Geom::Ellipse { c: r.p(10), major: r.p(11), ratio: r.fd(40, 1.0), t0: r.fd(41, 0.0), t1: r.fd(42, std::f64::consts::TAU) }, props),
+            "ELLIPSE" => push(
+                Geom::Ellipse {
+                    c: r.p(10),
+                    major: r.p(11),
+                    ratio: r.fd(40, 1.0),
+                    t0: r.fd(41, 0.0),
+                    t1: r.fd(42, std::f64::consts::TAU),
+                },
+                props,
+            ),
             "SPLINE" => {
                 let flags = r.i(70).unwrap_or(0);
-                push(Geom::Spline { degree: r.i(71).unwrap_or(3).max(1) as u32, ctrl: r.all_p(10), knots: r.all_f(40), fit: r.all_p(11), closed: flags & 1 != 0 }, props);
+                push(
+                    Geom::Spline {
+                        degree: r.i(71).unwrap_or(3).max(1) as u32,
+                        ctrl: r.all_p(10),
+                        knots: r.all_f(40),
+                        fit: r.all_p(11),
+                        closed: flags & 1 != 0,
+                    },
+                    props,
+                );
             }
             "INSERT" => {
                 let name = r.s(2).unwrap_or("").to_string();
@@ -626,8 +984,14 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 if r.i(66).unwrap_or(0) == 1 {
                     while j < recs.len() && recs[j].0 == "ATTRIB" {
                         let (_, va, vb) = recs[j];
-                        let ar = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
-                        attrs.push((ar.s(2).unwrap_or("").to_string(), decode_dxf_text(ar.s(1).unwrap_or(""))));
+                        let ar = Rec {
+                            codes: &p.codes[va..vb],
+                            vals: &p.vals[va..vb],
+                        };
+                        attrs.push((
+                            ar.s(2).unwrap_or("").to_string(),
+                            decode_dxf_text(ar.s(1).unwrap_or("")),
+                        ));
                         j += 1;
                     }
                     if j < recs.len() && recs[j].0 == "SEQEND" {
@@ -639,9 +1003,28 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => {
                         // istanza di blocco dinamico: il blocco anonimo *U è la sua forma, il nome vero è nei dati estesi
                         let dy = gbcad_strings(&r, "DYNI");
-                        let dynv = dy.as_ref().and_then(|v| gbcad_core::dynblock::DynInst::decode(v.first()?)).map(Box::new);
-                        let name = dy.as_ref().and_then(|v| v.get(1)).filter(|_| dynv.is_some()).map(|s| s.trim().to_string()).unwrap_or(name);
-                        push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs, dynv }, props)
+                        let dynv = dy
+                            .as_ref()
+                            .and_then(|v| gbcad_core::dynblock::DynInst::decode(v.first()?))
+                            .map(Box::new);
+                        let name = dy
+                            .as_ref()
+                            .and_then(|v| v.get(1))
+                            .filter(|_| dynv.is_some())
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or(name);
+                        push(
+                            Geom::Insert {
+                                name,
+                                p: r.p(10),
+                                sx: r.fd(41, 1.0),
+                                sy: r.fd(42, 1.0),
+                                rot: rad(r.fd(50, 0.0)),
+                                attrs,
+                                dynv,
+                            },
+                            props,
+                        )
                     }
                 }
                 k = j;
@@ -665,7 +1048,11 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let mut pts: Vec<[f64; 3]> = Vec::new();
                 let mut tris: Vec<[u32; 3]> = Vec::new();
                 let idx = |pts: &mut Vec<[f64; 3]>, q: [f64; 3]| -> u32 {
-                    if let Some(i) = pts.iter().position(|o| (o[0] - q[0]).abs() < 1e-9 && (o[1] - q[1]).abs() < 1e-9 && (o[2] - q[2]).abs() < 1e-9) {
+                    if let Some(i) = pts.iter().position(|o| {
+                        (o[0] - q[0]).abs() < 1e-9
+                            && (o[1] - q[1]).abs() < 1e-9
+                            && (o[2] - q[2]).abs() < 1e-9
+                    }) {
                         return i as u32;
                     }
                     pts.push(q);
@@ -674,11 +1061,16 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let mut j = k;
                 while j < recs.len() && recs[j].0 == "3DFACE" {
                     let (_, va, vb) = recs[j];
-                    let fr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
+                    let fr = Rec {
+                        codes: &p.codes[va..vb],
+                        vals: &p.vals[va..vb],
+                    };
                     if fr.s(8).unwrap_or("0") != layer.as_str() {
                         break;
                     }
-                    let c: Vec<[f64; 3]> = (0..4).map(|i| [fr.fd(10 + i, 0.0), fr.fd(20 + i, 0.0), fr.fd(30 + i, 0.0)]).collect();
+                    let c: Vec<[f64; 3]> = (0..4)
+                        .map(|i| [fr.fd(10 + i, 0.0), fr.fd(20 + i, 0.0), fr.fd(30 + i, 0.0)])
+                        .collect();
                     let a = idx(&mut pts, c[0]);
                     let b = idx(&mut pts, c[1]);
                     let d = idx(&mut pts, c[2]);
@@ -694,7 +1086,14 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 if j == k {
                     j += 1;
                 }
-                push(Geom::Surface { name: "TIN".into(), pts, tris }, props);
+                push(
+                    Geom::Surface {
+                        name: "TIN".into(),
+                        pts,
+                        tris,
+                    },
+                    props,
+                );
                 k = j;
                 continue;
             }
@@ -706,7 +1105,22 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let (px, py) = (r.fd(13, 1.0), r.fd(23, 1.0));
                 let w = (u.x.hypot(u.y)) * px;
                 let h = (v.x.hypot(v.y)) * py;
-                push(Geom::Image { path: r.s(1).unwrap_or("").to_string(), p: o, w, h, rot: u.y.atan2(u.x) }, props);
+                // il percorso sta nell'IMAGEDEF (codice 340): si risolve a fine lettura
+                let path = match (r.s(1), r.s(340)) {
+                    (Some(s), _) if !s.is_empty() => s.to_string(),
+                    (_, Some(h)) => format!("\u{0}IMAGEDEF:{}", h.trim().to_ascii_uppercase()),
+                    _ => String::new(),
+                };
+                push(
+                    Geom::Image {
+                        path,
+                        p: o,
+                        w,
+                        h,
+                        rot: u.y.atan2(u.x),
+                    },
+                    props,
+                );
             }
             "SEQEND" => {}
             "HATCH" => {
@@ -717,15 +1131,33 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
             "SOLID" | "TRACE" => {
                 let p3 = r.p(12);
                 let p4 = if r.f(13).is_some() { r.p(13) } else { p3 };
-                push(Geom::Solid { pts: [r.p(10), r.p(11), p3, p4] }, props);
+                push(
+                    Geom::Solid {
+                        pts: [r.p(10), r.p(11), p3, p4],
+                    },
+                    props,
+                );
             }
             "DIMENSION" => {
                 let ty = r.i(70).unwrap_or(0) & 7;
                 let text = decode_dxf_text(r.s(1).unwrap_or(""));
                 let style = r.s(3).unwrap_or("Standard").to_string();
-                let mk = |kind: DimKind, p1: P2, p2: P2, dim_pt: P2| Geom::Dim { kind, p1, p2, dim_pt, text: text.clone(), height: 0.0, style: style.clone() };
+                let mk = |kind: DimKind, p1: P2, p2: P2, dim_pt: P2| Geom::Dim {
+                    kind,
+                    p1,
+                    p2,
+                    dim_pt,
+                    text: text.clone(),
+                    height: 0.0,
+                    style: style.clone(),
+                };
                 let g = match ty {
-                    0 => Some(mk(DimKind::Rotated(rad(r.fd(50, 0.0))), r.p(13), r.p(14), r.p(10))),
+                    0 => Some(mk(
+                        DimKind::Rotated(rad(r.fd(50, 0.0))),
+                        r.p(13),
+                        r.p(14),
+                        r.p(10),
+                    )),
                     1 => Some(mk(DimKind::Aligned, r.p(13), r.p(14), r.p(10))),
                     2 => {
                         // due linee: 13-14 e 15-10, arco in 16
@@ -749,7 +1181,18 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => {
                         // le altre quote (ordinate) si mostrano col loro blocco anonimo
                         if let Some(bn) = r.s(2) {
-                            push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }, props);
+                            push(
+                                Geom::Insert {
+                                    name: bn.to_string(),
+                                    p: P2::ZERO,
+                                    sx: 1.0,
+                                    sy: 1.0,
+                                    rot: 0.0,
+                                    attrs: vec![],
+                                    dynv: None,
+                                },
+                                props,
+                            );
                         }
                     }
                 }
@@ -758,7 +1201,17 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let id = r.i(69).unwrap_or(2);
                 if id != 1 {
                     let vh = r.fd(45, 100.0);
-                    push(Geom::Viewport { c: r.p(10), w: r.fd(40, 100.0), h: r.fd(41, 100.0), view_c: r.p(12), view_h: vh, on: true }, props);
+                    push(
+                        Geom::Viewport {
+                            c: r.p(10),
+                            w: r.fd(40, 100.0),
+                            h: r.fd(41, 100.0),
+                            view_c: r.p(12),
+                            view_h: vh,
+                            on: true,
+                        },
+                        props,
+                    );
                 }
             }
             other => {
@@ -842,7 +1295,11 @@ fn read_hatch(r: &Rec) -> Option<Geom> {
             for _ in 0..n {
                 s.seek(10);
                 let p = s.pt(10).unwrap_or(P2::ZERO);
-                let bulge = if has_bulge { s.num(42).unwrap_or(0.0) } else { 0.0 };
+                let bulge = if has_bulge {
+                    s.num(42).unwrap_or(0.0)
+                } else {
+                    0.0
+                };
                 verts.push(Vertex { p, bulge });
             }
         } else {
@@ -922,7 +1379,8 @@ fn read_hatch(r: &Rec) -> Option<Geom> {
                                 fit.push(s.pt(11).unwrap_or(P2::ZERO));
                             }
                         }
-                        let pts = gbcad_core::tess::spline_points(degree, &ctrl, &knots, &fit, false, 8);
+                        let pts =
+                            gbcad_core::tess::spline_points(degree, &ctrl, &knots, &fit, false, 8);
                         for q in pts.iter().take(pts.len().saturating_sub(1)) {
                             push_vertex(&mut verts, *q, 0.0);
                         }
@@ -958,7 +1416,12 @@ fn read_hatch(r: &Rec) -> Option<Geom> {
                 for _ in 0..nd {
                     dashes.push(s.num(49).unwrap_or(0.0));
                 }
-                lines.push(PatLine { angle: a, base, offset, dashes });
+                lines.push(PatLine {
+                    angle: a,
+                    base,
+                    offset,
+                    dashes,
+                });
             }
         }
     }
@@ -975,7 +1438,11 @@ fn read_hatch(r: &Rec) -> Option<Geom> {
                 63 => aci = v.parse().ok(),
                 421 => {
                     let n: i64 = v.parse().unwrap_or(0);
-                    cols.push([((n >> 16) & 255) as u8, ((n >> 8) & 255) as u8, (n & 255) as u8]);
+                    cols.push([
+                        ((n >> 16) & 255) as u8,
+                        ((n >> 8) & 255) as u8,
+                        (n & 255) as u8,
+                    ]);
                     aci = None;
                 }
                 470 => {
@@ -1003,8 +1470,22 @@ fn read_hatch(r: &Rec) -> Option<Geom> {
     if loops.is_empty() {
         return None;
     }
-    let pattern = if grad.is_some() { "GRADIENT".into() } else if solid { "SOLID".into() } else { pattern };
-    Some(Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad })
+    let pattern = if grad.is_some() {
+        "GRADIENT".into()
+    } else if solid {
+        "SOLID".into()
+    } else {
+        pattern
+    };
+    Some(Geom::Hatch {
+        loops,
+        pattern,
+        scale,
+        angle,
+        solid,
+        lines,
+        grad,
+    })
 }
 
 fn push_vertex(v: &mut Vec<Vertex>, p: P2, bulge: f64) {
@@ -1019,8 +1500,17 @@ fn push_vertex(v: &mut Vec<Vertex>, p: P2, bulge: f64) {
 
 /// Le stringhe (1000) dei dati estesi GBCAD che cominciano con la parola `kind`.
 fn gbcad_strings(r: &Rec, kind: &str) -> Option<Vec<String>> {
-    let start = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD")?;
-    let mut it = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).filter(|(c, _)| **c == 1000).map(|(_, v)| v.to_string());
+    let start = r
+        .codes
+        .iter()
+        .zip(r.vals.iter())
+        .position(|(c, v)| *c == 1001 && v.trim() == "GBCAD")?;
+    let mut it = r.codes[start + 1..]
+        .iter()
+        .zip(r.vals[start + 1..].iter())
+        .take_while(|(c, _)| **c != 1001)
+        .filter(|(c, _)| **c == 1000)
+        .map(|(_, v)| v.to_string());
     (it.next()?.trim() == kind).then(|| it.collect())
 }
 
@@ -1030,7 +1520,11 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
     if r.vals[start].trim() != "GBCAD" {
         return None;
     }
-    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).map(|(c, v)| (*c, v.as_str())).collect();
+    let xd: Vec<(i32, &str)> = r.codes[start + 1..]
+        .iter()
+        .zip(r.vals[start + 1..].iter())
+        .map(|(c, v)| (*c, v.as_str()))
+        .collect();
     let kind = xd.first().filter(|x| x.0 == 1000)?.1.trim();
     let num = |v: &str| v.trim().parse::<f64>().unwrap_or(0.0);
     match kind {
@@ -1039,21 +1533,59 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
             let mut nums = xd.iter().skip(2).filter(|x| x.0 == 1040).map(|x| num(x.1));
             let height = nums.next().unwrap_or(2.5);
             let arrow = nums.next().unwrap_or(height);
-            let xs: Vec<f64> = xd.iter().filter(|x| x.0 == 1010).map(|x| num(x.1)).collect();
-            let ys: Vec<f64> = xd.iter().filter(|x| x.0 == 1020).map(|x| num(x.1)).collect();
-            let pts = xs.iter().zip(ys.iter()).map(|(x, y)| P2::new(*x, *y)).collect();
+            let xs: Vec<f64> = xd
+                .iter()
+                .filter(|x| x.0 == 1010)
+                .map(|x| num(x.1))
+                .collect();
+            let ys: Vec<f64> = xd
+                .iter()
+                .filter(|x| x.0 == 1020)
+                .map(|x| num(x.1))
+                .collect();
+            let pts = xs
+                .iter()
+                .zip(ys.iter())
+                .map(|(x, y)| P2::new(*x, *y))
+                .collect();
             // il testo sono i 1000 dopo l'ultimo punto
             let last_pt = xd.iter().rposition(|x| x.0 == 1030).unwrap_or(1);
-            let text: String = xd.iter().skip(last_pt + 1).filter(|x| x.0 == 1000).map(|x| x.1.trim_end_matches(['\r', '\n'])).collect();
-            Some(Geom::Leader { pts, text: decode_dxf_text(&text), height, style, arrow })
+            let text: String = xd
+                .iter()
+                .skip(last_pt + 1)
+                .filter(|x| x.0 == 1000)
+                .map(|x| x.1.trim_end_matches(['\r', '\n']))
+                .collect();
+            Some(Geom::Leader {
+                pts,
+                text: decode_dxf_text(&text),
+                height,
+                style,
+                arrow,
+            })
         }
         "TABLE" => {
             let style = xd.get(1)?.1.trim().to_string();
-            let height = xd.iter().find(|x| x.0 == 1040).map(|x| num(x.1)).unwrap_or(2.5);
-            let p = P2::new(xd.iter().find(|x| x.0 == 1010).map(|x| num(x.1))?, xd.iter().find(|x| x.0 == 1020).map(|x| num(x.1))?);
-            let ints: Vec<usize> = xd.iter().filter(|x| x.0 == 1070).map(|x| num(x.1) as usize).collect();
+            let height = xd
+                .iter()
+                .find(|x| x.0 == 1040)
+                .map(|x| num(x.1))
+                .unwrap_or(2.5);
+            let p = P2::new(
+                xd.iter().find(|x| x.0 == 1010).map(|x| num(x.1))?,
+                xd.iter().find(|x| x.0 == 1020).map(|x| num(x.1))?,
+            );
+            let ints: Vec<usize> = xd
+                .iter()
+                .filter(|x| x.0 == 1070)
+                .map(|x| num(x.1) as usize)
+                .collect();
             let (nc, nr) = (*ints.first()?, *ints.get(1)?);
-            let sizes: Vec<f64> = xd.iter().filter(|x| x.0 == 1041).map(|x| num(x.1)).collect();
+            let sizes: Vec<f64> = xd
+                .iter()
+                .filter(|x| x.0 == 1041)
+                .map(|x| num(x.1))
+                .collect();
             if sizes.len() < nc + nr {
                 return None;
             }
@@ -1072,7 +1604,14 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
                 }
             }
             cells.resize(nc * nr, String::new());
-            Some(Geom::Table { p, cols: sizes[..nc].to_vec(), rows: sizes[nc..nc + nr].to_vec(), cells: cells.into_iter().map(|c| decode_dxf_text(&c)).collect(), height, style })
+            Some(Geom::Table {
+                p,
+                cols: sizes[..nc].to_vec(),
+                rows: sizes[nc..nc + nr].to_vec(),
+                cells: cells.into_iter().map(|c| decode_dxf_text(&c)).collect(),
+                height,
+                style,
+            })
         }
         _ => None,
     }
@@ -1081,9 +1620,27 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
 /// Vincoli nei dati estesi GBCAD_CON: il numero dell'oggetto (1071) e i vincoli fra { }.
 fn read_constraints(r: &Rec, rep: &mut ReadReport, index: usize) {
     use gbcad_core::constraint::{ConKind, Constraint, Ref};
-    let Some(start) = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD_CON") else { return };
-    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).map(|(c, v)| (*c, v.trim())).collect();
-    let Some(cid) = xd.first().filter(|x| x.0 == 1071).and_then(|x| x.1.parse::<EntityId>().ok()) else { return };
+    let Some(start) = r
+        .codes
+        .iter()
+        .zip(r.vals.iter())
+        .position(|(c, v)| *c == 1001 && v.trim() == "GBCAD_CON")
+    else {
+        return;
+    };
+    let xd: Vec<(i32, &str)> = r.codes[start + 1..]
+        .iter()
+        .zip(r.vals[start + 1..].iter())
+        .take_while(|(c, _)| **c != 1001)
+        .map(|(c, v)| (*c, v.trim()))
+        .collect();
+    let Some(cid) = xd
+        .first()
+        .filter(|x| x.0 == 1071)
+        .and_then(|x| x.1.parse::<EntityId>().ok())
+    else {
+        return;
+    };
     rep.con_ids.push((index, cid));
     let mut i = 1;
     while i < xd.len() {
@@ -1091,21 +1648,44 @@ fn read_constraints(r: &Rec, rep: &mut ReadReport, index: usize) {
             i += 1;
             continue;
         }
-        let end = xd[i..].iter().position(|x| *x == (1002, "}")).map(|k| i + k).unwrap_or(xd.len());
+        let end = xd[i..]
+            .iter()
+            .position(|x| *x == (1002, "}"))
+            .map(|k| i + k)
+            .unwrap_or(xd.len());
         let body = &xd[i + 1..end];
         i = end + 1;
         let strs: Vec<&str> = body.iter().filter(|x| x.0 == 1000).map(|x| x.1).collect();
-        let Some(kind) = strs.first().and_then(|k| ConKind::from_key(k)) else { continue };
-        let ents: Vec<EntityId> = body.iter().filter(|x| x.0 == 1071).filter_map(|x| x.1.parse().ok()).collect();
-        let ints: Vec<i64> = body.iter().filter(|x| x.0 == 1070).filter_map(|x| x.1.parse().ok()).collect();
+        let Some(kind) = strs.first().and_then(|k| ConKind::from_key(k)) else {
+            continue;
+        };
+        let ents: Vec<EntityId> = body
+            .iter()
+            .filter(|x| x.0 == 1071)
+            .filter_map(|x| x.1.parse().ok())
+            .collect();
+        let ints: Vec<i64> = body
+            .iter()
+            .filter(|x| x.0 == 1070)
+            .filter_map(|x| x.1.parse().ok())
+            .collect();
         if ents.len() < 3 || ints.len() < 6 {
             continue;
         }
-        let rf = |k: usize| (ents[k] != 0).then(|| Ref { ent: ents[k], seg: ints[2 * k].max(0) as usize, vtx: (ints[2 * k + 1] >= 0).then_some(ints[2 * k + 1] as usize) });
+        let rf = |k: usize| {
+            (ents[k] != 0).then(|| Ref {
+                ent: ents[k],
+                seg: ints[2 * k].max(0) as usize,
+                vtx: (ints[2 * k + 1] >= 0).then_some(ints[2 * k + 1] as usize),
+            })
+        };
         let Some(a) = rf(0) else { continue };
         let mut c = Constraint::new(kind, a, rf(1));
         c.c = rf(2);
-        c.value = body.iter().find(|x| x.0 == 1040).and_then(|x| x.1.parse().ok());
+        c.value = body
+            .iter()
+            .find(|x| x.0 == 1040)
+            .and_then(|x| x.1.parse().ok());
         c.name = strs.get(1).map(|s| s.to_string()).unwrap_or_default();
         rep.cons.push(c);
     }

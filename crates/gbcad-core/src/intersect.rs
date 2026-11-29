@@ -22,8 +22,18 @@ impl Prim {
 pub fn prims(g: &Geom) -> Vec<Prim> {
     match g {
         Geom::Line { a, b } => vec![Prim::Seg(*a, *b)],
-        Geom::Circle { c, r } => vec![Prim::Arc(ArcGeom { c: *c, r: *r, a0: 0.0, a1: TAU })],
-        Geom::Arc { c, r, a0, a1 } => vec![Prim::Arc(ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 })],
+        Geom::Circle { c, r } => vec![Prim::Arc(ArcGeom {
+            c: *c,
+            r: *r,
+            a0: 0.0,
+            a1: TAU,
+        })],
+        Geom::Arc { c, r, a0, a1 } => vec![Prim::Arc(ArcGeom {
+            c: *c,
+            r: *r,
+            a0: *a0,
+            a1: *a1,
+        })],
         Geom::Polyline { verts, closed, .. } => Geom::poly_segments(verts, *closed)
             .into_iter()
             .map(|(a, b, bu)| match bulge_arc(a, b, bu) {
@@ -34,7 +44,11 @@ pub fn prims(g: &Geom) -> Vec<Prim> {
         Geom::Text { .. } | Geom::MText { .. } | Geom::Point { .. } | Geom::Insert { .. } => vec![],
         other => tess::tessellate(other, 0.01)
             .into_iter()
-            .flat_map(|pl| pl.windows(2).map(|w| Prim::Seg(w[0], w[1])).collect::<Vec<_>>())
+            .flat_map(|pl| {
+                pl.windows(2)
+                    .map(|w| Prim::Seg(w[0], w[1]))
+                    .collect::<Vec<_>>()
+            })
             .collect(),
     }
 }
@@ -73,7 +87,10 @@ pub fn line_circle(a: P2, b: P2, c: P2, r: f64) -> Vec<(P2, f64)> {
         return vec![(a + d * t, t)];
     }
     let sq = disc.sqrt();
-    [(-bb - sq) / (2.0 * aa), (-bb + sq) / (2.0 * aa)].iter().map(|&t| (a + d * t, t)).collect()
+    [(-bb - sq) / (2.0 * aa), (-bb + sq) / (2.0 * aa)]
+        .iter()
+        .map(|&t| (a + d * t, t))
+        .collect()
 }
 
 pub fn circle_circle(c1: P2, r1: f64, c2: P2, r2: f64) -> Vec<P2> {

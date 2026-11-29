@@ -18,11 +18,26 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "point" => Box::new(PointCmd),
         "text" => Box::new(TextCmd::default()),
         "mtext" => Box::new(MTextCmd::default()),
-        "textedit" => Box::new(TextEditCmd { id: None, cell: None }),
-        "dimlinear" => Box::new(DimCmd { aligned: false, pts: vec![] }),
-        "dimaligned" => Box::new(DimCmd { aligned: true, pts: vec![] }),
-        "dimradius" => Box::new(DimRadCmd { diameter: false, circ: None }),
-        "dimdiameter" => Box::new(DimRadCmd { diameter: true, circ: None }),
+        "textedit" => Box::new(TextEditCmd {
+            id: None,
+            cell: None,
+        }),
+        "dimlinear" => Box::new(DimCmd {
+            aligned: false,
+            pts: vec![],
+        }),
+        "dimaligned" => Box::new(DimCmd {
+            aligned: true,
+            pts: vec![],
+        }),
+        "dimradius" => Box::new(DimRadCmd {
+            diameter: false,
+            circ: None,
+        }),
+        "dimdiameter" => Box::new(DimRadCmd {
+            diameter: true,
+            circ: None,
+        }),
         "dimangular" => Box::new(DimAngCmd::default()),
         "block" => Box::new(BlockCmd::default()),
         "insert" => Box::new(InsertCmd::default()),
@@ -101,7 +116,10 @@ impl Command for LineCmd {
         }
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
-        self.pts.last().map(|&a| vec![Geom::Line { a, b: c }]).unwrap_or_default()
+        self.pts
+            .last()
+            .map(|&a| vec![Geom::Line { a, b: c }])
+            .unwrap_or_default()
     }
 }
 
@@ -119,7 +137,11 @@ impl PlineCmd {
         if n < 2 {
             return None;
         }
-        let (a, b, bu) = (self.verts[n - 2].p, self.verts[n - 1].p, self.verts[n - 2].bulge);
+        let (a, b, bu) = (
+            self.verts[n - 2].p,
+            self.verts[n - 1].p,
+            self.verts[n - 2].bulge,
+        );
         Some(match bulge_arc(a, b, bu) {
             None => b - a,
             Some((arc, _)) => {
@@ -155,7 +177,11 @@ impl PlineCmd {
         bulge_from_tangent(last, tan, p)
     }
     fn build(&self, closed: bool) -> Geom {
-        Geom::Polyline { verts: self.verts.clone(), closed, width: 0.0 }
+        Geom::Polyline {
+            verts: self.verts.clone(),
+            closed,
+            width: 0.0,
+        }
     }
 }
 
@@ -228,7 +254,11 @@ impl Command for PlineCmd {
         let mut v = self.verts.clone();
         v.last_mut().unwrap().bulge = self.bulge_to(c);
         v.push(Vertex { p: c, bulge: 0.0 });
-        vec![Geom::Polyline { verts: v, closed: false, width: 0.0 }]
+        vec![Geom::Polyline {
+            verts: v,
+            closed: false,
+            width: 0.0,
+        }]
     }
 }
 
@@ -291,8 +321,14 @@ struct PolygonCmd {
 fn polygon_geom(c: P2, n: usize, through: P2, circ: bool) -> Geom {
     let r = c.dist(through);
     let a0 = c.angle_to(through);
-    let (rr, off) = if circ { (r / (PI / n as f64).cos(), PI / n as f64) } else { (r, 0.0) };
-    let pts: Vec<P2> = (0..n).map(|i| c + P2::polar(rr, a0 - off + TAU * i as f64 / n as f64)).collect();
+    let (rr, off) = if circ {
+        (r / (PI / n as f64).cos(), PI / n as f64)
+    } else {
+        (r, 0.0)
+    };
+    let pts: Vec<P2> = (0..n)
+        .map(|i| c + P2::polar(rr, a0 - off + TAU * i as f64 / n as f64))
+        .collect();
     Geom::polyline(&pts, true)
 }
 
@@ -302,7 +338,10 @@ impl Command for PolygonCmd {
     }
     fn start(&mut self, st: &mut State) -> Flow {
         self.n = st.vars.polygon_sides;
-        st.ask(Want::Value, &format!("Inserire numero di lati <{}>:", self.n));
+        st.ask(
+            Want::Value,
+            &format!("Inserire numero di lati <{}>:", self.n),
+        );
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
@@ -322,7 +361,10 @@ impl Command for PolygonCmd {
                 self.c = p;
                 self.step = 2;
                 st.ask(Want::Value, "Digitare un'opzione <Inscritto>:");
-                st.kw(&[("I", "Inscritto nel cerchio"), ("C", "Circoscritto al cerchio")]);
+                st.kw(&[
+                    ("I", "Inscritto nel cerchio"),
+                    ("C", "Circoscritto al cerchio"),
+                ]);
             }
             (2, Input::Keyword(k)) => {
                 self.circ = k == "C";
@@ -372,10 +414,21 @@ impl CircleCmd {
     }
     fn circle_for(&self, c: P2) -> Option<Geom> {
         match (self.mode, self.pts.len()) {
-            (0, 1) => Some(Geom::Circle { c: self.pts[0], r: self.pts[0].dist(c) }),
-            (1, 1) => Some(Geom::Circle { c: self.pts[0], r: self.pts[0].dist(c) / 2.0 }),
-            (2, 1) => Some(Geom::Circle { c: self.pts[0].mid(c), r: self.pts[0].dist(c) / 2.0 }),
-            (3, 2) => circle_from_3(self.pts[0], self.pts[1], c).map(|(cc, r)| Geom::Circle { c: cc, r }),
+            (0, 1) => Some(Geom::Circle {
+                c: self.pts[0],
+                r: self.pts[0].dist(c),
+            }),
+            (1, 1) => Some(Geom::Circle {
+                c: self.pts[0],
+                r: self.pts[0].dist(c) / 2.0,
+            }),
+            (2, 1) => Some(Geom::Circle {
+                c: self.pts[0].mid(c),
+                r: self.pts[0].dist(c) / 2.0,
+            }),
+            (3, 2) => {
+                circle_from_3(self.pts[0], self.pts[1], c).map(|(cc, r)| Geom::Circle { c: cc, r })
+            }
             _ => None,
         }
     }
@@ -423,7 +476,9 @@ impl Command for CircleCmd {
                         st.kw(&[("D", "Diametro")]);
                     }
                     2 => st.ask_pt("Specificare secondo punto finale del diametro:", Some(p)),
-                    3 if self.pts.len() == 1 => st.ask_pt("Specificare secondo punto sul cerchio:", Some(p)),
+                    3 if self.pts.len() == 1 => {
+                        st.ask_pt("Specificare secondo punto sul cerchio:", Some(p))
+                    }
                     3 => st.ask_pt("Specificare terzo punto sul cerchio:", Some(p)),
                     _ => {}
                 }
@@ -460,12 +515,22 @@ impl ArcCmd {
             if self.pts.len() == 2 {
                 let (cc, s) = (self.pts[0], self.pts[1]);
                 let r = cc.dist(s);
-                return Some(Geom::Arc { c: cc, r, a0: cc.angle_to(s), a1: cc.angle_to(c) });
+                return Some(Geom::Arc {
+                    c: cc,
+                    r,
+                    a0: cc.angle_to(s),
+                    a1: cc.angle_to(c),
+                });
             }
             return None;
         }
         if self.pts.len() == 2 {
-            return arc_from_3(self.pts[0], self.pts[1], c).map(|a| Geom::Arc { c: a.c, r: a.r, a0: a.a0, a1: a.a1 });
+            return arc_from_3(self.pts[0], self.pts[1], c).map(|a| Geom::Arc {
+                c: a.c,
+                r: a.r,
+                a0: a.a0,
+                a1: a.a1,
+            });
         }
         None
     }
@@ -499,7 +564,10 @@ impl Command for ArcCmd {
                     (false, 1) => st.ask_pt("Specificare secondo punto dell'arco:", Some(p)),
                     (false, _) => st.ask_pt("Specificare punto finale dell'arco:", Some(p)),
                     (true, 1) => st.ask_pt("Specificare punto iniziale dell'arco:", Some(p)),
-                    (true, _) => st.ask_pt("Specificare punto finale dell'arco (antiorario):", Some(self.pts[0])),
+                    (true, _) => st.ask_pt(
+                        "Specificare punto finale dell'arco (antiorario):",
+                        Some(self.pts[0]),
+                    ),
                 }
             }
             Input::Enter => return Flow::Done,
@@ -511,7 +579,10 @@ impl Command for ArcCmd {
         let mut v: Vec<Geom> = self.arc_for(c).into_iter().collect();
         if let Some(&a) = self.pts.last() {
             if v.is_empty() || self.center_mode {
-                v.push(Geom::Line { a: if self.center_mode { self.pts[0] } else { a }, b: c });
+                v.push(Geom::Line {
+                    a: if self.center_mode { self.pts[0] } else { a },
+                    b: c,
+                });
             }
         }
         v
@@ -544,8 +615,18 @@ impl EllipseCmd {
         if a < 1e-12 || other < 1e-12 {
             return None;
         }
-        let (major, ratio) = if other <= a { (ax, other / a) } else { (ax.perp().norm() * other, a / other) };
-        Some(Geom::Ellipse { c, major, ratio, t0: 0.0, t1: TAU })
+        let (major, ratio) = if other <= a {
+            (ax, other / a)
+        } else {
+            (ax.perp().norm() * other, a / other)
+        };
+        Some(Geom::Ellipse {
+            c,
+            major,
+            ratio,
+            t0: 0.0,
+            t1: TAU,
+        })
     }
     fn other_dist(&self, p: P2) -> f64 {
         let (c, ax) = self.axis().unwrap();
@@ -572,7 +653,14 @@ impl Command for EllipseCmd {
             Input::Point(p) if self.pts.len() < 2 => {
                 self.pts.push(p);
                 if self.pts.len() == 1 {
-                    st.ask_pt(if self.center_mode { "Specificare punto finale dell'asse:" } else { "Specificare altro punto finale dell'asse:" }, Some(p));
+                    st.ask_pt(
+                        if self.center_mode {
+                            "Specificare punto finale dell'asse:"
+                        } else {
+                            "Specificare altro punto finale dell'asse:"
+                        },
+                        Some(p),
+                    );
                 } else {
                     let (c, _) = self.axis().unwrap();
                     st.ask(Want::Value, "Specificare distanza dall'altro asse:");
@@ -600,7 +688,10 @@ impl Command for EllipseCmd {
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
         match self.pts.len() {
-            1 => vec![Geom::Line { a: self.pts[0], b: c }],
+            1 => vec![Geom::Line {
+                a: self.pts[0],
+                b: c,
+            }],
             2 => self.make(self.other_dist(c)).into_iter().collect(),
             _ => vec![],
         }
@@ -641,13 +732,25 @@ impl Command for SplineCmd {
             }
             Input::Keyword(k) if k == "C" => {
                 st.checkpoint("Spline");
-                st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: true });
+                st.add(Geom::Spline {
+                    degree: 3,
+                    ctrl: vec![],
+                    knots: vec![],
+                    fit: self.pts.clone(),
+                    closed: true,
+                });
                 Flow::Done
             }
             Input::Enter => {
                 if self.pts.len() >= 2 {
                     st.checkpoint("Spline");
-                    st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: false });
+                    st.add(Geom::Spline {
+                        degree: 3,
+                        ctrl: vec![],
+                        knots: vec![],
+                        fit: self.pts.clone(),
+                        closed: false,
+                    });
                 }
                 Flow::Done
             }
@@ -660,7 +763,13 @@ impl Command for SplineCmd {
         }
         let mut f = self.pts.clone();
         f.push(c);
-        vec![Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: f, closed: false }]
+        vec![Geom::Spline {
+            degree: 3,
+            ctrl: vec![],
+            knots: vec![],
+            fit: f,
+            closed: false,
+        }]
     }
 }
 
@@ -715,7 +824,10 @@ impl Command for TextCmd {
                 self.p = p;
                 self.h = st.doc.header.textsize;
                 self.step = 1;
-                st.ask(Want::Value, &format!("Specificare altezza <{}>:", fmt(self.h)));
+                st.ask(
+                    Want::Value,
+                    &format!("Specificare altezza <{}>:", fmt(self.h)),
+                );
                 st.prompt.base = Some(p);
             }
             (1, Input::Value(v)) if v > 0.0 => {
@@ -771,7 +883,13 @@ impl Command for TextCmd {
 impl TextCmd {
     fn ask_rot(&mut self, st: &mut State) {
         self.step = 2;
-        st.ask(Want::Value, &format!("Specificare angolo di rotazione del testo <{}>:", fmt(st.vars.text_rot)));
+        st.ask(
+            Want::Value,
+            &format!(
+                "Specificare angolo di rotazione del testo <{}>:",
+                fmt(st.vars.text_rot)
+            ),
+        );
         st.prompt.base = Some(self.p);
     }
     fn ask_text(&mut self, st: &mut State) {
@@ -821,14 +939,30 @@ impl Command for MTextCmd {
                 let (a, b) = (self.a.unwrap(), self.b.unwrap());
                 let top_left = p2(a.x.min(b.x), a.y.max(b.y));
                 st.checkpoint("Testo multilinea");
-                let value = t.trim_end_matches('\n').replace("\r\n", "\\P").replace('\n', "\\P");
+                let value = t
+                    .trim_end_matches('\n')
+                    .replace("\r\n", "\\P")
+                    .replace('\n', "\\P");
                 st.text_default = None;
                 if value.trim().is_empty() {
                     return Flow::Done;
                 }
                 let style = st.doc.current_text_style.clone();
-                let h = st.doc.text_style(&style).map(|s| s.height).filter(|h| *h > 0.0).unwrap_or(st.doc.header.textsize);
-                st.add(Geom::MText { p: top_left, height: h, width: (b.x - a.x).abs(), rot: 0.0, value, style, attach: 1 });
+                let h = st
+                    .doc
+                    .text_style(&style)
+                    .map(|s| s.height)
+                    .filter(|h| *h > 0.0)
+                    .unwrap_or(st.doc.header.textsize);
+                st.add(Geom::MText {
+                    p: top_left,
+                    height: h,
+                    width: (b.x - a.x).abs(),
+                    rot: 0.0,
+                    value,
+                    style,
+                    attach: 1,
+                });
                 return Flow::Done;
             }
             Input::Enter => return Flow::Done,
@@ -857,8 +991,20 @@ impl DimCmd {
             return None;
         }
         let (p1, p2_) = (self.pts[0], self.pts[1]);
-        let kind = if self.aligned { DimKind::Aligned } else { DimKind::Rotated(gbcad_core::dim::auto_linear_angle(p1, p2_, at)) };
-        Some(Geom::Dim { kind, p1, p2: p2_, dim_pt: at, text: String::new(), height: 0.0, style: st.doc.current_dim_style.clone() })
+        let kind = if self.aligned {
+            DimKind::Aligned
+        } else {
+            DimKind::Rotated(gbcad_core::dim::auto_linear_angle(p1, p2_, at))
+        };
+        Some(Geom::Dim {
+            kind,
+            p1,
+            p2: p2_,
+            dim_pt: at,
+            text: String::new(),
+            height: 0.0,
+            style: st.doc.current_dim_style.clone(),
+        })
     }
 }
 
@@ -881,13 +1027,19 @@ impl Command for DimCmd {
                     st.checkpoint("Quota");
                     st.add(g.clone());
                     if let Geom::Dim { kind, p1, p2, .. } = g {
-                        st.msg(format!("Testo di quota = {}", fmt(gbcad_core::dim::dim_measure(kind, p1, p2))));
+                        st.msg(format!(
+                            "Testo di quota = {}",
+                            fmt(gbcad_core::dim::dim_measure(kind, p1, p2))
+                        ));
                     }
                     return Flow::Done;
                 }
                 self.pts.push(p);
                 if self.pts.len() == 1 {
-                    st.ask_pt("Specificare origine della seconda linea di estensione:", Some(p));
+                    st.ask_pt(
+                        "Specificare origine della seconda linea di estensione:",
+                        Some(p),
+                    );
                 } else {
                     st.ask_pt("Specificare posizione della linea di quota:", Some(p));
                 }
@@ -899,7 +1051,10 @@ impl Command for DimCmd {
     }
     fn preview(&self, st: &State, c: P2) -> Vec<Geom> {
         match self.pts.len() {
-            1 => vec![Geom::Line { a: self.pts[0], b: c }],
+            1 => vec![Geom::Line {
+                a: self.pts[0],
+                b: c,
+            }],
             2 => self.dim_for(st, c).into_iter().collect(),
             _ => vec![],
         }
@@ -907,11 +1062,27 @@ impl Command for DimCmd {
 }
 
 fn new_dim(st: &State, kind: DimKind, p1: P2, p2: P2, at: P2) -> Geom {
-    Geom::Dim { kind, p1, p2, dim_pt: at, text: String::new(), height: 0.0, style: st.doc.current_dim_style.clone() }
+    Geom::Dim {
+        kind,
+        p1,
+        p2,
+        dim_pt: at,
+        text: String::new(),
+        height: 0.0,
+        style: st.doc.current_dim_style.clone(),
+    }
 }
 
 fn report_dim(st: &mut State, g: &Geom) {
-    if let Geom::Dim { kind, p1, p2, dim_pt, style, .. } = g {
+    if let Geom::Dim {
+        kind,
+        p1,
+        p2,
+        dim_pt,
+        style,
+        ..
+    } = g
+    {
         let t = gbcad_core::dim::measure_text(*kind, *p1, *p2, *dim_pt, st.doc.dim_style(style));
         st.msg(format!("Testo di quota = {t}"));
     }
@@ -927,7 +1098,17 @@ impl DimRadCmd {
     fn dim_for(&self, st: &State, at: P2) -> Option<Geom> {
         let (c, r) = self.circ?;
         let d = (at - c).normalized_or(P2::new(1.0, 0.0));
-        Some(new_dim(st, if self.diameter { DimKind::Diameter } else { DimKind::Radius }, c, c + d * r, at))
+        Some(new_dim(
+            st,
+            if self.diameter {
+                DimKind::Diameter
+            } else {
+                DimKind::Radius
+            },
+            c,
+            c + d * r,
+            at,
+        ))
     }
 }
 
@@ -945,15 +1126,13 @@ impl Command for DimRadCmd {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match (self.circ, inp) {
-            (None, Input::Pick(id, _)) => {
-                match st.doc.get(id).map(|e| e.geom.clone()) {
-                    Some(Geom::Circle { c, r }) | Some(Geom::Arc { c, r, .. }) => {
-                        self.circ = Some((c, r));
-                        st.ask_pt("Specificare posizione della linea di quota:", Some(c));
-                    }
-                    _ => st.msg("L'oggetto selezionato non è un arco o un cerchio."),
+            (None, Input::Pick(id, _)) => match st.doc.get(id).map(|e| e.geom.clone()) {
+                Some(Geom::Circle { c, r }) | Some(Geom::Arc { c, r, .. }) => {
+                    self.circ = Some((c, r));
+                    st.ask_pt("Specificare posizione della linea di quota:", Some(c));
                 }
-            }
+                _ => st.msg("L'oggetto selezionato non è un arco o un cerchio."),
+            },
             (Some(_), Input::Point(p)) => {
                 if let Some(g) = self.dim_for(st, p) {
                     st.checkpoint("Quota");
@@ -995,7 +1174,10 @@ impl Command for DimAngCmd {
         "dimangular"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        st.ask(Want::Entity, "Selezionare arco, cerchio, linea o <specificare vertice>:");
+        st.ask(
+            Want::Entity,
+            "Selezionare arco, cerchio, linea o <specificare vertice>:",
+        );
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
@@ -1031,15 +1213,17 @@ impl Command for DimAngCmd {
                         self.first_line = Some((a, b));
                         st.ask(Want::Entity, "Selezionare seconda linea:");
                     }
-                    (Some((a1, a2)), Some(Geom::Line { a: b1, b: b2 })) => match gbcad_core::intersect::line_line(a1, a2, b1, b2) {
-                        Some((v, _, _)) => {
-                            let pa = if a1.dist(v) > a2.dist(v) { a1 } else { a2 };
-                            let pb = if b1.dist(v) > b2.dist(v) { b1 } else { b2 };
-                            self.def = Some((v, pa, pb));
-                            ask_arc(st);
+                    (Some((a1, a2)), Some(Geom::Line { a: b1, b: b2 })) => {
+                        match gbcad_core::intersect::line_line(a1, a2, b1, b2) {
+                            Some((v, _, _)) => {
+                                let pa = if a1.dist(v) > a2.dist(v) { a1 } else { a2 };
+                                let pb = if b1.dist(v) > b2.dist(v) { b1 } else { b2 };
+                                self.def = Some((v, pa, pb));
+                                ask_arc(st);
+                            }
+                            None => st.msg("Le linee sono parallele."),
                         }
-                        None => st.msg("Le linee sono parallele."),
-                    },
+                    }
                     _ => st.msg("Selezionare una linea, un arco o un cerchio."),
                 }
             }
@@ -1106,7 +1290,12 @@ impl Command for BlockCmd {
         match (self.step, inp) {
             (0, Input::Text(t)) => {
                 let t = t.trim().to_string();
-                if t.is_empty() || t.starts_with('*') || t.contains(['<', '>', '/', '\\', '"', ':', ';', '?', '*', '|', ',', '=', '`']) {
+                if t.is_empty()
+                    || t.starts_with('*')
+                    || t.contains([
+                        '<', '>', '/', '\\', '"', ':', ';', '?', '*', '|', ',', '=', '`',
+                    ])
+                {
                     st.msg("Nome di blocco non valido.");
                     return Flow::Continue;
                 }
@@ -1133,15 +1322,39 @@ impl Command for BlockCmd {
                     return Flow::Done;
                 }
                 st.checkpoint("Blocco");
-                let mut ents: Vec<Entity> = ids.iter().filter_map(|id| st.doc.get(*id).cloned()).collect();
+                let mut ents: Vec<Entity> = ids
+                    .iter()
+                    .filter_map(|id| st.doc.get(*id).cloned())
+                    .collect();
                 for (i, e) in ents.iter_mut().enumerate() {
                     e.id = i as u64 + 1;
                 }
                 st.doc.remove(&ids);
-                st.doc.blocks.insert(self.name.clone(), Block { name: self.name.clone(), base: self.base, entities: ents, xref: None, dynamic: None });
-                st.add(Geom::Insert { name: self.name.clone(), p: self.base, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None });
+                st.doc.blocks.insert(
+                    self.name.clone(),
+                    Block {
+                        name: self.name.clone(),
+                        base: self.base,
+                        entities: ents,
+                        xref: None,
+                        dynamic: None,
+                    },
+                );
+                st.add(Geom::Insert {
+                    name: self.name.clone(),
+                    p: self.base,
+                    sx: 1.0,
+                    sy: 1.0,
+                    rot: 0.0,
+                    attrs: vec![],
+                    dynv: None,
+                });
                 st.vars.insert_name = self.name.clone();
-                st.msg(format!("Blocco {} creato con {} oggetti.", self.name, ids.len()));
+                st.msg(format!(
+                    "Blocco {} creato con {} oggetti.",
+                    self.name,
+                    ids.len()
+                ));
                 return Flow::Done;
             }
             (_, Input::Enter) => return Flow::Done,
@@ -1174,9 +1387,19 @@ impl Command for InsertCmd {
             st.msg("Nel disegno non ci sono blocchi: crearne uno con BLOCCO.");
             return Flow::Done;
         }
-        let names: Vec<String> = st.doc.blocks.keys().filter(|k| !k.starts_with('*')).cloned().collect();
+        let names: Vec<String> = st
+            .doc
+            .blocks
+            .keys()
+            .filter(|k| !k.starts_with('*'))
+            .cloned()
+            .collect();
         st.msg(format!("Blocchi: {}", names.join(", ")));
-        let def = if st.vars.insert_name.is_empty() { names.first().map(|s| s.to_string()).unwrap_or_default() } else { st.vars.insert_name.clone() };
+        let def = if st.vars.insert_name.is_empty() {
+            names.first().map(|s| s.to_string()).unwrap_or_default()
+        } else {
+            st.vars.insert_name.clone()
+        };
         self.name = def.clone();
         st.ask(Want::Text, &format!("Nome del blocco <{def}>:"));
         Flow::Continue
@@ -1197,8 +1420,15 @@ impl Command for InsertCmd {
             (1, Input::Point(p)) => {
                 self.p = p;
                 self.step = 2;
-                self.scale = if st.vars.insert_scale.abs() > 1e-12 { st.vars.insert_scale } else { 1.0 };
-                st.ask(Want::Value, &format!("Fattore di scala <{}>:", fmt(self.scale)));
+                self.scale = if st.vars.insert_scale.abs() > 1e-12 {
+                    st.vars.insert_scale
+                } else {
+                    1.0
+                };
+                st.ask(
+                    Want::Value,
+                    &format!("Fattore di scala <{}>:", fmt(self.scale)),
+                );
             }
             (2, Input::Value(v)) if v.abs() > 1e-12 => {
                 self.scale = v;
@@ -1217,9 +1447,25 @@ impl Command for InsertCmd {
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
         if self.step == 1 {
-            vec![Geom::Insert { name: self.name.clone(), p: c, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }]
+            vec![Geom::Insert {
+                name: self.name.clone(),
+                p: c,
+                sx: 1.0,
+                sy: 1.0,
+                rot: 0.0,
+                attrs: vec![],
+                dynv: None,
+            }]
         } else if self.step == 3 {
-            vec![Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.p.angle_to(c), attrs: vec![], dynv: None }]
+            vec![Geom::Insert {
+                name: self.name.clone(),
+                p: self.p,
+                sx: self.scale,
+                sy: self.scale,
+                rot: self.p.angle_to(c),
+                attrs: vec![],
+                dynv: None,
+            }]
         } else {
             vec![]
         }
@@ -1234,16 +1480,39 @@ impl InsertCmd {
     }
     fn ask_rot(&mut self, st: &mut State) {
         self.step = 3;
-        st.ask(Want::Value, &format!("Angolo di rotazione <{}>:", fmt(st.vars.insert_rot)));
+        st.ask(
+            Want::Value,
+            &format!("Angolo di rotazione <{}>:", fmt(st.vars.insert_rot)),
+        );
         st.prompt.base = Some(self.p);
     }
     fn commit(&mut self, st: &mut State, rot: f64) -> Flow {
         self.rot = rot;
         // come AutoCAD (ATTREQ=1): si chiedono i valori degli attributi sulla riga di comando
-        self.pending = st.doc.blocks.get(&self.name).map(|b| b.entities.iter().filter_map(|e| match &e.geom {
-            Geom::AttDef { tag, prompt, value, .. } => Some((tag.clone(), if prompt.is_empty() { tag.clone() } else { prompt.clone() }, value.clone())),
-            _ => None,
-        }).collect()).unwrap_or_default();
+        self.pending = st
+            .doc
+            .blocks
+            .get(&self.name)
+            .map(|b| {
+                b.entities
+                    .iter()
+                    .filter_map(|e| match &e.geom {
+                        Geom::AttDef {
+                            tag, prompt, value, ..
+                        } => Some((
+                            tag.clone(),
+                            if prompt.is_empty() {
+                                tag.clone()
+                            } else {
+                                prompt.clone()
+                            },
+                            value.clone(),
+                        )),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.pending.reverse();
         if self.pending.is_empty() {
             return self.finish(st);
@@ -1270,7 +1539,15 @@ impl InsertCmd {
     }
     fn finish(&mut self, st: &mut State) -> Flow {
         st.checkpoint("Inserisci");
-        st.add(Geom::Insert { name: self.name.clone(), p: self.p, sx: self.scale, sy: self.scale, rot: self.rot, attrs: std::mem::take(&mut self.attrs), dynv: None });
+        st.add(Geom::Insert {
+            name: self.name.clone(),
+            p: self.p,
+            sx: self.scale,
+            sy: self.scale,
+            rot: self.rot,
+            attrs: std::mem::take(&mut self.attrs),
+            dynv: None,
+        });
         Flow::Done
     }
 }
@@ -1307,9 +1584,23 @@ impl Command for MviewCmd {
                     return Flow::Continue;
                 }
                 let ext = st.doc.extents(Space::Model);
-                let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * bb.height() / bb.width()) * 1.05) };
+                let (vc, vh) = if ext.is_empty() {
+                    (P2::ZERO, 100.0)
+                } else {
+                    (
+                        ext.center(),
+                        ext.height().max(ext.width() * bb.height() / bb.width()) * 1.05,
+                    )
+                };
                 st.checkpoint("Finestra");
-                st.add(Geom::Viewport { c: bb.center(), w: bb.width(), h: bb.height(), view_c: vc, view_h: vh.max(1e-6), on: true });
+                st.add(Geom::Viewport {
+                    c: bb.center(),
+                    w: bb.width(),
+                    h: bb.height(),
+                    view_c: vc,
+                    view_h: vh.max(1e-6),
+                    on: true,
+                });
                 Flow::Done
             }
             (_, Input::Enter) => Flow::Done,
@@ -1352,13 +1643,22 @@ impl Command for TextEditCmd {
                     self.cell = Some(k);
                     st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
                     self.id = Some(id);
-                    st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
+                    st.ask(
+                        Want::Text,
+                        &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1),
+                    );
                     return Flow::Continue;
                 }
                 let cur = match st.doc.get(id).map(|e| &e.geom) {
                     Some(Geom::Text { value, .. }) => Some(value.clone()),
-                    Some(Geom::MText { value, .. }) | Some(Geom::Leader { text: value, .. }) => Some(value.replace("\\P", "\n")),
-                    Some(Geom::Dim { text, .. }) => Some(if text.is_empty() { "<>".to_string() } else { text.clone() }),
+                    Some(Geom::MText { value, .. }) | Some(Geom::Leader { text: value, .. }) => {
+                        Some(value.replace("\\P", "\n"))
+                    }
+                    Some(Geom::Dim { text, .. }) => Some(if text.is_empty() {
+                        "<>".to_string()
+                    } else {
+                        text.clone()
+                    }),
                     _ => None,
                 };
                 match cur {
@@ -1376,13 +1676,21 @@ impl Command for TextEditCmd {
                 if let Some(e) = st.doc.get_mut(self.id.unwrap()) {
                     match &mut e.geom {
                         Geom::Text { value, .. } => *value = t.replace('\n', " "),
-                        Geom::MText { value, .. } | Geom::Leader { text: value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
+                        Geom::MText { value, .. } | Geom::Leader { text: value, .. } => {
+                            *value = t.trim_end_matches('\n').replace('\n', "\\P")
+                        }
                         Geom::Table { cells, .. } => {
                             if let Some(c) = self.cell.and_then(|k| cells.get_mut(k)) {
                                 *c = t.trim_end_matches('\n').replace('\n', " ");
                             }
                         }
-                        Geom::Dim { text, .. } => *text = if t.trim() == "<>" { String::new() } else { t.trim().to_string() },
+                        Geom::Dim { text, .. } => {
+                            *text = if t.trim() == "<>" {
+                                String::new()
+                            } else {
+                                t.trim().to_string()
+                            }
+                        }
                         _ => {}
                     }
                 }

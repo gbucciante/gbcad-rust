@@ -24,7 +24,11 @@ pub fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 pub fn cross(a: V3, b: V3) -> V3 {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 pub fn len(a: V3) -> f64 {
     dot(a, a).sqrt()
@@ -86,7 +90,13 @@ impl Mesh3 {
         let mut m = Mesh3::default();
         let eps = eps.max(1e-12);
         let mut grid: HashMap<(i64, i64, i64), Vec<u32>> = HashMap::new();
-        let key = |p: V3| ((p[0] / eps).round() as i64, (p[1] / eps).round() as i64, (p[2] / eps).round() as i64);
+        let key = |p: V3| {
+            (
+                (p[0] / eps).round() as i64,
+                (p[1] / eps).round() as i64,
+                (p[2] / eps).round() as i64,
+            )
+        };
         let mut index = |m: &mut Mesh3, p: V3| -> u32 {
             let k = key(p);
             for dx in -1..=1 {
@@ -95,7 +105,10 @@ impl Mesh3 {
                         if let Some(l) = grid.get(&(k.0 + dx, k.1 + dy, k.2 + dz)) {
                             for &i in l {
                                 let q = m.pts[i as usize];
-                                if (q[0] - p[0]).abs() <= eps && (q[1] - p[1]).abs() <= eps && (q[2] - p[2]).abs() <= eps {
+                                if (q[0] - p[0]).abs() <= eps
+                                    && (q[1] - p[1]).abs() <= eps
+                                    && (q[2] - p[2]).abs() <= eps
+                                {
                                     return i;
                                 }
                             }
@@ -150,7 +163,11 @@ impl Mesh3 {
     }
 
     pub fn new(pts: Vec<V3>, faces: Vec<Vec<u32>>) -> Mesh3 {
-        Mesh3 { pts, faces, topo: Default::default() }
+        Mesh3 {
+            pts,
+            faces,
+            topo: Default::default(),
+        }
     }
 
     fn topo(&self) -> &Topo {
@@ -185,13 +202,19 @@ impl Mesh3 {
                 let fv = &self.faces[f];
                 for k in 0..fv.len() {
                     let (a, b) = (fv[k], fv[(k + 1) % fv.len()]);
-                    for &g in by_edge.get(&(a.min(b), a.max(b))).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    for &g in by_edge
+                        .get(&(a.min(b), a.max(b)))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[])
+                    {
                         if normals[g].is_some() {
                             continue;
                         }
                         // sullo stesso piano: le schegge quasi senza area possono avere la normale
                         // capovolta dagli arrotondamenti, ma appartengono alla faccia
-                        let on = self.faces[g].iter().all(|&i| (dot(n, self.pts[i as usize]) - w).abs() <= eps);
+                        let on = self.faces[g]
+                            .iter()
+                            .all(|&i| (dot(n, self.pts[i as usize]) - w).abs() <= eps);
                         if on && (dot(raw[g], n) >= 0.0 || len(raw[g]) < len(raw[s]) * 1e-3) {
                             normals[g] = Some(n);
                             stack.push(g);
@@ -202,7 +225,13 @@ impl Mesh3 {
         }
         let mut edges: Vec<((u32, u32), Vec<usize>)> = by_edge.into_iter().collect();
         edges.sort_unstable_by_key(|x| x.0);
-        Topo { normals: normals.into_iter().map(|n| n.unwrap_or([0.0, 0.0, 1.0])).collect(), edges }
+        Topo {
+            normals: normals
+                .into_iter()
+                .map(|n| n.unwrap_or([0.0, 0.0, 1.0]))
+                .collect(),
+            edges,
+        }
     }
 
     /// Normale della faccia (quella della sua zona piana).
@@ -211,7 +240,10 @@ impl Mesh3 {
     }
 
     pub fn face_pts(&self, f: usize) -> Vec<V3> {
-        self.faces[f].iter().map(|&i| self.pts[i as usize]).collect()
+        self.faces[f]
+            .iter()
+            .map(|&i| self.pts[i as usize])
+            .collect()
     }
 
     pub fn normal(&self, f: usize) -> V3 {
@@ -262,7 +294,10 @@ impl Mesh3 {
                 .unwrap_or(0);
             for k in 1..n - 1 {
                 let t = [f[start], f[(start + k) % n], f[(start + k + 1) % n]];
-                let a = len(cross(sub(self.pts[t[1] as usize], self.pts[t[0] as usize]), sub(self.pts[t[2] as usize], self.pts[t[0] as usize])));
+                let a = len(cross(
+                    sub(self.pts[t[1] as usize], self.pts[t[0] as usize]),
+                    sub(self.pts[t[2] as usize], self.pts[t[0] as usize]),
+                ));
                 if a > 0.0 {
                     out.push(t);
                 }
@@ -283,7 +318,9 @@ impl Mesh3 {
     }
 
     pub fn area(&self) -> f64 {
-        (0..self.faces.len()).map(|f| len(newell(&self.face_pts(f))) / 2.0).sum()
+        (0..self.faces.len())
+            .map(|f| len(newell(&self.face_pts(f))) / 2.0)
+            .sum()
     }
 
     pub fn centroid(&self) -> V3 {
@@ -331,12 +368,17 @@ impl Mesh3 {
                 let f = self.faces[fi].clone();
                 for k in 0..f.len() {
                     let (a, b) = (f[k], f[(k + 1) % f.len()]);
-                    for &g in by_edge.get(&(a.min(b), a.max(b))).map(|v| v.as_slice()).unwrap_or(&[]) {
+                    for &g in by_edge
+                        .get(&(a.min(b), a.max(b)))
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[])
+                    {
                         if seen[g] {
                             continue;
                         }
                         let gf = &self.faces[g];
-                        let same_dir = (0..gf.len()).any(|j| gf[j] == a && gf[(j + 1) % gf.len()] == b);
+                        let same_dir =
+                            (0..gf.len()).any(|j| gf[j] == a && gf[(j + 1) % gf.len()] == b);
                         if same_dir {
                             self.faces[g].reverse();
                         }
@@ -347,7 +389,10 @@ impl Mesh3 {
                 }
             }
             // ogni pezzo staccato guarda fuori per conto suo
-            let part = Mesh3::new(self.pts.clone(), comp.iter().map(|&i| self.faces[i].clone()).collect());
+            let part = Mesh3::new(
+                self.pts.clone(),
+                comp.iter().map(|&i| self.faces[i].clone()).collect(),
+            );
             if part.volume() < 0.0 {
                 for &i in &comp {
                     self.faces[i].reverse();
@@ -424,7 +469,10 @@ impl Mesh3 {
     /// Spigoli da disegnare: vivi, di bordo e di contorno apparente visti dalla direzione `view`
     /// (dall'osservatore verso il modello). `view` = None: solo spigoli vivi e di bordo.
     pub fn display_edges(&self, view: Option<V3>) -> Vec<(u32, u32)> {
-        self.display_edges_faces(view).into_iter().map(|x| x.0).collect()
+        self.display_edges_faces(view)
+            .into_iter()
+            .map(|x| x.0)
+            .collect()
     }
 
     /// Come `display_edges`, con le facce che toccano ogni spigolo.
@@ -468,8 +516,7 @@ impl Mesh3 {
     pub fn transformed(&self, m: &Affine) -> Mesh3 {
         let k = m.scale_factor();
         let mut out = Mesh3::new(
-            self
-                .pts
+            self.pts
                 .iter()
                 .map(|q| {
                     let r = m.apply(p2(q[0], q[1]));
@@ -490,14 +537,23 @@ impl Mesh3 {
         let (c, s) = (ang.cos(), ang.sin());
         let rot = |v: V3| -> V3 {
             let v = sub(v, p);
-            let r = add(add(mul(v, c), mul(cross(k, v), s)), mul(k, dot(k, v) * (1.0 - c)));
+            let r = add(
+                add(mul(v, c), mul(cross(k, v), s)),
+                mul(k, dot(k, v) * (1.0 - c)),
+            );
             add(r, p)
         };
-        Mesh3::new(self.pts.iter().map(|q| rot(*q)).collect(), self.faces.clone())
+        Mesh3::new(
+            self.pts.iter().map(|q| rot(*q)).collect(),
+            self.faces.clone(),
+        )
     }
 
     pub fn translated(&self, d: V3) -> Mesh3 {
-        Mesh3::new(self.pts.iter().map(|p| add(*p, d)).collect(), self.faces.clone())
+        Mesh3::new(
+            self.pts.iter().map(|p| add(*p, d)).collect(),
+            self.faces.clone(),
+        )
     }
 
     /// Sezione con il piano orizzontale Z = z: i contorni chiusi (o aperti) che il piano taglia.
@@ -534,7 +590,8 @@ impl Mesh3 {
     /// Facce per una mesh polifaccia DXF (al più 4 vertici): indici da 1, negativi = lato invisibile
     /// (gli spigoli fra facce quasi complanari e le diagonali delle facce divise restano nascosti).
     pub fn polyface(&self) -> Vec<[i32; 4]> {
-        let vis: std::collections::HashSet<(u32, u32)> = self.display_edges(None).into_iter().collect();
+        let vis: std::collections::HashSet<(u32, u32)> =
+            self.display_edges(None).into_iter().collect();
         let sign = |a: u32, b: u32, inner: bool| -> i32 {
             let i = a as i32 + 1;
             if inner || !vis.contains(&(a.min(b), a.max(b))) {
@@ -557,7 +614,12 @@ impl Mesh3 {
             // ventaglio: solo i lati veri della faccia sono visibili
             for k in 1..n - 1 {
                 let (a, b, c) = (f[0], f[k], f[k + 1]);
-                out.push([sign(a, b, k != 1), sign(b, c, false), sign(c, a, k + 1 != n - 1), 0]);
+                out.push([
+                    sign(a, b, k != 1),
+                    sign(b, c, false),
+                    sign(c, a, k + 1 != n - 1),
+                    0,
+                ]);
             }
         }
         out
@@ -567,7 +629,12 @@ impl Mesh3 {
     pub fn from_polyface(pts: &[V3], faces: &[[i32; 4]]) -> Mesh3 {
         let polys: Vec<Vec<V3>> = faces
             .iter()
-            .map(|f| f.iter().filter(|i| **i != 0).filter_map(|i| pts.get(i.unsigned_abs() as usize - 1).copied()).collect::<Vec<V3>>())
+            .map(|f| {
+                f.iter()
+                    .filter(|i| **i != 0)
+                    .filter_map(|i| pts.get(i.unsigned_abs() as usize - 1).copied())
+                    .collect::<Vec<V3>>()
+            })
             .filter(|p| p.len() >= 3)
             .collect();
         let mut d = 0.0f64;
@@ -621,7 +688,11 @@ impl Mesh3 {
     pub fn from_stl(bytes: &[u8]) -> Option<Mesh3> {
         let mut polys: Vec<Vec<V3>> = vec![];
         let ascii = bytes.len() >= 5 && bytes[..5].eq_ignore_ascii_case(b"solid") && {
-            let n = if bytes.len() >= 84 { u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize } else { 0 };
+            let n = if bytes.len() >= 84 {
+                u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize
+            } else {
+                0
+            };
             bytes.len() != 84 + n * 50
         };
         if ascii {
@@ -643,10 +714,16 @@ impl Mesh3 {
             if bytes.len() < 84 + n * 50 {
                 return None;
             }
-            let f = |o: usize| f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as f64;
+            let f = |o: usize| {
+                f32::from_le_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]) as f64
+            };
             for i in 0..n {
                 let o = 84 + i * 50 + 12;
-                polys.push((0..3).map(|k| [f(o + k * 12), f(o + k * 12 + 4), f(o + k * 12 + 8)]).collect());
+                polys.push(
+                    (0..3)
+                        .map(|k| [f(o + k * 12), f(o + k * 12 + 4), f(o + k * 12 + 8)])
+                        .collect(),
+                );
             }
         }
         if polys.is_empty() {
@@ -670,10 +747,16 @@ fn chain(mut segs: Vec<(P2, P2)>, eps: f64) -> Vec<Vec<P2>> {
             if l.len() > 2 && last.dist(first) <= eps {
                 break;
             }
-            if let Some(i) = segs.iter().position(|s| s.0.dist(last) <= eps || s.1.dist(last) <= eps) {
+            if let Some(i) = segs
+                .iter()
+                .position(|s| s.0.dist(last) <= eps || s.1.dist(last) <= eps)
+            {
                 let s = segs.swap_remove(i);
                 l.push(if s.0.dist(last) <= eps { s.1 } else { s.0 });
-            } else if let Some(i) = segs.iter().position(|s| s.0.dist(first) <= eps || s.1.dist(first) <= eps) {
+            } else if let Some(i) = segs
+                .iter()
+                .position(|s| s.0.dist(first) <= eps || s.1.dist(first) <= eps)
+            {
                 let s = segs.swap_remove(i);
                 l.insert(0, if s.0.dist(first) <= eps { s.1 } else { s.0 });
             } else {
@@ -707,18 +790,43 @@ pub fn make_box(a: V3, b: V3) -> Mesh3 {
     let (x0, x1) = (a[0].min(b[0]), a[0].max(b[0]));
     let (y0, y1) = (a[1].min(b[1]), a[1].max(b[1]));
     let (z0, z1) = (a[2].min(b[2]), a[2].max(b[2]));
-    let p = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
-    let faces: [[usize; 4]; 6] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
-    finish(faces.iter().map(|f| f.iter().map(|&i| p[i]).collect()).collect())
+    let p = [
+        [x0, y0, z0],
+        [x1, y0, z0],
+        [x1, y1, z0],
+        [x0, y1, z0],
+        [x0, y0, z1],
+        [x1, y0, z1],
+        [x1, y1, z1],
+        [x0, y1, z1],
+    ];
+    let faces: [[usize; 4]; 6] = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ];
+    finish(
+        faces
+            .iter()
+            .map(|f| f.iter().map(|&i| p[i]).collect())
+            .collect(),
+    )
 }
 
 /// Cilindro, cono o tronco di cono: centro della base, raggi in basso e in alto, altezza (anche negativa).
 pub fn make_cone(c: V3, r0: f64, r1: f64, h: f64, n: usize) -> Mesh3 {
     let n = if n < 3 { segs_for(r0.max(r1)) } else { n };
-    let ring = |r: f64, z: f64| -> Vec<V3> { (0..n).map(|i| {
-        let a = std::f64::consts::TAU * i as f64 / n as f64;
-        [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2] + z]
-    }).collect() };
+    let ring = |r: f64, z: f64| -> Vec<V3> {
+        (0..n)
+            .map(|i| {
+                let a = std::f64::consts::TAU * i as f64 / n as f64;
+                [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2] + z]
+            })
+            .collect()
+    };
     let (b, t) = (ring(r0, 0.0), ring(r1, h));
     let mut polys: Vec<Vec<V3>> = vec![b.clone(), t.clone()];
     for i in 0..n {
@@ -731,10 +839,14 @@ pub fn make_cone(c: V3, r0: f64, r1: f64, h: f64, n: usize) -> Mesh3 {
 /// Piramide a `sides` lati inscritta nel raggio r0, con raggio r1 in cima (0 = punta).
 pub fn make_pyramid(c: V3, r0: f64, r1: f64, h: f64, sides: usize, rot: f64) -> Mesh3 {
     let n = sides.max(3);
-    let ring = |r: f64, z: f64| -> Vec<V3> { (0..n).map(|i| {
-        let a = rot + std::f64::consts::TAU * i as f64 / n as f64;
-        [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2] + z]
-    }).collect() };
+    let ring = |r: f64, z: f64| -> Vec<V3> {
+        (0..n)
+            .map(|i| {
+                let a = rot + std::f64::consts::TAU * i as f64 / n as f64;
+                [c[0] + r * a.cos(), c[1] + r * a.sin(), c[2] + z]
+            })
+            .collect()
+    };
     let (b, t) = (ring(r0, 0.0), ring(r1, h));
     let mut polys: Vec<Vec<V3>> = vec![b.clone(), t.clone()];
     for i in 0..n {
@@ -749,7 +861,11 @@ pub fn make_sphere(c: V3, r: f64) -> Mesh3 {
     let p = |i: usize, j: usize| -> V3 {
         let u = std::f64::consts::TAU * i as f64 / nu as f64;
         let v = -std::f64::consts::FRAC_PI_2 + std::f64::consts::PI * j as f64 / nv as f64;
-        [c[0] + r * v.cos() * u.cos(), c[1] + r * v.cos() * u.sin(), c[2] + r * v.sin()]
+        [
+            c[0] + r * v.cos() * u.cos(),
+            c[1] + r * v.cos() * u.sin(),
+            c[2] + r * v.sin(),
+        ]
     };
     let mut polys = vec![];
     for j in 0..nv {
@@ -765,8 +881,21 @@ pub fn make_sphere(c: V3, r: f64) -> Mesh3 {
 pub fn make_wedge(a: V3, b: V3, h: f64) -> Mesh3 {
     let z0 = a[2];
     let (x0, x1, y0, y1) = (a[0], b[0], a[1], b[1]);
-    let p = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z0 + h], [x0, y1, z0 + h]];
-    let polys = vec![vec![p[0], p[1], p[2], p[3]], vec![p[0], p[3], p[5], p[4]], vec![p[0], p[4], p[1]], vec![p[3], p[2], p[5]], vec![p[1], p[4], p[5], p[2]]];
+    let p = [
+        [x0, y0, z0],
+        [x1, y0, z0],
+        [x1, y1, z0],
+        [x0, y1, z0],
+        [x0, y0, z0 + h],
+        [x0, y1, z0 + h],
+    ];
+    let polys = vec![
+        vec![p[0], p[1], p[2], p[3]],
+        vec![p[0], p[3], p[5], p[4]],
+        vec![p[0], p[4], p[1]],
+        vec![p[3], p[2], p[5]],
+        vec![p[1], p[4], p[5], p[2]],
+    ];
     finish(polys)
 }
 
@@ -809,7 +938,11 @@ pub fn earcut(poly: &[P2]) -> Vec<[usize; 3]> {
         let n = idx.len();
         let mut cut = None;
         for i in 0..n {
-            let (a, b, c) = (poly[idx[(i + n - 1) % n]], poly[idx[i]], poly[idx[(i + 1) % n]]);
+            let (a, b, c) = (
+                poly[idx[(i + n - 1) % n]],
+                poly[idx[i]],
+                poly[idx[(i + 1) % n]],
+            );
             if (b - a).cross(c - b) <= 1e-14 * (b - a).len() * (c - b).len() {
                 continue;
             }
@@ -818,7 +951,9 @@ pub fn earcut(poly: &[P2]) -> Vec<[usize; 3]> {
                 if p == a || p == b || p == c {
                     return false;
                 }
-                (b - a).cross(p - a) >= 0.0 && (c - b).cross(p - b) >= 0.0 && (a - c).cross(p - c) >= 0.0
+                (b - a).cross(p - a) >= 0.0
+                    && (c - b).cross(p - b) >= 0.0
+                    && (a - c).cross(p - c) >= 0.0
             });
             if !inside {
                 cut = Some(i);
@@ -855,7 +990,12 @@ pub fn extrude(l: &[P2], z0: f64, h: f64) -> Mesh3 {
     }
     for i in 0..l.len() {
         let j = (i + 1) % l.len();
-        polys.push(vec![v3(l[i], z0), v3(l[j], z0), v3(l[j], z0 + h), v3(l[i], z0 + h)]);
+        polys.push(vec![
+            v3(l[i], z0),
+            v3(l[j], z0),
+            v3(l[j], z0 + h),
+            v3(l[i], z0 + h),
+        ]);
     }
     finish(polys)
 }
@@ -876,9 +1016,15 @@ pub fn revolve(l: &[P2], a: P2, b: P2, ang: f64) -> Result<Mesh3, String> {
     }
     let mut perp = p2(-d.y, d.x);
     // coordinate (t lungo l'asse, rho distanza dall'asse)
-    let mut tr: Vec<P2> = l.iter().map(|p| p2((*p - a).dot(d), (*p - a).dot(perp))).collect();
+    let mut tr: Vec<P2> = l
+        .iter()
+        .map(|p| p2((*p - a).dot(d), (*p - a).dot(perp)))
+        .collect();
     let span = tr.iter().map(|q| q.y.abs()).fold(0.0, f64::max).max(1e-12);
-    let (pos, neg) = (tr.iter().any(|q| q.y > span * 1e-9), tr.iter().any(|q| q.y < -span * 1e-9));
+    let (pos, neg) = (
+        tr.iter().any(|q| q.y > span * 1e-9),
+        tr.iter().any(|q| q.y < -span * 1e-9),
+    );
     if pos && neg {
         return Err("il contorno attraversa l'asse di rivoluzione".into());
     }
@@ -894,7 +1040,11 @@ pub fn revolve(l: &[P2], a: P2, b: P2, ang: f64) -> Result<Mesh3, String> {
     let map = |q: P2, th: f64| -> V3 {
         let r = q.y.max(0.0);
         let base = a + d * q.x;
-        [base.x + perp.x * r * th.cos(), base.y + perp.y * r * th.cos(), r * th.sin()]
+        [
+            base.x + perp.x * r * th.cos(),
+            base.y + perp.y * r * th.cos(),
+            r * th.sin(),
+        ]
     };
     let th = |k: usize| ang * k as f64 / n as f64;
     let m = tr.len();
@@ -902,7 +1052,12 @@ pub fn revolve(l: &[P2], a: P2, b: P2, ang: f64) -> Result<Mesh3, String> {
     for k in 0..n {
         for i in 0..m {
             let j = (i + 1) % m;
-            polys.push(vec![map(tr[i], th(k)), map(tr[j], th(k)), map(tr[j], th(k + 1)), map(tr[i], th(k + 1))]);
+            polys.push(vec![
+                map(tr[i], th(k)),
+                map(tr[j], th(k)),
+                map(tr[j], th(k + 1)),
+                map(tr[i], th(k + 1)),
+            ]);
         }
     }
     if !full {
@@ -960,27 +1115,34 @@ impl Poly {
 }
 
 /// Divide un poligono col piano: complanari davanti/dietro, davanti, dietro.
-fn split(pl: &Plane, p: Poly, eps: f64, cf: &mut Vec<Poly>, cb: &mut Vec<Poly>, f: &mut Vec<Poly>, b: &mut Vec<Poly>) {
+fn split(
+    pl: &Plane,
+    p: Poly,
+    eps: f64,
+    cf: &mut Vec<Poly>,
+    cb: &mut Vec<Poly>,
+    f: &mut Vec<Poly>,
+    b: &mut Vec<Poly>,
+) {
     const COP: u8 = 0;
     const FR: u8 = 1;
     const BK: u8 = 2;
     let mut kind = 0u8;
-    let types: Vec<(u8, f64)> = p
-        .v
-        .iter()
-        .map(|q| {
-            let t = dot(pl.n, *q) - pl.w;
-            let k = if t < -eps {
-                BK
-            } else if t > eps {
-                FR
-            } else {
-                COP
-            };
-            kind |= k;
-            (k, t)
-        })
-        .collect();
+    let types: Vec<(u8, f64)> =
+        p.v.iter()
+            .map(|q| {
+                let t = dot(pl.n, *q) - pl.w;
+                let k = if t < -eps {
+                    BK
+                } else if t > eps {
+                    FR
+                } else {
+                    COP
+                };
+                kind |= k;
+                (k, t)
+            })
+            .collect();
     match kind {
         COP => {
             if dot(pl.n, p.plane.n) > 0.0 {
@@ -1012,10 +1174,16 @@ fn split(pl: &Plane, p: Poly, eps: f64, cf: &mut Vec<Poly>, cb: &mut Vec<Poly>, 
                 }
             }
             if fv.len() >= 3 {
-                f.push(Poly { v: fv, plane: p.plane });
+                f.push(Poly {
+                    v: fv,
+                    plane: p.plane,
+                });
             }
             if bv.len() >= 3 {
-                b.push(Poly { v: bv, plane: p.plane });
+                b.push(Poly {
+                    v: bv,
+                    plane: p.plane,
+                });
             }
         }
     }
@@ -1101,7 +1269,9 @@ impl Node {
         self.polys.extend(cf);
         self.polys.extend(cb);
         if !f.is_empty() {
-            self.front.get_or_insert_with(Default::default).build(f, eps);
+            self.front
+                .get_or_insert_with(Default::default)
+                .build(f, eps);
         }
         if !b.is_empty() {
             self.back.get_or_insert_with(Default::default).build(b, eps);
@@ -1162,7 +1332,10 @@ fn csg(a: &Mesh3, b: &Mesh3, op: Op) -> Mesh3 {
     }
     let mut out = vec![];
     na.all(&mut out);
-    let polys: Vec<Vec<V3>> = out.into_iter().map(|p| p.v.into_iter().map(|q| add(q, o)).collect()).collect();
+    let polys: Vec<Vec<V3>> = out
+        .into_iter()
+        .map(|p| p.v.into_iter().map(|q| add(q, o)).collect())
+        .collect();
     let mut m = Mesh3::from_polys(&polys, diag * 1e-8);
     m.fix_t_junctions();
     m
@@ -1172,7 +1345,13 @@ fn csg(a: &Mesh3, b: &Mesh3, op: Op) -> Mesh3 {
 pub fn boolean(a: &Mesh3, b: &Mesh3, op: Op) -> Mesh3 {
     if a.is_empty() || b.is_empty() {
         return match op {
-            Op::Union => if a.is_empty() { b.clone() } else { a.clone() },
+            Op::Union => {
+                if a.is_empty() {
+                    b.clone()
+                } else {
+                    a.clone()
+                }
+            }
             Op::Subtract => a.clone(),
             Op::Intersect => Mesh3::default(),
         };
@@ -1193,14 +1372,43 @@ pub fn slice(m: &Mesh3, p: V3, n: V3) -> (Mesh3, Mesh3) {
     let (mn, mx) = m.bbox();
     let s = len(sub(mx, mn)).max(1.0) * 4.0 + len(sub(p, mul(add(mn, mx), 0.5))) * 2.0;
     // un grande parallelepipedo dal lato della normale, orientato col piano
-    let u = norm(if n[2].abs() < 0.9 { cross(n, [0.0, 0.0, 1.0]) } else { cross(n, [1.0, 0.0, 0.0]) });
+    let u = norm(if n[2].abs() < 0.9 {
+        cross(n, [0.0, 0.0, 1.0])
+    } else {
+        cross(n, [1.0, 0.0, 0.0])
+    });
     let v = cross(n, u);
     let corner = |a: f64, b: f64, c: f64| add(add(add(p, mul(u, a)), mul(v, b)), mul(n, c));
-    let q = [corner(-s, -s, 0.0), corner(s, -s, 0.0), corner(s, s, 0.0), corner(-s, s, 0.0), corner(-s, -s, s), corner(s, -s, s), corner(s, s, s), corner(-s, s, s)];
-    let faces: [[usize; 4]; 6] = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
-    let mut half = Mesh3::new(q.to_vec(), faces.iter().map(|f| f.iter().map(|&i| i as u32).collect()).collect());
+    let q = [
+        corner(-s, -s, 0.0),
+        corner(s, -s, 0.0),
+        corner(s, s, 0.0),
+        corner(-s, s, 0.0),
+        corner(-s, -s, s),
+        corner(s, -s, s),
+        corner(s, s, s),
+        corner(-s, s, s),
+    ];
+    let faces: [[usize; 4]; 6] = [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ];
+    let mut half = Mesh3::new(
+        q.to_vec(),
+        faces
+            .iter()
+            .map(|f| f.iter().map(|&i| i as u32).collect())
+            .collect(),
+    );
     half.orient();
-    (boolean(m, &half, Op::Intersect), boolean(m, &half, Op::Subtract))
+    (
+        boolean(m, &half, Op::Intersect),
+        boolean(m, &half, Op::Subtract),
+    )
 }
 
 #[cfg(test)]
@@ -1226,12 +1434,20 @@ mod tests {
         assert!(close(c.volume(), exact, 0.01));
         let s = make_sphere([5.0, 5.0, 5.0], 10.0);
         assert!(s.is_closed());
-        assert!(close(s.volume(), 4.0 / 3.0 * std::f64::consts::PI * 1000.0, 0.02));
+        assert!(close(
+            s.volume(),
+            4.0 / 3.0 * std::f64::consts::PI * 1000.0,
+            0.02
+        ));
         let w = make_wedge([0.0, 0.0, 0.0], [10.0, 10.0, 0.0], 10.0);
         assert!(close(w.volume(), 500.0, 1e-12));
         let t = make_torus([0.0, 0.0, 0.0], 20.0, 5.0);
         assert!(t.is_closed());
-        assert!(close(t.volume(), 2.0 * std::f64::consts::PI.powi(2) * 20.0 * 25.0, 0.02));
+        assert!(close(
+            t.volume(),
+            2.0 * std::f64::consts::PI.powi(2) * 20.0 * 25.0,
+            0.02
+        ));
         let p = make_pyramid([0.0, 0.0, 0.0], 10.0, 0.0, 9.0, 4, 0.0);
         assert!(close(p.volume(), 200.0 * 9.0 / 3.0, 1e-9));
         // il cilindro in pianta: solo il cerchio (48 lati), le sfaccettature verticali non si vedono
@@ -1241,7 +1457,14 @@ mod tests {
     #[test]
     fn estrusione_e_rivoluzione() {
         // una L non convessa
-        let l = vec![p2(0.0, 0.0), p2(20.0, 0.0), p2(20.0, 5.0), p2(5.0, 5.0), p2(5.0, 20.0), p2(0.0, 20.0)];
+        let l = vec![
+            p2(0.0, 0.0),
+            p2(20.0, 0.0),
+            p2(20.0, 5.0),
+            p2(5.0, 5.0),
+            p2(5.0, 20.0),
+            p2(0.0, 20.0),
+        ];
         let e = extrude(&l, 0.0, 10.0);
         assert!(e.is_closed());
         assert!(close(e.volume(), 175.0 * 10.0, 1e-12));
@@ -1303,8 +1526,15 @@ mod tests {
         for s in f.plan_edges() {
             let m = s[0].lerp(s[1], 0.5);
             let r = m.dist(p2(50.0, 30.0));
-            let on_border = m.x.abs() < 1e-6 || (m.x - 100.0).abs() < 1e-6 || m.y.abs() < 1e-6 || (m.y - 60.0).abs() < 1e-6;
-            assert!(on_border || (r - 22.0).abs() < 0.3 || (r - 15.0).abs() < 0.3, "spigolo finto {:?}", s);
+            let on_border = m.x.abs() < 1e-6
+                || (m.x - 100.0).abs() < 1e-6
+                || m.y.abs() < 1e-6
+                || (m.y - 60.0).abs() < 1e-6;
+            assert!(
+                on_border || (r - 22.0).abs() < 0.3 || (r - 15.0).abs() < 0.3,
+                "spigolo finto {:?}",
+                s
+            );
         }
     }
 

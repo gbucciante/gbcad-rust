@@ -17,8 +17,16 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "offset" => Box::new(OffsetCmd::default()),
         "trim" => Box::new(TrimCmd { extend: false }),
         "extend" => Box::new(TrimCmd { extend: true }),
-        "fillet" => Box::new(CornerCmd { chamfer: false, first: None, step: 0 }),
-        "chamfer" => Box::new(CornerCmd { chamfer: true, first: None, step: 0 }),
+        "fillet" => Box::new(CornerCmd {
+            chamfer: false,
+            first: None,
+            step: 0,
+        }),
+        "chamfer" => Box::new(CornerCmd {
+            chamfer: true,
+            first: None,
+            step: 0,
+        }),
         "explode" => Box::new(ExplodeCmd),
         "array" => Box::new(ArrayCmd::default()),
         "break" => Box::new(BreakCmd::default()),
@@ -112,7 +120,12 @@ struct Xform {
 
 impl Xform {
     fn new(kind: XKind) -> Self {
-        Xform { kind, ids: vec![], base: None, mirror_b: None }
+        Xform {
+            kind,
+            ids: vec![],
+            base: None,
+            mirror_b: None,
+        }
     }
     fn label(&self) -> &'static str {
         match self.kind {
@@ -134,7 +147,10 @@ impl Xform {
         let b = self.base;
         match self.kind {
             XKind::Move | XKind::Copy => {
-                st.ask_pt("Specificare secondo punto o <usa primo punto come spostamento>:", b);
+                st.ask_pt(
+                    "Specificare secondo punto o <usa primo punto come spostamento>:",
+                    b,
+                );
                 if self.kind == XKind::Copy {
                     st.prompt.text = "Specificare secondo punto (Invio per finire):".into();
                 }
@@ -173,7 +189,9 @@ impl Xform {
     fn apply(&self, st: &mut State, mtx: Affine, keep: bool) {
         st.checkpoint(self.label());
         for id in &self.ids {
-            let Some(e) = st.doc.get(*id).cloned() else { continue };
+            let Some(e) = st.doc.get(*id).cloned() else {
+                continue;
+            };
             let g = e.geom.transformed(&mtx);
             if keep {
                 st.doc.add_with(g, e.props.clone());
@@ -247,7 +265,9 @@ impl Command for Xform {
                     st.kw(&[("S", "Sì"), ("N", "No")]);
                     return Flow::Continue;
                 }
-                let Some(mtx) = self.matrix(p) else { return Flow::Continue };
+                let Some(mtx) = self.matrix(p) else {
+                    return Flow::Continue;
+                };
                 st.last_point = Some(p);
                 match self.kind {
                     XKind::Copy => {
@@ -307,7 +327,10 @@ struct OffsetCmd {
 
 impl OffsetCmd {
     fn ask_obj(&self, st: &mut State) {
-        st.ask(Want::Entity, "Selezionare oggetto di cui eseguire l'offset (Invio per finire):");
+        st.ask(
+            Want::Entity,
+            "Selezionare oggetto di cui eseguire l'offset (Invio per finire):",
+        );
     }
 }
 
@@ -318,7 +341,10 @@ impl Command for OffsetCmd {
     fn start(&mut self, st: &mut State) -> Flow {
         st.sel.clear();
         let d = st.vars.offset_dist.map(fmt).unwrap_or_else(|| "1".into());
-        st.ask(Want::Value, &format!("Specificare distanza di offset <{d}>:"));
+        st.ask(
+            Want::Value,
+            &format!("Specificare distanza di offset <{d}>:"),
+        );
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
@@ -413,13 +439,22 @@ impl Command for TrimCmd {
     fn start(&mut self, st: &mut State) -> Flow {
         st.sel.clear();
         st.msg("Modalità rapida: tutti gli oggetti fanno da bordo.");
-        st.ask(Want::Entity, if self.extend { "Selezionare oggetto da estendere (Invio per finire):" } else { "Selezionare oggetto da tagliare (Invio per finire):" });
+        st.ask(
+            Want::Entity,
+            if self.extend {
+                "Selezionare oggetto da estendere (Invio per finire):"
+            } else {
+                "Selezionare oggetto da tagliare (Invio per finire):"
+            },
+        );
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match inp {
             Input::Pick(id, p) => {
-                let Some(e) = st.doc.get(id).cloned() else { return Flow::Continue };
+                let Some(e) = st.doc.get(id).cloned() else {
+                    return Flow::Continue;
+                };
                 if st.doc.is_locked(&e) {
                     st.msg("L'oggetto è su un livello bloccato.");
                     return Flow::Continue;
@@ -468,11 +503,18 @@ struct CornerCmd {
 impl CornerCmd {
     fn ask_first(&self, st: &mut State) {
         if self.chamfer {
-            st.msg(format!("(Modalità CIMA) Distanza1 = {}, Distanza2 = {}", fmt(st.vars.chamfer_d1), fmt(st.vars.chamfer_d2)));
+            st.msg(format!(
+                "(Modalità CIMA) Distanza1 = {}, Distanza2 = {}",
+                fmt(st.vars.chamfer_d1),
+                fmt(st.vars.chamfer_d2)
+            ));
             st.ask(Want::Entity, "Selezionare prima linea:");
             st.kw(&[("D", "Distanza")]);
         } else {
-            st.msg(format!("Impostazioni correnti: Raggio = {}", fmt(st.vars.fillet_r)));
+            st.msg(format!(
+                "Impostazioni correnti: Raggio = {}",
+                fmt(st.vars.fillet_r)
+            ));
             st.ask(Want::Entity, "Selezionare primo oggetto:");
             st.kw(&[("R", "Raggio")]);
         }
@@ -504,9 +546,21 @@ impl Command for CornerCmd {
             (0, Input::Keyword(_)) => {
                 self.step = 1;
                 if self.chamfer {
-                    st.ask(Want::Value, &format!("Specificare prima distanza di cimatura <{}>:", fmt(st.vars.chamfer_d1)));
+                    st.ask(
+                        Want::Value,
+                        &format!(
+                            "Specificare prima distanza di cimatura <{}>:",
+                            fmt(st.vars.chamfer_d1)
+                        ),
+                    );
                 } else {
-                    st.ask(Want::Value, &format!("Specificare raggio di raccordo <{}>:", fmt(st.vars.fillet_r)));
+                    st.ask(
+                        Want::Value,
+                        &format!(
+                            "Specificare raggio di raccordo <{}>:",
+                            fmt(st.vars.fillet_r)
+                        ),
+                    );
                 }
             }
             (1, Input::Value(v)) if v >= 0.0 => {
@@ -514,7 +568,10 @@ impl Command for CornerCmd {
                     st.vars.chamfer_d1 = v;
                     st.vars.chamfer_d2 = v;
                     self.step = 2;
-                    st.ask(Want::Value, &format!("Specificare seconda distanza di cimatura <{}>:", fmt(v)));
+                    st.ask(
+                        Want::Value,
+                        &format!("Specificare seconda distanza di cimatura <{}>:", fmt(v)),
+                    );
                 } else {
                     st.vars.fillet_r = v;
                     self.step = 0;
@@ -531,7 +588,9 @@ impl Command for CornerCmd {
                 self.ask_first(st);
             }
             (0, Input::Pick(id, p)) => {
-                let Some(e) = st.doc.get(id) else { return Flow::Continue };
+                let Some(e) = st.doc.get(id) else {
+                    return Flow::Continue;
+                };
                 if as_line(&e.geom).is_none() {
                     st.msg("In questa versione RACCORDO e CIMA lavorano su due linee.");
                     return Flow::Continue;
@@ -540,12 +599,23 @@ impl Command for CornerCmd {
                     None => {
                         self.first = Some((id, p));
                         st.sel = vec![id];
-                        st.ask(Want::Entity, if self.chamfer { "Selezionare seconda linea:" } else { "Selezionare secondo oggetto:" });
+                        st.ask(
+                            Want::Entity,
+                            if self.chamfer {
+                                "Selezionare seconda linea:"
+                            } else {
+                                "Selezionare secondo oggetto:"
+                            },
+                        );
                     }
                     Some((id1, p1)) if id1 != id => {
                         let l1 = as_line(&st.doc.get(id1).unwrap().geom).unwrap();
                         let l2 = as_line(&st.doc.get(id).unwrap().geom).unwrap();
-                        let res = if self.chamfer { m::chamfer_lines(l1, p1, l2, p, st.vars.chamfer_d1, st.vars.chamfer_d2) } else { m::fillet_lines(l1, p1, l2, p, st.vars.fillet_r) };
+                        let res = if self.chamfer {
+                            m::chamfer_lines(l1, p1, l2, p, st.vars.chamfer_d1, st.vars.chamfer_d2)
+                        } else {
+                            m::fillet_lines(l1, p1, l2, p, st.vars.fillet_r)
+                        };
                         st.sel.clear();
                         match res {
                             Some(r) => {
@@ -582,7 +652,9 @@ fn explode_ids(st: &mut State, ids: &[EntityId]) {
     st.checkpoint("Esplodi");
     let mut n = 0;
     for id in ids {
-        let Some(e) = st.doc.get(*id).cloned() else { continue };
+        let Some(e) = st.doc.get(*id).cloned() else {
+            continue;
+        };
         if let Some(parts) = m::explode(&st.doc, &e) {
             st.doc.remove(&[*id]);
             for p in parts {
@@ -638,7 +710,9 @@ impl ArrayCmd {
         st.checkpoint("Serie");
         let mut n = 0;
         for id in &self.ids {
-            let Some(e) = st.doc.get(*id).cloned() else { continue };
+            let Some(e) = st.doc.get(*id).cloned() else {
+                continue;
+            };
             for g in f(&e.geom) {
                 st.doc.add_with(g, e.props.clone());
                 n += 1;
@@ -675,34 +749,55 @@ impl Command for ArrayCmd {
             }
             (1, Input::Keyword(_) | Input::Enter) => {
                 self.step = 2;
-                st.ask(Want::Value, &format!("Numero di righe <{}>:", st.vars.array_rows));
+                st.ask(
+                    Want::Value,
+                    &format!("Numero di righe <{}>:", st.vars.array_rows),
+                );
             }
             (2, Input::Value(x)) if x >= 1.0 => {
                 st.vars.array_rows = x as usize;
                 self.step = 3;
-                st.ask(Want::Value, &format!("Numero di colonne <{}>:", st.vars.array_cols));
+                st.ask(
+                    Want::Value,
+                    &format!("Numero di colonne <{}>:", st.vars.array_cols),
+                );
             }
             (2, Input::Enter) => {
                 self.step = 3;
-                st.ask(Want::Value, &format!("Numero di colonne <{}>:", st.vars.array_cols));
+                st.ask(
+                    Want::Value,
+                    &format!("Numero di colonne <{}>:", st.vars.array_cols),
+                );
             }
             (3, Input::Value(x)) if x >= 1.0 => {
                 st.vars.array_cols = x as usize;
                 self.step = 4;
-                st.ask(Want::Value, &format!("Distanza fra le righe <{}>:", fmt(st.vars.array_dy)));
+                st.ask(
+                    Want::Value,
+                    &format!("Distanza fra le righe <{}>:", fmt(st.vars.array_dy)),
+                );
             }
             (3, Input::Enter) => {
                 self.step = 4;
-                st.ask(Want::Value, &format!("Distanza fra le righe <{}>:", fmt(st.vars.array_dy)));
+                st.ask(
+                    Want::Value,
+                    &format!("Distanza fra le righe <{}>:", fmt(st.vars.array_dy)),
+                );
             }
             (4, Input::Value(x)) => {
                 st.vars.array_dy = x;
                 self.step = 5;
-                st.ask(Want::Value, &format!("Distanza fra le colonne <{}>:", fmt(st.vars.array_dx)));
+                st.ask(
+                    Want::Value,
+                    &format!("Distanza fra le colonne <{}>:", fmt(st.vars.array_dx)),
+                );
             }
             (4, Input::Enter) => {
                 self.step = 5;
-                st.ask(Want::Value, &format!("Distanza fra le colonne <{}>:", fmt(st.vars.array_dx)));
+                st.ask(
+                    Want::Value,
+                    &format!("Distanza fra le colonne <{}>:", fmt(st.vars.array_dx)),
+                );
             }
             (5, Input::Value(x)) => {
                 st.vars.array_dx = x;
@@ -711,14 +806,22 @@ impl Command for ArrayCmd {
                 return Flow::Done;
             }
             (5, Input::Enter) => {
-                let (r, c, dy, dx) = (st.vars.array_rows, st.vars.array_cols, st.vars.array_dy, st.vars.array_dx);
+                let (r, c, dy, dx) = (
+                    st.vars.array_rows,
+                    st.vars.array_cols,
+                    st.vars.array_dy,
+                    st.vars.array_dx,
+                );
                 self.copies(st, |g| m::array_rect(g, r, c, dy, dx));
                 return Flow::Done;
             }
             (10, Input::Point(p)) => {
                 self.center = p;
                 self.step = 11;
-                st.ask(Want::Value, &format!("Numero totale di elementi <{}>:", st.vars.array_n));
+                st.ask(
+                    Want::Value,
+                    &format!("Numero totale di elementi <{}>:", st.vars.array_n),
+                );
             }
             (11, Input::Value(x)) if x >= 2.0 => {
                 st.vars.array_n = x as usize;
@@ -736,7 +839,9 @@ impl Command for ArrayCmd {
             }
             (12, Input::Enter) => {
                 let (n, c) = (st.vars.array_n, self.center);
-                self.copies(st, |g| m::array_polar(g, c, n, std::f64::consts::TAU, true, c));
+                self.copies(st, |g| {
+                    m::array_polar(g, c, n, std::f64::consts::TAU, true, c)
+                });
                 return Flow::Done;
             }
             (_, Input::Enter) => return Flow::Done,
@@ -759,7 +864,10 @@ impl Command for BreakCmd {
     }
     fn start(&mut self, st: &mut State) -> Flow {
         st.sel.clear();
-        st.ask(Want::Entity, "Selezionare oggetto (il punto di selezione è il primo punto di interruzione):");
+        st.ask(
+            Want::Entity,
+            "Selezionare oggetto (il punto di selezione è il primo punto di interruzione):",
+        );
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
@@ -772,7 +880,9 @@ impl Command for BreakCmd {
             }
             (Some((id, p1)), Input::Point(p2_)) => {
                 st.sel.clear();
-                let Some(e) = st.doc.get(id).cloned() else { return Flow::Done };
+                let Some(e) = st.doc.get(id).cloned() else {
+                    return Flow::Done;
+                };
                 match m::break_between(&e.geom, p1, p2_) {
                     Some(parts) => {
                         st.checkpoint("Spezza");
@@ -810,7 +920,10 @@ impl Command for MatchCmd {
         match (&self.src, inp) {
             (None, Input::Pick(id, _)) => {
                 self.src = st.doc.get(id).map(|e| e.props.clone());
-                st.ask(Want::Entity, "Selezionare oggetti di destinazione (Invio per finire):");
+                st.ask(
+                    Want::Entity,
+                    "Selezionare oggetti di destinazione (Invio per finire):",
+                );
                 Flow::Continue
             }
             (Some(p), Input::Pick(id, _)) => {
@@ -840,7 +953,11 @@ struct StretchCmd {
 impl StretchCmd {
     fn apply(&self, st: &State, d: P2) -> Vec<(EntityId, Geom)> {
         let Some(bb) = self.bb else { return vec![] };
-        self.ids.iter().filter_map(|id| st.doc.get(*id)).map(|e| (e.id, m::stretch(&e.geom, &bb, d))).collect()
+        self.ids
+            .iter()
+            .filter_map(|id| st.doc.get(*id))
+            .map(|e| (e.id, m::stretch(&e.geom, &bb, d)))
+            .collect()
     }
 }
 
@@ -856,7 +973,11 @@ impl Command for StretchCmd {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         let Input::Point(p) = inp else {
-            return if inp == Input::Enter { Flow::Done } else { Flow::Continue };
+            return if inp == Input::Enter {
+                Flow::Done
+            } else {
+                Flow::Continue
+            };
         };
         if self.c1.is_none() {
             self.c1 = Some(p);
@@ -864,7 +985,15 @@ impl Command for StretchCmd {
         } else if self.bb.is_none() {
             let bb = BBox::from_pts(self.c1.unwrap(), p);
             let ents = st.doc.ents().clone();
-            self.ids = gbcad_core::snap::select_box(&st.doc, &ents, &bb, true).into_iter().filter(|id| st.doc.get(*id).map(|e| !st.doc.is_locked(e)).unwrap_or(false)).collect();
+            self.ids = gbcad_core::snap::select_box(&st.doc, &ents, &bb, true)
+                .into_iter()
+                .filter(|id| {
+                    st.doc
+                        .get(*id)
+                        .map(|e| !st.doc.is_locked(e))
+                        .unwrap_or(false)
+                })
+                .collect();
             self.bb = Some(bb);
             if self.ids.is_empty() {
                 st.msg("Nessun oggetto trovato.");
@@ -906,7 +1035,10 @@ impl Command for StretchCmd {
 struct JoinCmd;
 
 fn do_join(st: &mut State, ids: Vec<EntityId>) {
-    let ents: Vec<Entity> = ids.iter().filter_map(|id| st.doc.get(*id).cloned()).collect();
+    let ents: Vec<Entity> = ids
+        .iter()
+        .filter_map(|id| st.doc.get(*id).cloned())
+        .collect();
     let geoms: Vec<Geom> = ents.iter().map(|e| e.geom.clone()).collect();
     let tol = 1e-6 * (1.0 + st.doc.extents(st.doc.space).width());
     match m::join(&geoms, tol.max(1e-6)) {
@@ -921,9 +1053,15 @@ fn do_join(st: &mut State, ids: Vec<EntityId>) {
                 e.geom = g.clone();
                 e.props = props;
             }
-            st.msg(format!("{} oggetti uniti in 1 {}.", used.len(), g.kind_name().to_lowercase()));
+            st.msg(format!(
+                "{} oggetti uniti in 1 {}.",
+                used.len(),
+                g.kind_name().to_lowercase()
+            ));
         }
-        None => st.msg("Gli oggetti non si possono unire (estremi non coincidenti o tipi diversi)."),
+        None => {
+            st.msg("Gli oggetti non si possono unire (estremi non coincidenti o tipi diversi).")
+        }
     }
 }
 
@@ -964,13 +1102,32 @@ struct PeditCmd {
 
 impl PeditCmd {
     fn ask_opt(&self, st: &mut State) {
-        let closed = st.doc.get(self.id.unwrap()).map(|e| matches!(e.geom, Geom::Polyline { closed: true, .. })).unwrap_or(false);
+        let closed = st
+            .doc
+            .get(self.id.unwrap())
+            .map(|e| matches!(e.geom, Geom::Polyline { closed: true, .. }))
+            .unwrap_or(false);
         self.ask_with(st, closed);
     }
     fn ask_with(&self, st: &mut State, closed: bool) {
-        st.ask(Want::Value, "Digitare un'opzione [Chiudi/Apri/Unisci/Larghezza/Adatta/Spline/Decurva/Inverti]:");
-        let c = if closed { ("A", "Apri") } else { ("C", "Chiudi") };
-        st.kw(&[c, ("U", "Unisci"), ("L", "Larghezza"), ("AD", "Adatta"), ("S", "Spline"), ("D", "Decurva"), ("I", "Inverti")]);
+        st.ask(
+            Want::Value,
+            "Digitare un'opzione [Chiudi/Apri/Unisci/Larghezza/Adatta/Spline/Decurva/Inverti]:",
+        );
+        let c = if closed {
+            ("A", "Apri")
+        } else {
+            ("C", "Chiudi")
+        };
+        st.kw(&[
+            c,
+            ("U", "Unisci"),
+            ("L", "Larghezza"),
+            ("AD", "Adatta"),
+            ("S", "Spline"),
+            ("D", "Decurva"),
+            ("I", "Inverti"),
+        ]);
     }
     fn edit(&self, st: &mut State, f: impl FnOnce(&mut Geom)) {
         st.checkpoint("Editpl");
@@ -995,7 +1152,9 @@ impl Command for PeditCmd {
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match (self.step, inp) {
             (0, Input::Pick(id, _)) => {
-                let Some(e) = st.doc.get(id).cloned() else { return Flow::Continue };
+                let Some(e) = st.doc.get(id).cloned() else {
+                    return Flow::Continue;
+                };
                 match &e.geom {
                     Geom::Polyline { .. } => {
                         self.id = Some(id);
@@ -1005,7 +1164,10 @@ impl Command for PeditCmd {
                     Geom::Line { .. } | Geom::Arc { .. } => {
                         self.id = Some(id);
                         self.step = 1;
-                        st.ask(Want::Value, "L'oggetto selezionato non è una polilinea. Convertirlo? [Sì/No] <S>:");
+                        st.ask(
+                            Want::Value,
+                            "L'oggetto selezionato non è una polilinea. Convertirlo? [Sì/No] <S>:",
+                        );
                         st.kw(&[("S", "Sì"), ("N", "No")]);
                     }
                     _ => st.msg("L'oggetto selezionato non è una polilinea, una linea o un arco."),
@@ -1013,7 +1175,10 @@ impl Command for PeditCmd {
             }
             (1, Input::Keyword(k)) if k == "N" => return Flow::Done,
             (1, Input::Keyword(_)) | (1, Input::Enter) => {
-                let g = st.doc.get(self.id.unwrap()).and_then(|e| m::to_polyline(&e.geom));
+                let g = st
+                    .doc
+                    .get(self.id.unwrap())
+                    .and_then(|e| m::to_polyline(&e.geom));
                 if let Some(g) = g {
                     self.edit(st, |x| *x = g);
                 }
@@ -1045,14 +1210,25 @@ impl Command for PeditCmd {
                             verts.reverse();
                             for i in 0..n {
                                 // il bulge del segmento i (dopo l'inversione) è quello opposto del segmento originale
-                                let orig_seg = if *closed { (2 * n - 2 - i) % n } else { n.wrapping_sub(2 + i) };
-                                verts[i].bulge = if i < segs && orig_seg < n { -bul[orig_seg] } else { 0.0 };
+                                let orig_seg = if *closed {
+                                    (2 * n - 2 - i) % n
+                                } else {
+                                    n.wrapping_sub(2 + i)
+                                };
+                                verts[i].bulge = if i < segs && orig_seg < n {
+                                    -bul[orig_seg]
+                                } else {
+                                    0.0
+                                };
                             }
                         }
                     }),
                     "L" => {
                         self.step = 3;
-                        st.ask(Want::Value, "Specificare nuova larghezza per tutti i segmenti:");
+                        st.ask(
+                            Want::Value,
+                            "Specificare nuova larghezza per tutti i segmenti:",
+                        );
                         return Flow::Continue;
                     }
                     "AD" | "S" => {
@@ -1060,7 +1236,15 @@ impl Command for PeditCmd {
                         let g = st.doc.get(self.id.unwrap()).map(|e| e.geom.clone());
                         if let Some(Geom::Polyline { verts, closed, .. }) = g {
                             let fit: Vec<P2> = verts.iter().map(|v| v.p).collect();
-                            self.edit(st, |x| *x = Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit, closed });
+                            self.edit(st, |x| {
+                                *x = Geom::Spline {
+                                    degree: 3,
+                                    ctrl: vec![],
+                                    knots: vec![],
+                                    fit,
+                                    closed,
+                                }
+                            });
                             st.msg("Polilinea convertita in curva per i vertici.");
                             return Flow::Done;
                         }
@@ -1106,10 +1290,15 @@ struct OrderCmd {
     above: Option<bool>,
 }
 
-fn reorder(st: &mut State, ids: &[EntityId], f: impl FnOnce(Vec<Entity>, Vec<Entity>) -> Vec<Entity>) {
+fn reorder(
+    st: &mut State,
+    ids: &[EntityId],
+    f: impl FnOnce(Vec<Entity>, Vec<Entity>) -> Vec<Entity>,
+) {
     st.checkpoint("Ordine");
     let all = std::mem::take(st.doc.ents_mut());
-    let (moved, rest): (Vec<Entity>, Vec<Entity>) = all.into_iter().partition(|e| ids.contains(&e.id));
+    let (moved, rest): (Vec<Entity>, Vec<Entity>) =
+        all.into_iter().partition(|e| ids.contains(&e.id));
     *st.doc.ents_mut() = f(moved, rest);
 }
 
@@ -1149,8 +1338,17 @@ impl Command for OrderCmd {
                 let ids = self.ids.clone();
                 reorder(st, &ids, |moved, rest| {
                     // posizione dell'oggetto di riferimento più in alto (o più in basso)
-                    let pos: Vec<usize> = rest.iter().enumerate().filter(|(_, e)| refs.contains(&e.id)).map(|(i, _)| i).collect();
-                    let at = if above { pos.iter().max().map(|p| p + 1).unwrap_or(rest.len()) } else { pos.iter().min().copied().unwrap_or(0) };
+                    let pos: Vec<usize> = rest
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| refs.contains(&e.id))
+                        .map(|(i, _)| i)
+                        .collect();
+                    let at = if above {
+                        pos.iter().max().map(|p| p + 1).unwrap_or(rest.len())
+                    } else {
+                        pos.iter().min().copied().unwrap_or(0)
+                    };
                     let mut out = rest;
                     let tail = out.split_off(at);
                     out.extend(moved);
@@ -1190,7 +1388,12 @@ impl Command for OrderCmd {
 impl OrderCmd {
     fn ask(&self, st: &mut State) {
         st.ask(Want::Value, "Digitare opzione di ordinamento oggetti [Sopra oggetti/Sotto oggetti/Primo piano/Secondo piano] <Secondo piano>:");
-        st.kw(&[("SO", "Sopra oggetti"), ("SP", "Sotto oggetti"), ("P", "Primo piano"), ("S", "Secondo piano")]);
+        st.kw(&[
+            ("SO", "Sopra oggetti"),
+            ("SP", "Sotto oggetti"),
+            ("P", "Primo piano"),
+            ("S", "Secondo piano"),
+        ]);
     }
 }
 
@@ -1202,7 +1405,13 @@ impl Command for HatchBackCmd {
         "hatchtoback"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        let ids: Vec<EntityId> = st.doc.ents().iter().filter(|e| matches!(e.geom, Geom::Hatch { .. })).map(|e| e.id).collect();
+        let ids: Vec<EntityId> = st
+            .doc
+            .ents()
+            .iter()
+            .filter(|e| matches!(e.geom, Geom::Hatch { .. }))
+            .map(|e| e.id)
+            .collect();
         let n = ids.len();
         reorder(st, &ids, |mut moved, rest| {
             moved.extend(rest);

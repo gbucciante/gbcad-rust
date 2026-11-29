@@ -17,8 +17,26 @@ pub struct PlotDlg {
     pub table_msg: Option<String>,
 }
 
-pub const PAPERS: [(&str, f64, f64); 6] = [("ISO A4 (297 x 210 mm)", 297.0, 210.0), ("ISO A3 (420 x 297 mm)", 420.0, 297.0), ("ISO A2 (594 x 420 mm)", 594.0, 420.0), ("ISO A1 (841 x 594 mm)", 841.0, 594.0), ("ISO A0 (1189 x 841 mm)", 1189.0, 841.0), ("ISO A4 verticale (210 x 297 mm)", 210.0, 297.0)];
-const SCALES: [(&str, f64); 10] = [("Adatta al foglio", 0.0), ("1:1", 1.0), ("1:2", 2.0), ("1:5", 5.0), ("1:10", 10.0), ("1:20", 20.0), ("1:50", 50.0), ("1:100", 100.0), ("1:200", 200.0), ("Personalizzata", -1.0)];
+pub const PAPERS: [(&str, f64, f64); 6] = [
+    ("ISO A4 (297 x 210 mm)", 297.0, 210.0),
+    ("ISO A3 (420 x 297 mm)", 420.0, 297.0),
+    ("ISO A2 (594 x 420 mm)", 594.0, 420.0),
+    ("ISO A1 (841 x 594 mm)", 841.0, 594.0),
+    ("ISO A0 (1189 x 841 mm)", 1189.0, 841.0),
+    ("ISO A4 verticale (210 x 297 mm)", 210.0, 297.0),
+];
+const SCALES: [(&str, f64); 10] = [
+    ("Adatta al foglio", 0.0),
+    ("1:1", 1.0),
+    ("1:2", 2.0),
+    ("1:5", 5.0),
+    ("1:10", 10.0),
+    ("1:20", 20.0),
+    ("1:50", 50.0),
+    ("1:100", 100.0),
+    ("1:200", 200.0),
+    ("Personalizzata", -1.0),
+];
 
 impl PlotDlg {
     pub fn new(fmt: Option<&'static str>, space: Space) -> Self {
@@ -26,7 +44,19 @@ impl PlotDlg {
             Space::Model => Area::ModelExtents,
             Space::Layout(i) => Area::Layout(i),
         };
-        PlotDlg { fmt: fmt.unwrap_or("pdf"), settings: PlotSettings { area, ..Default::default() }, paper: 1, scale_i: 0, custom_scale: 100.0, tables: gbcad_plot::PenTable::builtin(), table: None, table_msg: None }
+        PlotDlg {
+            fmt: fmt.unwrap_or("pdf"),
+            settings: PlotSettings {
+                area,
+                ..Default::default()
+            },
+            paper: 1,
+            scale_i: 0,
+            custom_scale: 100.0,
+            tables: gbcad_plot::PenTable::builtin(),
+            table: None,
+            table_msg: None,
+        }
     }
 
     /// true = OK (si chiede il file), false = annulla; None = ancora aperta.
@@ -34,7 +64,13 @@ impl PlotDlg {
         let mut res = None;
         let title = match self.settings.area {
             Area::ModelExtents => "Stampa - Modello".to_string(),
-            Area::Layout(i) => format!("Stampa - {}", doc.layouts.get(i).map(|l| l.name.as_str()).unwrap_or("Layout")),
+            Area::Layout(i) => format!(
+                "Stampa - {}",
+                doc.layouts
+                    .get(i)
+                    .map(|l| l.name.as_str())
+                    .unwrap_or("Layout")
+            ),
         };
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
             egui::Grid::new("plotg").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
