@@ -319,6 +319,33 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
                 w.f(50, deg(*rot));
             }
         }
+        Geom::Solid3d { mesh } => {
+            let faces = mesh.polyface();
+            w.common("POLYLINE", pr, paper);
+            w.p(66, 1);
+            w.ptz(10, P2::ZERO, 0.0);
+            w.p(70, 64);
+            w.p(71, mesh.pts.len());
+            w.p(72, faces.len());
+            for q in &mesh.pts {
+                w.common("VERTEX", pr, paper);
+                w.f(10, q[0]);
+                w.f(20, q[1]);
+                w.f(30, q[2]);
+                w.p(70, 192);
+            }
+            for f in &faces {
+                w.common("VERTEX", pr, paper);
+                w.ptz(10, P2::ZERO, 0.0);
+                w.p(70, 128);
+                for (k, i) in f.iter().enumerate() {
+                    if *i != 0 {
+                        w.p(71 + k as i32, *i);
+                    }
+                }
+            }
+            w.common("SEQEND", pr, paper);
+        }
         Geom::Surface { pts, tris, .. } => {
             for t in tris {
                 w.common("3DFACE", pr, paper);

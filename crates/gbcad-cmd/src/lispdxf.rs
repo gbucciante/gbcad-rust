@@ -209,6 +209,11 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(g(3, s(prompt)));
             v.push(g(2, s(tag)));
         }
+        Geom::Solid3d { mesh } => {
+            v.push(g(100, s("AcDbModelerGeometry")));
+            v.push(g(90, i(mesh.pts.len() as i64)));
+            v.push(g(91, i(mesh.faces.len() as i64)));
+        }
         Geom::Surface { name, pts, tris } => {
             v.push(g(100, s("AeccDbSurfaceTin")));
             v.push(g(2, s(name)));
@@ -539,7 +544,7 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
                 40 => *height = num.unwrap_or(*height),
                 _ => {}
             },
-            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {}
+            Geom::Viewport { .. } | Geom::Region { .. } | Geom::Surface { .. } | Geom::Solid3d { .. } | Geom::Table { .. } | Geom::Wipeout { .. } => {}
         }
     }
     if is_poly && seen10 {

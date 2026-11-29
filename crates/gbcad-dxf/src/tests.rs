@@ -430,3 +430,30 @@ fn demo_vincoli() {
     assert_eq!(gc::solve(&mut d, &[]), 0);
     std::fs::write(out, write_dxf_2000(&d)).unwrap();
 }
+
+#[test]
+fn roundtrip_solidi_3d() {
+    use gbcad_core::solid::{self, Op};
+    let mut d = Document::new();
+    let a = solid::make_box([0.0, 0.0, 0.0], [40.0, 20.0, 10.0]);
+    let c = solid::make_cone([20.0, 10.0, -1.0], 5.0, 5.0, 12.0, 0);
+    let forato = solid::boolean(&a, &c, Op::Subtract);
+    let v0 = forato.volume();
+    d.add(Geom::Solid3d { mesh: forato });
+    d.add(Geom::Solid3d { mesh: solid::make_sphere([100.0, 0.0, 20.0], 10.0) });
+    for (name, text) in [("2000", write_dxf_2000(&d)), ("R12", write_dxf_r12(&d))] {
+        let (d2, _) = read_dxf(&text).unwrap();
+        let s: Vec<&solid::Mesh3> = d2.model.iter().filter_map(|e| match &e.geom {
+            Geom::Solid3d { mesh } => Some(mesh),
+            _ => None,
+        }).collect();
+        assert_eq!(s.len(), 2, "{name}");
+        assert!(s.iter().all(|m| m.is_closed()), "{name}");
+        assert!((s[0].volume() - v0).abs() < v0 * 1e-9, "{name}");
+        // gli spigoli in pianta restano gli stessi (le diagonali delle facce sono invisibili)
+        assert_eq!(s[1].plan_edges().len(), solid::make_sphere([100.0, 0.0, 20.0], 10.0).plan_edges().len(), "{name}");
+    }
+    // la mesh polifaccia ha le facce di al più 4 vertici
+    let text = write_dxf_2000(&d);
+    assert!(text.contains("AcDbPolyFaceMesh") && text.contains("AcDbFaceRecord"));
+}

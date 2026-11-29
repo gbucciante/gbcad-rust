@@ -61,6 +61,13 @@ fn extents3(doc: &Document) -> (V3, V3) {
                 zmin = zmin.min(*z);
                 zmax = zmax.max(*z);
             }
+            Geom::Solid3d { mesh } => {
+                let (a, b) = mesh.bbox();
+                if a[2].is_finite() {
+                    zmin = zmin.min(a[2]);
+                    zmax = zmax.max(b[2]);
+                }
+            }
             _ => {}
         }
     }
@@ -216,6 +223,71 @@ fn hypso(t: f64) -> [f32; 3] {
     stops[5].1
 }
 
+/// Z-buffer in software per le linee nascoste dei solidi.
+struct ZBuf {
+    w: usize,
+    h: usize,
+    org: Pos2,
+    k: f32,
+    d: Vec<f64>,
+}
+
+impl ZBuf {
+    fn new(rect: Rect) -> ZBuf {
+        let k = 0.5;
+        let w = (rect.width() * k).ceil().max(1.0) as usize + 1;
+        let h = (rect.height() * k).ceil().max(1.0) as usize + 1;
+        ZBuf { w, h, org: rect.min, k, d: vec![f64::INFINITY; w * h] }
+    }
+    fn tri(&mut self, t: &[(Pos2, f64); 3]) {
+        let q = t.map(|(p, z)| ((p.x - self.org.x) * self.k, (p.y - self.org.y) * self.k, z));
+        let area = (q[1].0 - q[0].0) * (q[2].1 - q[0].1) - (q[2].0 - q[0].0) * (q[1].1 - q[0].1);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let x0 = q.iter().map(|v| v.0).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+        let x1 = (q.iter().map(|v| v.0).fold(f32::NEG_INFINITY, f32::max).ceil() as isize).min(self.w as isize - 1);
+        let y0 = q.iter().map(|v| v.1).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+        let y1 = (q.iter().map(|v| v.1).fold(f32::NEG_INFINITY, f32::max).ceil() as isize).min(self.h as isize - 1);
+        if x1 < 0 || y1 < 0 {
+            return;
+        }
+        for y in y0..=y1 as usize {
+            for x in x0..=x1 as usize {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let w0 = ((q[1].0 - px) * (q[2].1 - py) - (q[2].0 - px) * (q[1].1 - py)) / area;
+                let w1 = ((q[2].0 - px) * (q[0].1 - py) - (q[0].0 - px) * (q[2].1 - py)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                    continue;
+                }
+                let z = w0 as f64 * q[0].2 + w1 as f64 * q[1].2 + w2 as f64 * q[2].2;
+                let c = &mut self.d[y * self.w + x];
+                if z < *c {
+                    *c = z;
+                }
+            }
+        }
+    }
+    fn depth_at(&self, p: Pos2) -> f64 {
+        let x = ((p.x - self.org.x) * self.k).floor();
+        let y = ((p.y - self.org.y) * self.k).floor();
+        if x < 0.0 || y < 0.0 || x as usize >= self.w || y as usize >= self.h {
+            return f64::INFINITY;
+        }
+        // il più lontano fra il pixel e i vicini: lo spigolo sta sul bordo della sua faccia
+        let (x, y) = (x as usize, y as usize);
+        let mut m = self.d[y * self.w + x];
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1)] {
+            let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+            if nx >= 0 && ny >= 0 && (nx as usize) < self.w && (ny as usize) < self.h {
+                m = m.max(self.d[ny as usize * self.w + nx as usize]);
+            }
+        }
+        m
+    }
+}
+
 pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     // sfondo sfumato come le viste 3D di AutoCAD
     let top = Color32::from_rgb(58, 66, 80);
@@ -235,6 +307,10 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     // i segmenti un poco avanti, così le linee sulla superficie restano visibili
     let bias = o.dist * 0.004;
     let mut prims: Vec<(f64, Prim)> = Vec::new();
+    // spigoli dei solidi da disegnare sopra tutto (vista ombreggiata)
+    let mut overlay: Vec<((Pos2, f64), (Pos2, f64))> = Vec::new();
+    // triangoli dei solidi per lo z-buffer che decide quali spigoli si vedono
+    let mut ztris: Vec<[(Pos2, f64); 3]> = Vec::new();
     let seg = |prims: &mut Vec<(f64, Prim)>, a: (Pos2, f64), b: (Pos2, f64), c: Color32| prims.push(((a.1 + b.1) / 2.0 - bias, Prim::Seg(a.0, b.0, c)));
     for e in &doc.model {
         if !doc.is_visible(e) {
@@ -274,6 +350,55 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
                             for k in 0..3 {
                                 seg(&mut prims, s[k], s[(k + 1) % 3], ec);
                             }
+                        }
+                    }
+                }
+                Geom::Solid3d { mesh } => {
+                    let eye = o.eye();
+                    let zs = |q: V3| [q[0], q[1], o.target[2] + (q[2] - o.target[2]) * o.zscale];
+                    // facce rivolte verso l'osservatore
+                    let front: Vec<bool> = (0..mesh.faces.len())
+                        .map(|f| {
+                            let v: Vec<V3> = mesh.faces[f].iter().map(|&i| zs(mesh.pts[i as usize])).collect();
+                            let n = mesh.face_normal(f);
+                            let n = [n[0], n[1], n[2] / o.zscale.max(1e-9)];
+                            let c0 = mul(v.iter().fold([0.0; 3], |a, b| add(a, *b)), 1.0 / v.len() as f64);
+                            dot(n, sub(eye, c0)) > 0.0
+                        })
+                        .collect();
+                    if o.shaded {
+                        // facce colorate col colore dell'oggetto e illuminate; quelle girate dall'altra parte non si vedono
+                        let base = [col.r(), col.g(), col.b()].map(|c| c as f64 / 255.0);
+                        let closed = mesh.faces.len() > 3;
+                        for f in 0..mesh.faces.len() {
+                            let n = mesh.face_normal(f);
+                            let n = norm([n[0], n[1], n[2] / o.zscale.max(1e-9)]);
+                            if closed && !front[f] {
+                                continue;
+                            }
+                            let lit = 0.30 + 0.70 * dot(n, light).abs();
+                            let rgb = base.map(|x| ((x * lit).clamp(0.0, 1.0) * 255.0) as u8);
+                            let fc = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                            let pts = &mesh.faces[f];
+                            for k in 1..pts.len().saturating_sub(1) {
+                                let t = [pts[0], pts[k], pts[k + 1]].map(|i| mesh.pts[i as usize]);
+                                let Some(s) = t.iter().map(|q| o.project(*q, rect)).collect::<Option<Vec<_>>>() else { continue };
+                                let depth = (s[0].1 + s[1].1 + s[2].1) / 3.0;
+                                prims.push((depth, Prim::Tri([s[0].0, s[1].0, s[2].0], fc)));
+                                ztris.push([s[0], s[1], s[2]]);
+                            }
+                        }
+                    }
+                    // spigoli vivi e contorno apparente visti da qui; con l'ombreggiatura solo quelli
+                    // di una faccia rivolta all'osservatore, disegnati sopra le facce
+                    let (_, _, fwd) = o.basis();
+                    for ((a, b), fs) in mesh.display_edges_faces(Some(fwd)) {
+                        let (pa, pb) = (mesh.pts[a as usize], mesh.pts[b as usize]);
+                        let (Some(sa), Some(sb)) = (o.project(pa, rect), o.project(pb, rect)) else { continue };
+                        if !o.shaded {
+                            seg(&mut prims, sa, sb, col);
+                        } else if fs.iter().any(|f| front[*f]) || fs.len() < 2 {
+                            overlay.push((sa, sb));
                         }
                     }
                 }
@@ -319,6 +444,38 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     }
     if !mesh.is_empty() {
         p.add(Shape::mesh(mesh));
+    }
+    if !overlay.is_empty() {
+        // linee nascoste: si disegnano solo i tratti davanti alle facce (z-buffer a metà risoluzione)
+        let mut zb = ZBuf::new(rect);
+        for t in &ztris {
+            zb.tri(t);
+        }
+        let ec = Stroke::new(1.2_f32, Color32::from_rgb(30, 36, 46));
+        for (a, b) in overlay {
+            let len = a.0.distance(b.0);
+            let n = ((len / 3.0).ceil() as usize).clamp(1, 2000);
+            let mut run: Option<Pos2> = None;
+            for k in 0..n {
+                let (t0, t1) = (k as f32 / n as f32, (k + 1) as f32 / n as f32);
+                let tm = (t0 + t1) / 2.0;
+                let pm = a.0.lerp(b.0, tm);
+                let dm = a.1 + (b.1 - a.1) * tm as f64;
+                let vis = dm <= zb.depth_at(pm) + dm.abs() * 0.01 + o.dist * 1e-4;
+                let p0 = a.0.lerp(b.0, t0);
+                match (vis, run) {
+                    (true, None) => run = Some(p0),
+                    (false, Some(st)) => {
+                        p.line_segment([st, p0], ec);
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(st) = run {
+                p.line_segment([st, b.0], ec);
+            }
+        }
     }
 
     // tripode degli assi in basso a sinistra

@@ -98,6 +98,7 @@ pub fn defaults() -> Vec<Toolbar> {
         tb("Vincoli geometrici", Dock::Float, false, "gccoincident,gccollinear,gcconcentric,gcfix,gcparallel,gcperpendicular,gchorizontal,gcvertical,gctangent,gcsymmetric,gcequal,|,autoconstrain,constraintbar,delconstraint"),
         tb("Rilievo", Dock::Float, false, "importpoints,tin,contours,volumes,profile,|,zquota,ctstaz,veh,scarpata"),
         tb("Vista 3D", Dock::Top, false, "3dorbit,vs_shade,vs_wire,plan"),
+        tb("Modellazione", Dock::Top, false, "box,wedge,cylinder,cone,sphere,torus,pyramid,|,extrude,revolve,|,union,subtract,intersect,|,slice,section,|,movez,rotate3d,massprop,stlout"),
     ]
 }
 

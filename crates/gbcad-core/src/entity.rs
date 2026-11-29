@@ -157,6 +157,8 @@ pub enum Geom {
     AttDef { p: P2, height: f64, rot: f64, tag: String, prompt: String, value: String, style: String },
     /// Immagine raster collegata (IMMAGINE): file, angolo in basso a sinistra, larghezza, altezza, rotazione.
     Image { path: String, p: P2, w: f64, h: f64, rot: f64 },
+    /// Solido 3D: poliedro chiuso (nel DXF una mesh polifaccia, che AutoCAD converte con CONVTOSOLID).
+    Solid3d { mesh: crate::solid::Mesh3 },
 }
 
 /// Riempimento sfumato di un tratteggio: il primo colore è quello dell'oggetto, il secondo è `c2`
@@ -263,6 +265,7 @@ impl Geom {
             Geom::Hatch { .. } => "Tratteggio",
             Geom::Region { .. } => "Regione",
             Geom::Surface { .. } => "Superficie TIN",
+            Geom::Solid3d { .. } => "Solido 3D",
             Geom::AttDef { .. } => "Definizione attributo",
             Geom::Image { .. } => "Immagine raster",
             Geom::Leader { .. } => "Direttrice multipla",
@@ -288,6 +291,7 @@ impl Geom {
             Geom::Hatch { .. } => "HATCH",
             Geom::Region { .. } => "REGION",
             Geom::Surface { .. } => "TIN",
+            Geom::Solid3d { .. } => "3DSOLID",
             Geom::AttDef { .. } => "ATTDEF",
             Geom::Image { .. } => "IMAGE",
             Geom::Leader { .. } => "MULTILEADER",

@@ -25,6 +25,7 @@ pub enum Tab {
     Insert,
     Annotate,
     Parametric,
+    Solid,
     View,
     Manage,
     Output,
@@ -35,13 +36,14 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 9] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::View, Tab::Manage, Tab::Output, Tab::Survey, Tab::Express];
+    pub const ALL: [Tab; 10] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::Parametric, Tab::Solid, Tab::View, Tab::Manage, Tab::Output, Tab::Survey, Tab::Express];
     pub fn label(&self) -> &'static str {
         match self {
             Tab::Home => "Inizio",
             Tab::Insert => "Inserisci",
             Tab::Annotate => "Annota",
             Tab::Parametric => "Parametrico",
+            Tab::Solid => "Solido",
             Tab::View => "Vista",
             Tab::Manage => "Gestisci",
             Tab::Output => "Output",
@@ -576,6 +578,115 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             ln((0.45, 0.58), (0.6, 0.58), W);
             ln((0.72, 0.4), (0.72, 0.6), W);
             ln((0.66, 0.6), (0.84, 0.6), W);
+        }
+        "box" | "slice" | "section" | "massprop" | "movez" | "rotate3d" | "stlout" | "stlin" => {
+            // cubo ombreggiato, come le icone dei solidi
+            let (fr, tp, rt) = (Color32::from_rgb(70, 120, 190), Color32::from_rgb(130, 175, 230), Color32::from_rgb(45, 85, 140));
+            let sh = if matches!(id, "box" | "slice" | "section") { 0.0 } else { 0.12 };
+            let qq = |x: f32, y: f32| (x - sh, y + sh * 0.6);
+            let f = [qq(0.18, 0.42), qq(0.58, 0.42), qq(0.58, 0.85), qq(0.18, 0.85)];
+            let t = [qq(0.18, 0.42), qq(0.4, 0.22), qq(0.8, 0.22), qq(0.58, 0.42)];
+            let r = [qq(0.58, 0.42), qq(0.8, 0.22), qq(0.8, 0.65), qq(0.58, 0.85)];
+            fill(&f, fr);
+            fill(&t, tp);
+            fill(&r, rt);
+            for l in [&f[..], &t[..], &r[..]] {
+                poly(l, Color32::from_rgb(20, 30, 45));
+            }
+            match id {
+                "slice" => {
+                    fill(&[(0.08, 0.6), (0.3, 0.06), (0.95, 0.38), (0.72, 0.92)], Color32::from_rgba_unmultiplied(235, 80, 70, 110));
+                    poly(&[(0.08, 0.6), (0.3, 0.06), (0.95, 0.38), (0.72, 0.92)], R);
+                }
+                "section" => {
+                    poly(&[(0.1, 0.62), (0.32, 0.44), (0.9, 0.44), (0.68, 0.62)], R);
+                    fill(&[(0.18, 0.62), (0.36, 0.48), (0.8, 0.48), (0.6, 0.62)], Color32::from_rgba_unmultiplied(235, 80, 70, 150));
+                }
+                "massprop" => {
+                    p.text(q(0.82, 0.25), egui::Align2::CENTER_CENTER, "V", egui::FontId::proportional(s * 0.4), Y);
+                }
+                "movez" => arrow((0.84, 0.95), (0.84, 0.08), Y),
+                "rotate3d" => {
+                    arc(0.62, 0.3, 0.3, -0.3, 2.6, Y);
+                    arrow((0.38, 0.12), (0.3, 0.2), Y);
+                }
+                "stlout" => arrow((0.62, 0.55), (0.96, 0.2), GR),
+                "stlin" => arrow((0.96, 0.2), (0.66, 0.5), GR),
+                _ => {}
+            }
+        }
+        "wedge" | "pyramid" | "cone" | "cylinder" | "sphere" | "torus" => {
+            let (fr, tp, rt) = (Color32::from_rgb(70, 120, 190), Color32::from_rgb(130, 175, 230), Color32::from_rgb(45, 85, 140));
+            let dark = Color32::from_rgb(20, 30, 45);
+            let ell = |x: f32, y: f32, rx: f32, ry: f32, a0: f32, a1: f32| -> Vec<(f32, f32)> {
+                (0..=24).map(|i| {
+                    let a = a0 + (a1 - a0) * i as f32 / 24.0;
+                    (x + rx * a.cos(), y - ry * a.sin())
+                }).collect()
+            };
+            let pi = std::f32::consts::PI;
+            match id {
+                "wedge" => {
+                    let f = [(0.15, 0.85), (0.6, 0.85), (0.15, 0.35)];
+                    let t = [(0.15, 0.35), (0.6, 0.85), (0.85, 0.62), (0.4, 0.15)];
+                    fill(&t, tp);
+                    fill(&f, fr);
+                    poly(&t, dark);
+                    poly(&f, dark);
+                }
+                "pyramid" => {
+                    let l = [(0.5, 0.1), (0.15, 0.78), (0.52, 0.9)];
+                    let rr = [(0.5, 0.1), (0.52, 0.9), (0.88, 0.7)];
+                    fill(&l, fr);
+                    fill(&rr, rt);
+                    poly(&l, dark);
+                    poly(&rr, dark);
+                }
+                "cone" => {
+                    let mut body = vec![(0.5, 0.1)];
+                    body.extend(ell(0.5, 0.78, 0.34, 0.12, pi, 2.0 * pi));
+                    p.add(Shape::convex_polygon(body.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::new(w, dark)));
+                }
+                "cylinder" => {
+                    let mut s2 = vec![(0.18, 0.25)];
+                    s2.extend(ell(0.5, 0.78, 0.32, 0.11, pi, 2.0 * pi));
+                    s2.push((0.82, 0.25));
+                    p.add(Shape::convex_polygon(s2.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::NONE));
+                    let top = ell(0.5, 0.25, 0.32, 0.11, 0.0, 2.0 * pi);
+                    p.add(Shape::convex_polygon(top.iter().map(|t| q(t.0, t.1)).collect(), tp, Stroke::new(w, dark)));
+                    pl(&s2, dark);
+                }
+                "sphere" => {
+                    p.circle_filled(q(0.5, 0.5), s * 0.36, fr);
+                    p.circle_filled(q(0.42, 0.4), s * 0.16, tp);
+                    p.circle_stroke(q(0.5, 0.5), s * 0.36, Stroke::new(w, dark));
+                    pl(&ell(0.5, 0.5, 0.36, 0.1, pi, 2.0 * pi), dark);
+                }
+                _ => {
+                    // toro: anello visto di sbieco
+                    let outer = ell(0.5, 0.52, 0.4, 0.24, 0.0, 2.0 * pi);
+                    p.add(Shape::convex_polygon(outer.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::new(w, dark)));
+                    let inner = ell(0.5, 0.48, 0.16, 0.08, 0.0, 2.0 * pi);
+                    p.add(Shape::convex_polygon(inner.iter().map(|t| q(t.0, t.1)).collect(), BG, Stroke::new(w, dark)));
+                    pl(&ell(0.5, 0.42, 0.3, 0.14, 0.15 * pi, 0.85 * pi), tp);
+                }
+            }
+        }
+        "extrude" => {
+            fill(&[(0.15, 0.85), (0.6, 0.85), (0.85, 0.65), (0.4, 0.65)], Color32::from_rgb(130, 175, 230));
+            poly(&[(0.15, 0.85), (0.6, 0.85), (0.85, 0.65), (0.4, 0.65)], W);
+            for (a, b) in [((0.15, 0.85), (0.15, 0.4)), ((0.6, 0.85), (0.6, 0.4)), ((0.85, 0.65), (0.85, 0.2))] {
+                ln(a, b, G);
+            }
+            poly(&[(0.15, 0.4), (0.6, 0.4), (0.85, 0.2), (0.4, 0.2)], G);
+            arrow((0.5, 0.72), (0.5, 0.12), Y);
+        }
+        "revolve" => {
+            ln((0.5, 0.08), (0.5, 0.92), R);
+            fill(&[(0.58, 0.3), (0.78, 0.3), (0.78, 0.7), (0.58, 0.7)], Color32::from_rgb(130, 175, 230));
+            poly(&[(0.58, 0.3), (0.78, 0.3), (0.78, 0.7), (0.58, 0.7)], W);
+            arc(0.5, 0.82, 0.34, 3.4, 6.0, Y);
+            arrow((0.8, 0.95), (0.86, 0.86), Y);
         }
         "3dorbit" => {
             circ(0.5, 0.5, 0.18, W);

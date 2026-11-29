@@ -1110,6 +1110,40 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             b.p(2, sym(tag));
             b.p(70, 0);
         }
+        Geom::Solid3d { mesh } => {
+            // mesh polifaccia: AutoCAD la apre come mesh e la converte in solido con CONVTOSOLID
+            let faces = mesh.polyface();
+            common(b, "POLYLINE", pr, owner, paper);
+            let ph = b.next - 1;
+            b.p(100, "AcDbPolyFaceMesh");
+            b.p(66, 1);
+            b.ptz(10, P2::ZERO, 0.0);
+            b.p(70, 64);
+            b.p(71, mesh.pts.len());
+            b.p(72, faces.len());
+            let owner_v = format!("{ph:X}");
+            for q in &mesh.pts {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbVertex");
+                b.p(100, "AcDbPolyFaceMeshVertex");
+                b.f(10, q[0]);
+                b.f(20, q[1]);
+                b.f(30, q[2]);
+                b.p(70, 192);
+            }
+            for f in &faces {
+                common(b, "VERTEX", pr, &owner_v, paper);
+                b.p(100, "AcDbFaceRecord");
+                b.ptz(10, P2::ZERO, 0.0);
+                b.p(70, 128);
+                for (k, i) in f.iter().enumerate() {
+                    if *i != 0 {
+                        b.p(71 + k as i32, *i);
+                    }
+                }
+            }
+            common(b, "SEQEND", pr, &owner_v, paper);
+        }
         Geom::Surface { pts, tris, .. } => {
             for t in tris {
                 common(b, "3DFACE", pr, owner, paper);

@@ -19,6 +19,7 @@ pub mod intersect;
 pub mod modify;
 pub mod pattern;
 pub mod snap;
+pub mod solid;
 pub mod tess;
 
 pub use color::Color;

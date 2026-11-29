@@ -193,6 +193,7 @@ pub fn tessellate(g: &Geom, tol: f64) -> Vec<Vec<P2>> {
         }
         Geom::Insert { .. } => vec![],
         Geom::AttDef { tag, .. } => tessellate(&g.attdef_text(tag).unwrap(), tol),
+        Geom::Solid3d { mesh } => mesh.plan_edges().into_iter().map(|s| s.to_vec()).collect(),
         Geom::Surface { pts, tris, .. } => crate::civil::edges(tris).into_iter().map(|(a, b)| vec![p2(pts[a as usize][0], pts[a as usize][1]), p2(pts[b as usize][0], pts[b as usize][1])]).collect(),
         Geom::Image { .. } => vec![image_frame(g).unwrap().to_vec()],
         Geom::Leader { .. } | Geom::Table { .. } => crate::annot::parts(g).iter().flat_map(|gg| tessellate(gg, tol)).collect(),
@@ -285,6 +286,7 @@ impl Geom {
                 Geom::Insert { name: name.clone(), p: m.apply(*p), sx: sx * k, sy: if mir { -sy * k } else { sy * k }, rot: dir.angle(), attrs, dynv }
             }
             Geom::AttDef { p, height, rot, tag, prompt, value, style } => Geom::AttDef { p: m.apply(*p), height: height * k, rot: text_rot(m, *rot), tag: tag.clone(), prompt: prompt.clone(), value: value.clone(), style: style.clone() },
+            Geom::Solid3d { mesh } => Geom::Solid3d { mesh: mesh.transformed(m) },
             Geom::Surface { name, pts, tris } => Geom::Surface {
                 name: name.clone(),
                 pts: pts.iter().map(|q| {

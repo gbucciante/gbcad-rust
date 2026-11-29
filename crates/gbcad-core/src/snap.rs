@@ -144,6 +144,14 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
                 push(SnapKind::Node, p2(q[0], q[1]));
             }
         }
+        Geom::Solid3d { mesh } => {
+            // vertici degli spigoli vivi (in pianta) e punti medi degli spigoli
+            for s in mesh.plan_edges().iter().take(4000) {
+                push(SnapKind::End, s[0]);
+                push(SnapKind::End, s[1]);
+                push(SnapKind::Mid, s[0].lerp(s[1], 0.5));
+            }
+        }
         Geom::Image { .. } => {
             if let Some(f) = crate::tess::image_frame(g) {
                 for q in &f[..4] {

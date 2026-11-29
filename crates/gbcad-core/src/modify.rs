@@ -713,6 +713,15 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
                 g.clone()
             }
         }
+        Geom::Solid3d { mesh } => {
+            // si sposta tutto il solido solo se è dentro la finestra
+            let (a, b) = mesh.bbox();
+            if bb.contains(p2(a[0], a[1])) && bb.contains(p2(b[0], b[1])) {
+                g.transformed(&Affine::translate(d))
+            } else {
+                g.clone()
+            }
+        }
         Geom::Surface { name, pts, tris } => Geom::Surface {
             name: name.clone(),
             pts: pts.iter().map(|q| {

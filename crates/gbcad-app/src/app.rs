@@ -496,6 +496,17 @@ impl App {
                         }
                     }
                 }
+                FileRequest::StlImport => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("STL", &["stl", "STL"]).set_title("Importa STL")) {
+                        match std::fs::read(&path) {
+                            Ok(b) => {
+                                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                gbcad_cmd::solid3d::stl_import(&mut self.eng.st, &b, &name);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
+                        }
+                    }
+                }
                 FileRequest::DimImport => {
                     if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Stili di quota", &["dim", "DIM"]).set_title("Importa stili di quota")) {
                         match std::fs::read(&path) {
@@ -1468,6 +1479,56 @@ impl App {
                             });
                             if g2.is_some() {
                                 go.set(g2);
+                            }
+                        }
+                        Tab::Solid => {
+                            let mut g4: Option<&'static str> = None;
+                            rb::panel(ui, "Primitive", |ui| {
+                                b(ui, "box", "Parallele-\npipedo", "Parallelepipedo (BOX, PARALLELEPIPEDO)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "cylinder", "Cilindro", "Cilindro (CYL, CILINDRO)");
+                                    sm(ui, &mut g4, "cone", "Cono", "Cono o tronco di cono (CONE, CONO)");
+                                    sm(ui, &mut g4, "sphere", "Sfera", "Sfera (SPHERE, SFERA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "pyramid", "Piramide", "Piramide (PYR, PIRAMIDE)");
+                                    sm(ui, &mut g4, "wedge", "Cuneo", "Cuneo (WE, CUNEO)");
+                                    sm(ui, &mut g4, "torus", "Toro", "Toro (TOR, TORO)");
+                                });
+                            });
+                            rb::panel(ui, "Solido", |ui| {
+                                b(ui, "extrude", "Estrudi", "Estrude profili chiusi e regioni (EXT, ESTRUDI)");
+                                b(ui, "revolve", "Rivoluzione", "Rivoluzione attorno a un asse (REV, RIVOLUZIONE)");
+                            });
+                            rb::panel(ui, "Editing booleano", |ui| {
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "union", "Unione", "Unione di solidi o regioni (UNI, UNIONE)");
+                                    sm(ui, &mut g4, "subtract", "Sottrai", "Sottrazione di solidi o regioni (SU, SOTTRAI)");
+                                    sm(ui, &mut g4, "intersect", "Interseca", "Intersezione di solidi o regioni (IN, INTERSEZIONE)");
+                                });
+                            });
+                            rb::panel(ui, "Editing solidi", |ui| {
+                                b(ui, "slice", "Seziona", "Taglia i solidi con un piano (SL, SEZIONA)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "section", "Sezione", "Contorni di sezione orizzontale (SEZIONE)");
+                                    sm(ui, &mut g4, "movez", "Sposta Z", "Sposta i solidi lungo Z (SPOSTAZ)");
+                                    sm(ui, &mut g4, "rotate3d", "Ruota 3D", "Ruota attorno a X, Y o Z (3R, RUOTA3D)");
+                                });
+                            });
+                            rb::panel(ui, "Analisi e scambio", |ui| {
+                                b(ui, "massprop", "Proprietà\nfisiche", "Volume, area e baricentro (PROPFIS, MASSPROP)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "stlout", "Esporta STL", "Esporta i solidi per la stampa 3D (ESPORTASTL, STLOUT)");
+                                    sm(ui, &mut g4, "stlin", "Importa STL", "Importa un file STL come solido (IMPORTASTL)");
+                                });
+                            });
+                            rb::panel(ui, "Vista", |ui| {
+                                b(ui, "3dorbit", "Orbita", "Orbita 3D (3DO)");
+                                b(ui, "vs_shade", "Ombreggiato", "Stile di visualizzazione ombreggiato (VS O)");
+                                b(ui, "plan", "Pianta", "Torna alla vista in pianta (PIANTA)");
+                            });
+                            if g4.is_some() {
+                                go.set(g4);
                             }
                         }
                         Tab::View => {

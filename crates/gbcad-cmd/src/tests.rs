@@ -1295,3 +1295,99 @@ fn demo_terreno() {
     std::fs::write(path, gbcad_dxf::write_dxf_2000(&e.st.doc)).unwrap();
     eprintln!("{}", e.st.log.join("\n"));
 }
+
+fn solids(e: &Engine) -> Vec<gbcad_core::solid::Mesh3> {
+    e.st.doc.model.iter().filter_map(|x| match &x.geom {
+        Geom::Solid3d { mesh } => Some(mesh.clone()),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn solidi_primitive_e_booleane() {
+    let mut e = eng();
+    // parallelepipedo con due angoli e altezza; cubo; cilindro col diametro
+    type_all(&mut e, &["PARALLELEPIPEDO", "0,0", "100,50", "30"]);
+    type_all(&mut e, &["BOX", "200,0", "C", "20"]);
+    type_all(&mut e, &["CILINDRO", "50,25", "D", "20", "40"]);
+    assert!(e.is_idle());
+    let s = solids(&e);
+    assert_eq!(s.len(), 3);
+    assert!((s[0].volume() - 150000.0).abs() < 1e-6);
+    assert!((s[1].volume() - 8000.0).abs() < 1e-6);
+    // il cilindro passa il parallelepipedo: lo si sottrae (foro)
+    type_all(&mut e, &["SOTTRAI"]);
+    let (a, c) = (e.st.doc.model[0].id, e.st.doc.model[2].id);
+    e.st.sel = vec![a];
+    e.submit("");
+    e.st.sel = vec![c];
+    e.submit("");
+    assert!(e.is_idle());
+    let s = solids(&e);
+    assert_eq!(s.len(), 2);
+    let hole = std::f64::consts::PI * 100.0 * 30.0;
+    let v: f64 = s.iter().map(|m| m.volume()).fold(0.0, f64::max);
+    assert!((v - (150000.0 - hole)).abs() < hole * 0.01, "{v}");
+    assert!(s.iter().all(|m| m.is_closed()));
+    // annulla torna ai tre solidi
+    e.submit("U");
+    assert_eq!(solids(&e).len(), 3);
+    // sfera, cono con raggio superiore, toro, cuneo, piramide
+    type_all(&mut e, &["SFERA", "0,200", "10"]);
+    type_all(&mut e, &["CONO", "50,200", "10", "R", "5", "10"]);
+    type_all(&mut e, &["TORO", "100,200", "20", "3"]);
+    type_all(&mut e, &["CUNEO", "150,200", "170,220", "10"]);
+    type_all(&mut e, &["PIRAMIDE", "L", "6", "200,200", "10", "15"]);
+    assert!(e.is_idle());
+    let s = solids(&e);
+    assert_eq!(s.len(), 8);
+    assert!((s[6].volume() - 0.5 * 20.0 * 20.0 * 10.0).abs() < 1e-6);
+    // il tronco di cono: pi*h/3*(R²+Rr+r²) con il poligono a 48 lati
+    let tronco = std::f64::consts::PI * 10.0 / 3.0 * (100.0 + 50.0 + 25.0);
+    assert!((s[4].volume() - tronco).abs() < tronco * 0.01);
+}
+
+#[test]
+fn estrudi_rivoluzione_seziona() {
+    let mut e = eng();
+    // un rettangolo con un foro (regione) estruso di 10
+    type_all(&mut e, &["RETTANGOLO", "0,0", "40,20"]);
+    type_all(&mut e, &["CERCHIO", "20,10", "5"]);
+    type_all(&mut e, &["REGIONE", "T", ""]);
+    type_all(&mut e, &["SOTTRAI"]);
+    let (a, b) = (e.st.doc.model[0].id, e.st.doc.model[1].id);
+    e.st.sel = vec![a];
+    e.submit("");
+    e.st.sel = vec![b];
+    e.submit("");
+    assert_eq!(e.st.doc.model.len(), 1);
+    type_all(&mut e, &["ESTRUDI", "T", "", "10"]);
+    let s = solids(&e);
+    assert_eq!(s.len(), 1);
+    assert!(s[0].is_closed());
+    let exp = (800.0 - std::f64::consts::PI * 25.0) * 10.0;
+    assert!((s[0].volume() - exp).abs() < exp * 0.01, "{}", s[0].volume());
+    // taglio orizzontale a metà, si tiene la parte sopra
+    type_all(&mut e, &["SEZIONA", "T", "", "XY", "5", "SO"]);
+    let s = solids(&e);
+    assert_eq!(s.len(), 1);
+    assert!((s[0].volume() - exp / 2.0).abs() < exp * 0.01);
+    assert!((s[0].bbox().0[2] - 5.0).abs() < 1e-9);
+    // sezione a Z = 7: due contorni (esterno e foro) come regioni
+    type_all(&mut e, &["SEZIONE", "T", "", "7"]);
+    let regions = e.st.doc.model.iter().filter(|x| matches!(x.geom, Geom::Region { .. })).count();
+    assert_eq!(regions, 2);
+    // rivoluzione di un rettangolo attorno all'asse Y: un anello
+    let mut e = eng();
+    type_all(&mut e, &["RETTANGOLO", "10,0", "12,10"]);
+    type_all(&mut e, &["RIVOLUZIONE", "T", "", "Y", ""]);
+    let s = solids(&e);
+    assert_eq!(s.len(), 1);
+    let exp = std::f64::consts::PI * 44.0 * 10.0;
+    assert!((s[0].volume() - exp).abs() < exp * 0.01);
+    // e in STL
+    type_all(&mut e, &["ESPORTASTL", "T", ""]);
+    let (name, bytes) = e.st.export_bin.clone().unwrap();
+    assert_eq!(name, "solidi.stl");
+    assert_eq!(bytes.len(), 84 + s[0].triangles().len() * 50);
+}

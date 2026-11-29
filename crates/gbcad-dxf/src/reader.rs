@@ -512,11 +512,21 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 let flags = r.i(70).unwrap_or(0);
                 let mut verts = Vec::new();
                 let mut zs = Vec::new();
+                let mut pf_pts: Vec<[f64; 3]> = Vec::new();
+                let mut pf_faces: Vec<[i32; 4]> = Vec::new();
                 let mut j = k + 1;
                 while j < recs.len() && recs[j].0 == "VERTEX" {
                     let (_, va, vb) = recs[j];
                     let vr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
                     let vf = vr.i(70).unwrap_or(0);
+                    if flags & 64 != 0 {
+                        // mesh polifaccia: vertici (128 + 64) e facce (solo 128)
+                        if vf & 64 != 0 {
+                            pf_pts.push([vr.fd(10, 0.0), vr.fd(20, 0.0), vr.fd(30, 0.0)]);
+                        } else if vf & 128 != 0 {
+                            pf_faces.push([0, 1, 2, 3].map(|q| vr.i(71 + q).unwrap_or(0) as i32));
+                        }
+                    }
                     // 16 = punto di controllo di una spline adattata: non è un vertice da disegnare
                     if vf & 16 == 0 && vf & 128 == 0 {
                         verts.push(Vertex { p: vr.p(10), bulge: vr.fd(42, 0.0) });
@@ -538,7 +548,9 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     j += 1;
                 }
                 k = j;
-                if flags & (16 | 64) != 0 {
+                if flags & 64 != 0 && !pf_faces.is_empty() {
+                    push(Geom::Solid3d { mesh: gbcad_core::solid::Mesh3::from_polyface(&pf_pts, &pf_faces) }, props);
+                } else if flags & (16 | 64) != 0 {
                     *rep.skipped.entry("POLYLINE (mesh)".into()).or_default() += 1;
                 } else {
                     push(Geom::Polyline { verts, closed: flags & 1 != 0, width: r.fd(40, 0.0) }, props);

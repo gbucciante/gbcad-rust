@@ -42,7 +42,7 @@ pub fn grips(g: &Geom) -> Vec<P2> {
         Geom::Dim { p1, p2, dim_pt, .. } => vec![*p1, *p2, *dim_pt],
         Geom::Viewport { c, .. } => vec![*c],
         Geom::AttDef { p, .. } | Geom::Image { p, .. } => vec![*p],
-        Geom::Surface { .. } => vec![],
+        Geom::Surface { .. } | Geom::Solid3d { .. } => vec![],
         Geom::Leader { pts, .. } | Geom::Wipeout { pts, .. } => pts.clone(),
         Geom::Table { p, cols, rows, .. } => crate::annot::table_grips(*p, cols, rows),
     }

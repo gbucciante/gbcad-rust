@@ -1,6 +1,6 @@
 # GB-CAD (Rust)
 
-Porting in Rust di GB-CAD: un CAD 2D con il flusso di lavoro di AutoCAD
+Porting in Rust di GB-CAD: un CAD 2D (con solidi 3D) con il flusso di lavoro di AutoCAD
 (riga di comando, alias, snap ad oggetto, orto/polare, livelli, grip, spazio modello e layout, DXF).
 Nessun marchio, icona o risorsa di Autodesk: i nomi dei comandi sono quelli d'uso comune.
 
@@ -15,7 +15,7 @@ Disegno di prova costruito solo con la riga di comando:
 
     cargo run -p gbcad-app --example demo -- demo.dxf
 
-Prove (88 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
+Prove (98 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
 
     cargo test --workspace
 
@@ -44,7 +44,8 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 `GBCAD_CONFIG`):
 
 - `gbcad.pgp`: alias personali (ALIASEDIT), nello stesso formato di `acad.pgp` (`PP, *PLINE`);
-- `barra-rapida.txt`: i comandi della barra di accesso rapido (menu ▾ accanto alle icone, o CUI).
+- `barra-rapida.txt`: i comandi della barra di accesso rapido (menu ▾ accanto alle icone, o CUI);
+- `barre.txt`: area di lavoro corrente e barre degli strumenti (quali, dove, con quali comandi).
 
 `GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
@@ -52,7 +53,7 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 
 | crate | cosa contiene | corrisponde nel JS a |
 |---|---|---|
-| `gbcad-core` | geometria, bulge, entità, livelli, tipi di linea, blocchi e attributi, riferimenti esterni, layout, snap, selezione, grip, modifiche (OFFSET, TAGLIA, RACCORDO, STIRA, UNISCI…), quote e stili, tratteggi con motivi `.pat`, regioni e booleane 2D, superfici TIN e calcoli del terreno, vincoli geometrici e risolutore, annulla | lo script `core` |
+| `gbcad-core` | geometria, bulge, solidi 3D (poliedri, booleane BSP, estrusione, rivoluzione, STL), entità, livelli, tipi di linea, blocchi e attributi, riferimenti esterni, layout, snap, selezione, grip, modifiche (OFFSET, TAGLIA, RACCORDO, STIRA, UNISCI…), quote e stili, tratteggi con motivi `.pat`, regioni e booleane 2D, superfici TIN e calcoli del terreno, vincoli geometrici e risolutore, annulla | lo script `core` |
 | `gbcad-dxf` | lettura DXF ASCII R10…2018+ (anche layout, stili, tratteggi, quote Z); scrittura DXF 2000 con handle e OBJECTS, oppure R12; file `.dim` degli stili di quota | `parseDXF`, `writeR12`, `writeR2000`, `dimFileRead/Write` |
 | `gbcad-cmd` | motore della riga di comando: prompt, parole chiave, coordinate `@x,y` `@d<a` nell'UCS corrente, circa 250 comandi con alias italiani e inglesi (e alias personali), collegamento al LISP | `ALIAS`, `runInput`, `startCmd`, `lispHost` |
 | `gbcad-lisp` | interprete AutoLISP (porting di GB-LISP), su un thread suo | lo script `lisp` (`GBLisp`) |
@@ -76,6 +77,20 @@ gestione e libreria dei blocchi, BCOUNT, BURST, NCOPY. Strade e terreno (scheda 
 di superficie, quote Z, progressive, scarpate, segnaletica, traiettoria di 30 veicoli, esportazioni CSV.
 Stampa con tabelle `.ctb`/`.stb`; stili di quota da e verso `.dim` (DIMEX/DIMIM); PDF come sottoposto.
 
+Aree di lavoro (ingranaggio in basso a destra, o AREALAVORO/WSCURRENT): **Disegno e annotazione** con la
+barra multifunzione, oppure **GB-CAD classico** con menu e barre degli strumenti (Standard, Livelli,
+Proprietà, Disegna, Modifica, Quota, Modellazione…), agganciate in alto, a sinistra, a destra o mobili.
+Clic destro su una barra per sceglierle; BARRA/TOOLBAR per personalizzarle o crearne di nuove.
+MULTIFUNZIONE/CHIUDIMULTIFUNZIONE e BARRAMENU come RIBBON, RIBBONCLOSE e MENUBAR.
+
+Solidi 3D (scheda **Solido**): PARALLELEPIPEDO, CILINDRO, CONO, SFERA, CUNEO, TORO, PIRAMIDE,
+ESTRUDI (anche regioni con fori), RIVOLUZIONE, UNIONE/SOTTRAI/INTERSEZIONE, SEZIONA, SEZIONE, SPOSTAZ,
+RUOTA3D, PROPFIS. Nel DXF si salvano come mesh polifaccia (AutoCAD le apre e le converte in solidi con
+CONVTOSOLID); ESPORTASTL e IMPORTASTL per la stampa 3D. In pianta si vedono gli spigoli, con 3DORBITA
+ombreggiati e con le linee nascoste. Esempio in `esempi/solidi-3d.dxf`.
+
+![Area di lavoro classica](docs/schermata-area-classica.png)
+![Solidi 3D](docs/schermata-solidi-3d.png)
 ![Terreno in 3D](docs/schermata-3d.png)
 ![Terreno e strade](docs/schermata-terreno-strade.png)
 ![Editor di blocchi](docs/schermata-editor-blocchi.png)

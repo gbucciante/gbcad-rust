@@ -141,6 +141,28 @@ impl BoolCmd {
         }
     }
     fn apply(&self, st: &mut State, a: Vec<EntityId>, b: Vec<EntityId>) {
+        // i solidi 3D con le booleane BSP, le regioni con quelle piane
+        let has_solid = a.iter().chain(b.iter()).any(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Solid3d { .. })));
+        let (a, b) = if has_solid {
+            if self.xor {
+                st.msg("ESCLUSIONE vale solo per le regioni: i solidi sono stati ignorati.");
+            } else {
+                let op = match self.op {
+                    BoolOp::Union => gbcad_core::solid::Op::Union,
+                    BoolOp::Subtract => gbcad_core::solid::Op::Subtract,
+                    BoolOp::Intersect => gbcad_core::solid::Op::Intersect,
+                };
+                crate::solid3d::solid_boolean(st, &a, &b, op, self.label());
+            }
+            let keep = |v: Vec<EntityId>, st: &State| -> Vec<EntityId> { v.into_iter().filter(|id| st.doc.get(*id).is_some_and(|e| matches!(e.geom, Geom::Region { .. }))).collect() };
+            let (a, b) = (keep(a, st), keep(b, st));
+            if a.len() + b.len() == 0 {
+                return;
+            }
+            (a, b)
+        } else {
+            (a, b)
+        };
         let ra = regions_of(st, &a);
         let rb = regions_of(st, &b);
         let skipped = a.len() + b.len() - ra.len() - rb.len();

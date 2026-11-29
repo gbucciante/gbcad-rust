@@ -285,6 +285,21 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
                     ui.label(format!("{:.4}", gbcad_core::hatch::hatch_area(loops)));
                     ui.end_row();
                 }
+                Geom::Solid3d { mesh } => {
+                    let (a, b) = mesh.bbox();
+                    for (l, v) in [
+                        ("Volume", format!("{:.4}", mesh.volume())),
+                        ("Area superficie", format!("{:.4}", mesh.area())),
+                        ("Quota minima Z", format!("{:.4}", a[2])),
+                        ("Quota massima Z", format!("{:.4}", b[2])),
+                        ("Facce", format!("{}", mesh.faces.len())),
+                        ("Chiuso", if mesh.is_closed() { "Sì".to_string() } else { "No".to_string() }),
+                    ] {
+                        ui.label(l);
+                        ui.label(v);
+                        ui.end_row();
+                    }
+                }
                 Geom::Region { loops } => {
                     ui.label("Area");
                     ui.label(format!("{:.4}", gbcad_core::hatch::hatch_area(loops)));
