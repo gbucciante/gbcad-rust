@@ -1,0 +1,12 @@
+[package]
+name = "gbcad-plot"
+description = "Stampa di GB-CAD: elenco di primitive in mm sul foglio, esportazione PDF vettoriale e SVG"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gbcad-core.workspace = true
+
+[dev-dependencies]
+gbcad-dxf.workspace = true

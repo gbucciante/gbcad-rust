@@ -1,0 +1,152 @@
+use super::*;
+use gbcad_core::*;
+
+fn sample() -> Document {
+    let mut d = Document::new();
+    d.ensure_layer("MURI").color = Color::Aci(1);
+    d.current_layer = "MURI".into();
+    d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) });
+    d.add(Geom::Circle { c: p2(50.0, 50.0), r: 10.0 });
+    d.add(Geom::Arc { c: p2(0.0, 0.0), r: 5.0, a0: 0.0, a1: 1.5 });
+    d.add(Geom::Polyline { verts: vec![Vertex { p: p2(0.0, 0.0), bulge: 0.5 }, Vertex { p: p2(10.0, 0.0), bulge: 0.0 }, Vertex { p: p2(10.0, 10.0), bulge: 0.0 }], closed: true, width: 0.0 });
+    d.add(Geom::text(p2(1.0, 2.0), 2.5, "Città Ø20 ±1°"));
+    d
+}
+
+#[test]
+fn roundtrip_r12() {
+    let d = sample();
+    let s = write_dxf_r12(&d);
+    let (d2, rep) = read_dxf(&s).unwrap();
+    assert_eq!(rep.version, "AC1009");
+    assert_eq!(d2.model.len(), 5, "{:?}", rep.skipped);
+    assert_eq!(d2.layer("MURI").unwrap().color, Color::Aci(1));
+    match &d2.model[3].geom {
+        Geom::Polyline { verts, closed, .. } => {
+            assert!(*closed);
+            assert_eq!(verts.len(), 3);
+            assert!((verts[0].bulge - 0.5).abs() < 1e-9);
+        }
+        g => panic!("{g:?}"),
+    }
+    match &d2.model[4].geom {
+        Geom::Text { value, .. } => assert_eq!(value, "Città Ø20 ±1°"),
+        g => panic!("{g:?}"),
+    }
+    let a0 = d.model[2].geom.length();
+    let a1 = d2.model[2].geom.length();
+    assert!((a0 - a1).abs() < 1e-6);
+}
+
+#[test]
+fn read_lwpolyline_and_mtext() {
+    let s = "0\nSECTION\n2\nENTITIES\n0\nLWPOLYLINE\n8\nA\n90\n3\n70\n1\n10\n0\n20\n0\n42\n1\n10\n2\n20\n0\n10\n2\n20\n2\n0\nMTEXT\n8\nB\n10\n0\n20\n0\n40\n2.5\n1\n{\\fArial|b0;Riga 1}\\PRiga 2\n0\nENDSEC\n0\nEOF\n";
+    let (d, _) = read_dxf(s).unwrap();
+    assert_eq!(d.model.len(), 2);
+    assert!(d.layer("A").is_some() && d.layer("B").is_some());
+    if let Geom::MText { value, .. } = &d.model[1].geom {
+        assert_eq!(value, "Riga 1\\PRiga 2");
+    } else {
+        panic!()
+    }
+}
+
+/// Un disegno con tutti i tipi di entità, per le prove del DXF 2000.
+pub fn full_sample() -> Document {
+    use gbcad_core::dim::ArrowKind;
+    let mut d = sample();
+    d.ensure_layer("QUOTE").color = Color::Rgb(255, 128, 0);
+    d.ensure_layer("TRATTEGGI").lineweight = LineWeight::from_code(35);
+    d.add(Geom::Ellipse { c: p2(200.0, 0.0), major: p2(30.0, 10.0), ratio: 0.4, t0: 0.0, t1: std::f64::consts::TAU });
+    d.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![p2(0.0, 100.0), p2(20.0, 120.0), p2(40.0, 100.0), p2(60.0, 120.0)], closed: false });
+    d.add(Geom::Point { p: p2(5.0, 5.0) });
+    d.add(Geom::MText { p: p2(0.0, 150.0), height: 3.5, width: 60.0, rot: 0.3, value: "Prima riga\nSeconda riga àèì".into(), style: "Standard".into(), attach: 1 });
+    d.add(Geom::Solid { pts: [p2(300.0, 0.0), p2(310.0, 0.0), p2(300.0, 10.0), p2(310.0, 10.0)] });
+    d.current_layer = "QUOTE".into();
+    let st = d.current_dim_style.clone();
+    let mk = |kind, a, b, at| Geom::Dim { kind, p1: a, p2: b, dim_pt: at, text: String::new(), height: 0.0, style: st.clone() };
+    d.add(mk(DimKind::Rotated(0.0), p2(0.0, 0.0), p2(100.0, 0.0), p2(50.0, -15.0)));
+    d.add(mk(DimKind::Aligned, p2(0.0, 0.0), p2(10.0, 10.0), p2(0.0, 20.0)));
+    d.add(mk(DimKind::Radius, p2(50.0, 50.0), p2(60.0, 50.0), p2(70.0, 55.0)));
+    d.add(mk(DimKind::Diameter, p2(50.0, 50.0), p2(50.0, 60.0), p2(52.0, 75.0)));
+    d.add(mk(DimKind::Angular(p2(0.0, 0.0)), p2(10.0, 0.0), p2(0.0, 10.0), p2(8.0, 8.0)));
+    let mut tick = gbcad_core::dim::DimStyle::default();
+    tick.name = "ARCH".into();
+    tick.arrow = ArrowKind::Tick;
+    d.dim_styles.push(tick);
+    d.add(Geom::Dim { kind: DimKind::Rotated(std::f64::consts::FRAC_PI_2), p1: p2(100.0, 0.0), p2: p2(100.0, 40.0), dim_pt: p2(120.0, 20.0), text: "<> mm".into(), height: 0.0, style: "ARCH".into() });
+    d.current_layer = "TRATTEGGI".into();
+    let sq = |x: f64, y: f64, s: f64| vec![p2(x, y), p2(x + s, y), p2(x + s, y + s), p2(x, y + s)].into_iter().map(|p| Vertex { p, bulge: 0.0 }).collect::<Vec<_>>();
+    d.add(gbcad_core::hatch::make_hatch(vec![sq(0.0, 200.0, 50.0), sq(10.0, 210.0, 10.0)], "ANSI31", 1.0, 0.0));
+    d.add(gbcad_core::hatch::make_hatch(vec![vec![Vertex { p: p2(100.0, 200.0), bulge: 1.0 }, Vertex { p: p2(120.0, 200.0), bulge: 1.0 }]], "SOLID", 1.0, 0.0));
+    d.add(gbcad_core::hatch::make_hatch(vec![sq(200.0, 200.0, 40.0)], "BRICK", 2.0, 0.5));
+    // blocco con quota dentro, e un inserimento
+    let be = vec![Entity { id: 1, props: Props::default(), geom: Geom::Line { a: p2(0.0, 0.0), b: p2(5.0, 5.0) } }];
+    d.blocks.insert("SEDIA".into(), Block { name: "SEDIA".into(), base: P2::ZERO, entities: be });
+    d.add(Geom::Insert { name: "SEDIA".into(), p: p2(400.0, 0.0), sx: 2.0, sy: 2.0, rot: 0.5 });
+    // layout con una finestra e un testo
+    d.space = Space::Layout(0);
+    d.add(Geom::Viewport { c: p2(150.0, 120.0), w: 200.0, h: 150.0, view_c: p2(100.0, 100.0), view_h: 300.0, on: true });
+    d.add(Geom::text(p2(20.0, 20.0), 5.0, "Cartiglio"));
+    d.layouts.push(Layout { name: "Tavola 2".into(), paper_w: 297.0, paper_h: 210.0, entities: vec![] });
+    d.space = Space::Layout(1);
+    d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(297.0, 210.0) });
+    d.space = Space::Model;
+    d
+}
+
+#[test]
+fn roundtrip_2000() {
+    let d = full_sample();
+    let s = write_dxf_2000(&d);
+    let (d2, rep) = read_dxf(&s).unwrap();
+    assert_eq!(rep.version, "AC1015");
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    assert_eq!(d2.model.len(), d.model.len());
+    for (a, b) in d.model.iter().zip(d2.model.iter()) {
+        assert_eq!(a.geom.dxf_name(), b.geom.dxf_name());
+        assert_eq!(a.props.layer, b.props.layer);
+    }
+    assert_eq!(d2.layer("QUOTE").unwrap().color, Color::Rgb(255, 128, 0));
+    assert_eq!(d2.layer("TRATTEGGI").unwrap().lineweight, LineWeight::from_code(35));
+    // le quote tornano col loro tipo e la loro misura
+    let kinds: Vec<String> = d2.model.iter().filter_map(|e| match &e.geom { Geom::Dim { kind, .. } => Some(format!("{kind:?}")), _ => None }).collect();
+    assert_eq!(kinds.len(), 6, "{kinds:?}");
+    let (r1, r2) = (&d.model[13].geom, &d2.model[13].geom);
+    assert_eq!(d.dim_parts(r1).len(), d2.dim_parts(r2).len());
+    assert_eq!(d2.dim_style("ARCH").arrow, gbcad_core::dim::ArrowKind::Tick);
+    // tratteggi: area e motivo
+    let hs: Vec<&Geom> = d2.model.iter().map(|e| &e.geom).filter(|g| matches!(g, Geom::Hatch { .. })).collect();
+    assert_eq!(hs.len(), 3);
+    if let Geom::Hatch { loops, pattern, lines, .. } = hs[0] {
+        assert_eq!(pattern, "ANSI31");
+        assert_eq!(lines.len(), 1);
+        assert!((gbcad_core::hatch::hatch_area(loops) - 2400.0).abs() < 1e-6);
+    }
+    if let Geom::Hatch { loops, solid, .. } = hs[1] {
+        assert!(*solid);
+        assert!((gbcad_core::hatch::hatch_area(loops) - std::f64::consts::PI * 100.0).abs() < 0.5);
+    }
+    // MTEXT con a capo e rotazione
+    let mt = d2.model.iter().find_map(|e| match &e.geom { Geom::MText { value, rot, .. } => Some((value.clone(), *rot)), _ => None }).unwrap();
+    assert!(mt.0.contains("Seconda riga àèì"), "{:?}", mt.0);
+    assert!((mt.1 - 0.3).abs() < 1e-9);
+    // spline con la stessa forma
+    let sp = d2.model.iter().find(|e| matches!(e.geom, Geom::Spline { .. })).unwrap();
+    assert!((sp.geom.length() - d.model[6].geom.length()).abs() < 0.5);
+    // layout
+    assert!(d2.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Viewport { .. })));
+    assert!(d2.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Text { .. })));
+    assert!(d2.blocks.contains_key("SEDIA"));
+    assert_eq!(d2.layouts.len(), 2);
+    assert_eq!(d2.layouts[1].name, "Tavola 2");
+    assert_eq!(d2.layouts[1].paper_w, 297.0);
+    assert!(matches!(d2.layouts[1].entities[..], [Entity { geom: Geom::Line { .. }, .. }]));
+    assert!(!d2.layouts[0].entities.iter().any(|e| matches!(e.geom, Geom::Line { .. })));
+}
+
+#[test]
+#[ignore]
+fn write_sample_2000() {
+    std::fs::write("/tmp/claude-0/gb2000.dxf", write_dxf_2000(&full_sample())).unwrap();
+}

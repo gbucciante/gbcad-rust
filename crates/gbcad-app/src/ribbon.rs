@@ -1,0 +1,572 @@
+//! Barra multifunzione in stile AutoCAD: schede (Inizio, Inserisci, Annota, Vista, Gestisci, Output),
+//! gruppi con il titolo in basso, pulsanti grandi e piccoli con icone vettoriali disegnate qui
+//! (nessuna icona di Autodesk: sono disegni nostri, con lo stesso linguaggio visivo).
+
+use eframe::egui;
+use egui::{Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
+
+pub const BG: Color32 = Color32::from_rgb(59, 68, 83);
+pub const BG_DARK: Color32 = Color32::from_rgb(44, 51, 63);
+pub const TITLE_BG: Color32 = Color32::from_rgb(50, 58, 71);
+pub const HOVER: Color32 = Color32::from_rgb(78, 90, 110);
+pub const HOVER_BORDER: Color32 = Color32::from_rgb(90, 140, 210);
+pub const TEXT: Color32 = Color32::from_rgb(225, 228, 232);
+
+const W: Color32 = Color32::from_rgb(232, 235, 240);
+const G: Color32 = Color32::from_rgb(160, 168, 180);
+const B: Color32 = Color32::from_rgb(70, 160, 255);
+const R: Color32 = Color32::from_rgb(235, 80, 70);
+const Y: Color32 = Color32::from_rgb(250, 200, 60);
+const GR: Color32 = Color32::from_rgb(90, 200, 110);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Tab {
+    Home,
+    Insert,
+    Annotate,
+    View,
+    Manage,
+    Output,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 6] = [Tab::Home, Tab::Insert, Tab::Annotate, Tab::View, Tab::Manage, Tab::Output];
+    pub fn label(&self) -> &'static str {
+        match self {
+            Tab::Home => "Inizio",
+            Tab::Insert => "Inserisci",
+            Tab::Annotate => "Annota",
+            Tab::View => "Vista",
+            Tab::Manage => "Gestisci",
+            Tab::Output => "Output",
+        }
+    }
+}
+
+/// Disegna l'icona `id` nel rettangolo (coordinate dell'icona da 0 a 1, y verso il basso).
+pub fn icon(p: &Painter, r: Rect, id: &str) {
+    let s = r.width().min(r.height());
+    let o = r.center() - Vec2::splat(s / 2.0);
+    let q = |x: f32, y: f32| Pos2::new(o.x + x * s, o.y + y * s);
+    let w = (s / 16.0).max(1.0);
+    let ln = |a: (f32, f32), b: (f32, f32), c: Color32| p.line_segment([q(a.0, a.1), q(b.0, b.1)], Stroke::new(w, c));
+    let pl = |pts: &[(f32, f32)], c: Color32| p.add(Shape::line(pts.iter().map(|t| q(t.0, t.1)).collect(), Stroke::new(w, c)));
+    let poly = |pts: &[(f32, f32)], c: Color32| p.add(Shape::closed_line(pts.iter().map(|t| q(t.0, t.1)).collect(), Stroke::new(w, c)));
+    let fill = |pts: &[(f32, f32)], c: Color32| p.add(Shape::convex_polygon(pts.iter().map(|t| q(t.0, t.1)).collect(), c, Stroke::NONE));
+    let grip = |x: f32, y: f32, c: Color32| p.rect_filled(Rect::from_center_size(q(x, y), Vec2::splat(s * 0.14)), 0.0, c);
+    let circ = |x: f32, y: f32, rr: f32, c: Color32| p.circle_stroke(q(x, y), rr * s, Stroke::new(w, c));
+    let arc = |x: f32, y: f32, rr: f32, a0: f32, a1: f32, c: Color32| {
+        let n = 24;
+        let pts: Vec<Pos2> = (0..=n).map(|i| {
+            let a = a0 + (a1 - a0) * i as f32 / n as f32;
+            q(x + rr * a.cos(), y - rr * a.sin())
+        }).collect();
+        p.add(Shape::line(pts, Stroke::new(w, c)));
+    };
+    let arrow = |a: (f32, f32), b: (f32, f32), c: Color32| {
+        ln(a, b, c);
+        let d = ((b.0 - a.0), (b.1 - a.1));
+        let l = (d.0 * d.0 + d.1 * d.1).sqrt().max(1e-6);
+        let (ux, uy) = (d.0 / l, d.1 / l);
+        let h = 0.16;
+        fill(&[b, (b.0 - ux * h - uy * h * 0.5, b.1 - uy * h + ux * h * 0.5), (b.0 - ux * h + uy * h * 0.5, b.1 - uy * h - ux * h * 0.5)], c);
+    };
+    let hatch_lines = |x0: f32, y0: f32, x1: f32, y1: f32, c: Color32| {
+        let mut k = -1.0;
+        while k < 1.0 {
+            // linee a 45° tagliate nel rettangolo
+            let mut pts = vec![];
+            for t in [0.0f32, 1.0] {
+                let x = x0 + (x1 - x0) * t;
+                let y = y1 - (x - x0) - k * (y1 - y0);
+                pts.push((x, y));
+            }
+            let clip = |(x, y): (f32, f32), (xa, ya): (f32, f32)| -> Option<((f32, f32), (f32, f32))> {
+                // ritaglio semplice per y
+                let (mut a, mut b) = ((x, y), (xa, ya));
+                for (lo, hi) in [(y0, y1)] {
+                    if a.1 > b.1 {
+                        std::mem::swap(&mut a, &mut b);
+                    }
+                    if b.1 < lo || a.1 > hi {
+                        return None;
+                    }
+                    let (a0, b0) = (a, b);
+                    let fx = |yy: f32| a0.0 + (b0.0 - a0.0) * (yy - a0.1) / (b0.1 - a0.1);
+                    if a.1 < lo {
+                        a = (fx(lo), lo);
+                    }
+                    if b.1 > hi {
+                        b = (fx(hi), hi);
+                    }
+                }
+                Some((a, b))
+            };
+            if let Some((a, b)) = clip(pts[0], pts[1]) {
+                ln(a, b, c);
+            }
+            k += 0.22;
+        }
+    };
+    match id {
+        "line" => {
+            ln((0.15, 0.85), (0.85, 0.15), W);
+            grip(0.15, 0.85, B);
+            grip(0.85, 0.15, B);
+        }
+        "pline" => {
+            pl(&[(0.1, 0.8), (0.35, 0.35), (0.6, 0.6)], W);
+            arc(0.75, 0.45, 0.2, 3.6, 6.3, W);
+            grip(0.1, 0.8, B);
+            grip(0.35, 0.35, B);
+            grip(0.6, 0.6, B);
+        }
+        "circle" => {
+            circ(0.5, 0.5, 0.36, W);
+            ln((0.5, 0.5), (0.85, 0.5), G);
+            grip(0.5, 0.5, B);
+        }
+        "arc" => {
+            arc(0.5, 0.7, 0.38, 0.3, 2.85, W);
+            grip(0.14, 0.58, B);
+            grip(0.5, 0.32, B);
+            grip(0.86, 0.58, B);
+        }
+        "rect" => {
+            poly(&[(0.12, 0.25), (0.88, 0.25), (0.88, 0.75), (0.12, 0.75)], W);
+            grip(0.12, 0.75, B);
+            grip(0.88, 0.25, B);
+        }
+        "polygon" => {
+            let pts: Vec<(f32, f32)> = (0..6).map(|i| {
+                let a = std::f32::consts::PI / 3.0 * i as f32;
+                (0.5 + 0.38 * a.cos(), 0.5 + 0.38 * a.sin())
+            }).collect();
+            poly(&pts, W);
+            grip(0.5, 0.5, B);
+        }
+        "ellipse" => {
+            let pts: Vec<(f32, f32)> = (0..40).map(|i| {
+                let a = std::f32::consts::TAU * i as f32 / 40.0;
+                (0.5 + 0.4 * a.cos(), 0.5 + 0.22 * a.sin())
+            }).collect();
+            poly(&pts, W);
+            grip(0.5, 0.5, B);
+        }
+        "spline" => {
+            let pts: Vec<(f32, f32)> = (0..=30).map(|i| {
+                let t = i as f32 / 30.0;
+                (0.1 + 0.8 * t, 0.5 - 0.3 * (t * 6.0).sin())
+            }).collect();
+            pl(&pts, W);
+            grip(0.1, 0.5, B);
+            grip(0.9, 0.5 - 0.3 * 6.0f32.sin(), B);
+        }
+        "point" => {
+            p.circle_filled(q(0.5, 0.5), s * 0.07, W);
+            ln((0.3, 0.5), (0.7, 0.5), G);
+            ln((0.5, 0.3), (0.5, 0.7), G);
+        }
+        "hatch" => {
+            poly(&[(0.12, 0.15), (0.88, 0.15), (0.88, 0.85), (0.12, 0.85)], W);
+            hatch_lines(0.12, 0.15, 0.88, 0.85, G);
+        }
+        "move" => {
+            arrow((0.5, 0.5), (0.5, 0.1), W);
+            arrow((0.5, 0.5), (0.5, 0.9), W);
+            arrow((0.5, 0.5), (0.1, 0.5), W);
+            arrow((0.5, 0.5), (0.9, 0.5), W);
+        }
+        "copy" => {
+            poly(&[(0.1, 0.4), (0.5, 0.4), (0.5, 0.85), (0.1, 0.85)], G);
+            poly(&[(0.45, 0.12), (0.85, 0.12), (0.85, 0.57), (0.45, 0.57)], W);
+            arrow((0.3, 0.4), (0.55, 0.2), B);
+        }
+        "rotate" => {
+            arc(0.5, 0.5, 0.33, 0.4, 5.3, W);
+            fill(&[(0.78, 0.25), (0.92, 0.42), (0.68, 0.45)], W);
+            grip(0.5, 0.5, B);
+        }
+        "scale" => {
+            poly(&[(0.1, 0.55), (0.45, 0.55), (0.45, 0.9), (0.1, 0.9)], G);
+            poly(&[(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)], W);
+            arrow((0.45, 0.55), (0.82, 0.18), B);
+        }
+        "mirror" => {
+            ln((0.5, 0.05), (0.5, 0.95), B);
+            fill(&[(0.42, 0.2), (0.42, 0.8), (0.1, 0.8)], G);
+            poly(&[(0.58, 0.2), (0.58, 0.8), (0.9, 0.8)], W);
+        }
+        "offset" => {
+            arc(0.85, 0.85, 0.6, 1.57, 3.14, W);
+            arc(0.85, 0.85, 0.4, 1.57, 3.14, B);
+            arc(0.85, 0.85, 0.2, 1.57, 3.14, G);
+        }
+        "trim" => {
+            ln((0.5, 0.05), (0.5, 0.95), W);
+            ln((0.1, 0.5), (0.5, 0.5), W);
+            ln((0.5, 0.5), (0.9, 0.5), R);
+            ln((0.62, 0.38), (0.8, 0.62), R);
+            ln((0.8, 0.38), (0.62, 0.62), R);
+        }
+        "extend" => {
+            ln((0.85, 0.05), (0.85, 0.95), W);
+            ln((0.1, 0.5), (0.45, 0.5), W);
+            arrow((0.45, 0.5), (0.83, 0.5), B);
+        }
+        "fillet" => {
+            pl(&[(0.15, 0.9), (0.15, 0.5)], W);
+            arc(0.5, 0.5, 0.35, 1.57, 3.14, B);
+            pl(&[(0.5, 0.15), (0.9, 0.15)], W);
+        }
+        "chamfer" => {
+            pl(&[(0.15, 0.9), (0.15, 0.45), (0.45, 0.15), (0.9, 0.15)], W);
+            ln((0.15, 0.45), (0.45, 0.15), B);
+        }
+        "array" => {
+            for i in 0..3 {
+                for j in 0..3 {
+                    let (x, y) = (0.12 + i as f32 * 0.29, 0.12 + j as f32 * 0.29);
+                    poly(&[(x, y), (x + 0.18, y), (x + 0.18, y + 0.18), (x, y + 0.18)], if i == 0 && j == 2 { B } else { W });
+                }
+            }
+        }
+        "explode" => {
+            poly(&[(0.3, 0.3), (0.7, 0.3), (0.7, 0.7), (0.3, 0.7)], W);
+            arrow((0.3, 0.3), (0.08, 0.08), Y);
+            arrow((0.7, 0.3), (0.92, 0.08), Y);
+            arrow((0.3, 0.7), (0.08, 0.92), Y);
+            arrow((0.7, 0.7), (0.92, 0.92), Y);
+        }
+        "erase" => {
+            fill(&[(0.2, 0.6), (0.55, 0.2), (0.85, 0.45), (0.5, 0.85)], Color32::from_rgb(240, 150, 160));
+            ln((0.35, 0.42), (0.68, 0.72), W);
+            ln((0.1, 0.92), (0.9, 0.92), G);
+        }
+        "stretch" => {
+            poly(&[(0.1, 0.3), (0.6, 0.3), (0.6, 0.7), (0.1, 0.7)], G);
+            pl(&[(0.1, 0.3), (0.85, 0.3), (0.85, 0.7), (0.1, 0.7)], W);
+            arrow((0.6, 0.5), (0.9, 0.5), B);
+        }
+        "join" => {
+            ln((0.1, 0.7), (0.45, 0.4), W);
+            ln((0.55, 0.4), (0.9, 0.7), W);
+            grip(0.5, 0.4, B);
+        }
+        "break" => {
+            ln((0.1, 0.5), (0.4, 0.5), W);
+            ln((0.6, 0.5), (0.9, 0.5), W);
+            grip(0.4, 0.5, R);
+            grip(0.6, 0.5, R);
+        }
+        "pedit" => {
+            pl(&[(0.1, 0.8), (0.35, 0.3), (0.65, 0.65), (0.9, 0.2)], W);
+            ln((0.6, 0.95), (0.95, 0.6), Y);
+        }
+        "draworder" => {
+            fill(&[(0.1, 0.1), (0.6, 0.1), (0.6, 0.6), (0.1, 0.6)], G);
+            fill(&[(0.4, 0.4), (0.9, 0.4), (0.9, 0.9), (0.4, 0.9)], B);
+        }
+        "text" => {
+            ln((0.2, 0.18), (0.8, 0.18), W);
+            ln((0.5, 0.18), (0.5, 0.85), W);
+            ln((0.35, 0.85), (0.65, 0.85), W);
+        }
+        "mtext" => {
+            ln((0.1, 0.1), (0.42, 0.1), W);
+            ln((0.26, 0.1), (0.26, 0.5), W);
+            for i in 0..4 {
+                let y = 0.55 + i as f32 * 0.12;
+                ln((0.1, y), (if i == 3 { 0.6 } else { 0.9 }, y), G);
+            }
+            for i in 0..3 {
+                let y = 0.15 + i as f32 * 0.12;
+                ln((0.5, y), (0.9, y), G);
+            }
+        }
+        "dimlinear" | "dim" => {
+            ln((0.12, 0.25), (0.12, 0.85), G);
+            ln((0.88, 0.25), (0.88, 0.85), G);
+            arrow((0.5, 0.65), (0.14, 0.65), W);
+            arrow((0.5, 0.65), (0.86, 0.65), W);
+            ln((0.38, 0.45), (0.62, 0.45), Y);
+        }
+        "dimaligned" => {
+            ln((0.15, 0.75), (0.75, 0.15), W);
+            arrow((0.35, 0.95), (0.22, 0.82), W);
+            arrow((0.6, 0.7), (0.9, 0.4), W);
+            ln((0.22, 0.82), (0.9, 0.4), W);
+        }
+        "dimangular" => {
+            ln((0.1, 0.85), (0.9, 0.85), G);
+            ln((0.1, 0.85), (0.7, 0.2), G);
+            arc(0.1, 0.85, 0.6, 0.0, 0.83, W);
+        }
+        "dimradius" | "dimdiameter" => {
+            circ(0.45, 0.55, 0.35, G);
+            if id == "dimradius" {
+                arrow((0.45, 0.55), (0.7, 0.3), W);
+                ln((0.7, 0.3), (0.95, 0.3), W);
+            } else {
+                arrow((0.25, 0.75), (0.65, 0.35), W);
+                arrow((0.65, 0.35), (0.25, 0.75), W);
+            }
+        }
+        "dimstyle" => {
+            arrow((0.5, 0.35), (0.12, 0.35), W);
+            arrow((0.5, 0.35), (0.88, 0.35), W);
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.55), q(0.8, 0.9)), 0.0, Stroke::new(w, Y));
+        }
+        "style" => {
+            ln((0.15, 0.2), (0.6, 0.2), W);
+            ln((0.375, 0.2), (0.375, 0.8), W);
+            ln((0.55, 0.5), (0.9, 0.5), Y);
+            ln((0.72, 0.5), (0.72, 0.9), Y);
+        }
+        "block" => {
+            poly(&[(0.15, 0.4), (0.55, 0.4), (0.55, 0.85), (0.15, 0.85)], W);
+            circ(0.62, 0.35, 0.22, W);
+            p.circle_filled(q(0.85, 0.12), s * 0.09, Y);
+        }
+        "insert" => {
+            poly(&[(0.4, 0.15), (0.85, 0.15), (0.85, 0.6), (0.4, 0.6)], W);
+            arrow((0.1, 0.9), (0.42, 0.58), Y);
+        }
+        "layer" => {
+            for (i, c) in [(0, G), (1, B), (2, W)] {
+                let y = 0.3 + i as f32 * 0.2;
+                fill(&[(0.1, y + 0.08), (0.5, y - 0.1), (0.9, y + 0.08), (0.5, y + 0.26)], c);
+            }
+        }
+        "layoff" => {
+            p.circle_filled(q(0.5, 0.42), s * 0.26, Color32::from_rgb(110, 120, 140));
+            ln((0.4, 0.75), (0.6, 0.75), G);
+            ln((0.42, 0.85), (0.58, 0.85), G);
+        }
+        "layiso" => {
+            p.circle_filled(q(0.5, 0.42), s * 0.26, Y);
+            ln((0.4, 0.75), (0.6, 0.75), G);
+            ln((0.42, 0.85), (0.58, 0.85), G);
+        }
+        "layfrz" => {
+            for k in 0..3 {
+                let a = std::f32::consts::PI / 3.0 * k as f32;
+                let (dx, dy) = (0.38 * a.cos(), 0.38 * a.sin());
+                ln((0.5 - dx, 0.5 - dy), (0.5 + dx, 0.5 + dy), B);
+            }
+        }
+        "laythw" | "layon" => {
+            p.circle_filled(q(0.5, 0.42), s * 0.26, Y);
+            for k in 0..8 {
+                let a = std::f32::consts::PI / 4.0 * k as f32;
+                ln((0.5 + 0.32 * a.cos(), 0.42 + 0.32 * a.sin()), (0.5 + 0.42 * a.cos(), 0.42 + 0.42 * a.sin()), Y);
+            }
+        }
+        "laycur" | "laymcur" => {
+            for (i, c) in [(0, G), (1, W)] {
+                let y = 0.4 + i as f32 * 0.25;
+                fill(&[(0.1, y + 0.08), (0.5, y - 0.1), (0.9, y + 0.08), (0.5, y + 0.26)], c);
+            }
+            p.circle_filled(q(0.8, 0.2), s * 0.12, GR);
+        }
+        "props" | "matchprop" => {
+            if id == "matchprop" {
+                fill(&[(0.1, 0.9), (0.3, 0.5), (0.5, 0.7)], Y);
+                ln((0.4, 0.6), (0.85, 0.15), W);
+            } else {
+                for i in 0..4 {
+                    let y = 0.2 + i as f32 * 0.2;
+                    ln((0.1, y), (0.4, y), G);
+                    ln((0.5, y), (0.9, y), W);
+                }
+            }
+        }
+        "dist" | "measure" => {
+            poly(&[(0.05, 0.4), (0.95, 0.4), (0.95, 0.65), (0.05, 0.65)], Y);
+            for i in 1..8 {
+                let x = 0.05 + i as f32 * 0.1125;
+                ln((x, 0.4), (x, if i % 2 == 0 { 0.55 } else { 0.5 }), Y);
+            }
+        }
+        "area" => {
+            fill(&[(0.15, 0.8), (0.3, 0.2), (0.85, 0.35), (0.75, 0.85)], Color32::from_rgba_unmultiplied(70, 160, 255, 90));
+            poly(&[(0.15, 0.8), (0.3, 0.2), (0.85, 0.35), (0.75, 0.85)], W);
+        }
+        "list" | "id" => {
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.1), q(0.8, 0.9)), 0.0, Stroke::new(w, W));
+            for i in 0..4 {
+                let y = 0.28 + i as f32 * 0.16;
+                ln((0.3, y), (0.7, y), G);
+            }
+        }
+        "zoomext" | "zoom" | "zoomwin" => {
+            circ(0.42, 0.42, 0.28, W);
+            ln((0.62, 0.62), (0.9, 0.9), W);
+            if id == "zoomext" {
+                ln((0.3, 0.42), (0.54, 0.42), B);
+                ln((0.42, 0.3), (0.42, 0.54), B);
+            } else {
+                p.rect_stroke(Rect::from_min_max(q(0.3, 0.32), q(0.54, 0.52)), 0.0, Stroke::new(w, B));
+            }
+        }
+        "pan" => {
+            fill(&[(0.3, 0.45), (0.7, 0.45), (0.75, 0.9), (0.25, 0.9)], W);
+            for i in 0..4 {
+                let x = 0.3 + i as f32 * 0.13;
+                ln((x, 0.15), (x, 0.5), W);
+            }
+        }
+        "regen" => {
+            arc(0.5, 0.5, 0.33, 0.3, 5.5, GR);
+            fill(&[(0.78, 0.3), (0.95, 0.5), (0.7, 0.55)], GR);
+        }
+        "mview" | "layout" => {
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.15), q(0.92, 0.85)), 0.0, Stroke::new(w, W));
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.25), q(0.65, 0.65)), 0.0, Stroke::new(w, B));
+            circ(0.42, 0.45, 0.12, G);
+        }
+        "plot" | "pdf" | "svg" => {
+            fill(&[(0.2, 0.4), (0.8, 0.4), (0.8, 0.75), (0.2, 0.75)], G);
+            p.rect_stroke(Rect::from_min_max(q(0.3, 0.1), q(0.7, 0.4)), 0.0, Stroke::new(w, W));
+            fill(&[(0.3, 0.65), (0.7, 0.65), (0.7, 0.92), (0.3, 0.92)], W);
+            if id != "plot" {
+                p.text(q(0.5, 0.79), egui::Align2::CENTER_CENTER, if id == "pdf" { "PDF" } else { "SVG" }, egui::FontId::proportional(s * 0.2), R);
+            }
+        }
+        "open" => {
+            fill(&[(0.1, 0.3), (0.4, 0.3), (0.45, 0.38), (0.9, 0.38), (0.9, 0.85), (0.1, 0.85)], Y);
+        }
+        "new" => {
+            fill(&[(0.2, 0.1), (0.65, 0.1), (0.8, 0.25), (0.8, 0.9), (0.2, 0.9)], W);
+            p.circle_filled(q(0.75, 0.2), s * 0.1, Y);
+        }
+        "save" | "saveas" => {
+            fill(&[(0.12, 0.12), (0.8, 0.12), (0.88, 0.2), (0.88, 0.88), (0.12, 0.88)], B);
+            fill(&[(0.28, 0.12), (0.7, 0.12), (0.7, 0.38), (0.28, 0.38)], W);
+            fill(&[(0.25, 0.55), (0.75, 0.55), (0.75, 0.88), (0.25, 0.88)], W);
+        }
+        "undo" | "redo" => {
+            let (a0, a1, tip, tri) = if id == "undo" { (0.3, 3.2, (0.17, 0.5), [(0.05, 0.42), (0.3, 0.42), (0.17, 0.62)]) } else { (-0.06, 2.84, (0.83, 0.5), [(0.95, 0.42), (0.7, 0.42), (0.83, 0.62)]) };
+            arc(0.5, 0.5, 0.33, a0, a1, W);
+            let _ = tip;
+            fill(&tri, W);
+        }
+        "help" => {
+            circ(0.5, 0.5, 0.38, B);
+            p.text(q(0.5, 0.52), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(s * 0.55), W);
+        }
+        "osnap" => {
+            p.rect_stroke(Rect::from_center_size(q(0.5, 0.5), Vec2::splat(s * 0.5)), 0.0, Stroke::new(w * 1.4, Color32::from_rgb(80, 220, 80)));
+            ln((0.0, 0.5), (1.0, 0.5), G);
+            ln((0.5, 0.0), (0.5, 1.0), G);
+        }
+        "lisp" | "appload" | "vlide" => {
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "( )", egui::FontId::monospace(s * 0.5), Y);
+        }
+        "ucs" => {
+            arrow((0.2, 0.8), (0.2, 0.15), GR);
+            arrow((0.2, 0.8), (0.85, 0.8), R);
+        }
+        "union" | "subtract" | "intersect" | "region" | "boolean" => {
+            p.circle_filled(q(0.38, 0.5), s * 0.28, if id == "subtract" { B } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
+            p.circle_filled(q(0.62, 0.5), s * 0.28, if id == "subtract" { BG } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
+            circ(0.38, 0.5, 0.28, W);
+            circ(0.62, 0.5, 0.28, W);
+        }
+        "constraint" | "geomconstraint" => {
+            ln((0.15, 0.8), (0.85, 0.8), W);
+            ln((0.15, 0.4), (0.85, 0.4), W);
+            p.text(q(0.5, 0.6), egui::Align2::CENTER_CENTER, "//", egui::FontId::proportional(s * 0.35), Y);
+        }
+        "tin" | "surface" | "contour" => {
+            pl(&[(0.05, 0.8), (0.3, 0.5), (0.55, 0.65), (0.75, 0.3), (0.95, 0.5)], W);
+            ln((0.3, 0.5), (0.75, 0.3), G);
+            ln((0.05, 0.8), (0.55, 0.65), G);
+            ln((0.55, 0.65), (0.95, 0.5), G);
+        }
+        "xref" | "image" | "pdfattach" => {
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
+            fill(&[(0.15, 0.8), (0.4, 0.45), (0.6, 0.7), (0.72, 0.55), (0.85, 0.8)], GR);
+            p.circle_filled(q(0.7, 0.32), s * 0.08, Y);
+        }
+        "group" => {
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.08), q(0.92, 0.92)), 2.0, Stroke::new(w, G));
+            circ(0.35, 0.4, 0.15, W);
+            poly(&[(0.5, 0.5), (0.8, 0.5), (0.8, 0.8), (0.5, 0.8)], W);
+        }
+        "table" => {
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
+            ln((0.1, 0.38), (0.9, 0.38), W);
+            ln((0.1, 0.61), (0.9, 0.61), G);
+            ln((0.5, 0.38), (0.5, 0.85), G);
+        }
+        "leader" => {
+            arrow((0.55, 0.35), (0.12, 0.85), W);
+            ln((0.55, 0.35), (0.9, 0.35), W);
+            ln((0.6, 0.2), (0.9, 0.2), Y);
+        }
+        _ => {
+            p.rect_stroke(Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)), 2.0, Stroke::new(w, G));
+        }
+    }
+}
+
+/// Pulsante grande: icona 32 px e scritta sotto (su una o due righe), come i comandi principali di AutoCAD.
+pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(52.0, 72.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
+    }
+    icon(p, Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0)), id);
+    let galley = ui.painter().layout(label.to_string(), egui::FontId::proportional(11.5), TEXT, 50.0);
+    let gpos = Pos2::new(r.center().x - galley.size().x / 2.0, r.top() + 41.0);
+    ui.painter().galley(gpos, galley, TEXT);
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Pulsante piccolo: icona 16 px e scritta a destra.
+pub fn small(ui: &mut Ui, id: &str, label: &str, tip: &str, width: f32) -> bool {
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let p = ui.painter();
+    if resp.hovered() {
+        p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
+    }
+    icon(p, Rect::from_min_size(r.min + Vec2::new(3.0, 3.0), Vec2::splat(16.0)), id);
+    if !label.is_empty() {
+        p.text(Pos2::new(r.left() + 23.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), TEXT);
+    }
+    resp.on_hover_text(tip).clicked()
+}
+
+/// Solo icona (barra di accesso rapido).
+pub fn tool(ui: &mut Ui, id: &str, tip: &str) -> bool {
+    small(ui, id, "", tip, 24.0)
+}
+
+/// Un gruppo della barra: contenuto, poi la barra del titolo in basso.
+pub fn panel(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
+    let resp = ui.vertical(|ui| {
+        ui.set_min_height(98.0);
+        ui.horizontal(|ui| {
+            ui.set_min_height(76.0);
+            ui.spacing_mut().item_spacing = Vec2::new(2.0, 1.0);
+            add(ui);
+        });
+        let w = ui.min_rect().width().max(60.0);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
+        ui.painter().rect_filled(r, 0.0, TITLE_BG);
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title.to_string(), egui::FontId::proportional(11.5), Color32::from_rgb(190, 196, 205));
+    });
+    let r = resp.response.rect;
+    ui.painter().line_segment([Pos2::new(r.right() + 3.0, r.top() + 4.0), Pos2::new(r.right() + 3.0, r.bottom() - 2.0)], Stroke::new(1.0_f32, Color32::from_rgb(78, 88, 104)));
+    ui.add_space(6.0);
+}
+
+/// Colonna di pulsanti piccoli (fino a tre righe).
+pub fn column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(1.0, 1.0);
+        add(ui);
+    });
+}

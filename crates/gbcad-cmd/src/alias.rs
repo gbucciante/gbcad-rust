@@ -1,0 +1,131 @@
+//! Alias dei comandi: inglesi (come acad.pgp) e italiani (come GB-CAD / AutoCAD in italiano).
+
+/// (nome interno, descrizione, alias…). Il primo alias è quello mostrato nell'elenco.
+pub const COMMANDS: &[(&str, &str, &[&str])] = &[
+    // disegno
+    ("line", "Linea", &["L", "LINE", "LINEA"]),
+    ("pline", "Polilinea", &["PL", "PLINE", "POLILINEA"]),
+    ("rect", "Rettangolo", &["REC", "RECT", "RECTANG", "RECTANGLE", "RETTANGOLO"]),
+    ("polygon", "Poligono regolare", &["POL", "POLYGON", "POLIGONO"]),
+    ("circle", "Cerchio", &["C", "CIRCLE", "CERCHIO"]),
+    ("arc", "Arco", &["A", "ARC", "ARCO"]),
+    ("ellipse", "Ellisse", &["EL", "ELLIPSE", "ELLISSE"]),
+    ("spline", "Spline per punti", &["SPL", "SPLINE"]),
+    ("point", "Punto", &["PO", "POINT", "PUNTO"]),
+    ("text", "Testo su una riga", &["T", "DT", "TEXT", "DTEXT", "TESTO"]),
+    ("mtext", "Testo multilinea", &["MT", "MTEXT", "TESTOM", "TESTOMULTILINEA"]),
+    ("dimlinear", "Quota lineare", &["DLI", "DIMLIN", "DIMLINEAR", "QUOTALINEARE", "QLI"]),
+    ("dimaligned", "Quota allineata", &["DAL", "DIMALI", "DIMALIGNED", "QUOTAALLINEATA", "QAL"]),
+    ("dimradius", "Quota raggio", &["DRA", "DIMRAD", "DIMRADIUS", "QUOTARAGGIO", "QRA"]),
+    ("dimdiameter", "Quota diametro", &["DDI", "DIMDIA", "DIMDIAMETER", "QUOTADIAMETRO", "QDI"]),
+    ("dimangular", "Quota angolare", &["DAN", "DIMANG", "DIMANGULAR", "QUOTAANGOLARE", "QAN"]),
+    ("dimstyle", "Stile di quota", &["D", "DST", "DIMSTY", "DIMSTYLE", "DIMSTILE", "STILEQUOTA"]),
+    ("style", "Stile di testo", &["ST", "STYLE", "STILE"]),
+    ("properties", "Proprietà", &["PR", "PROPS", "PROPERTIES", "PROPRIETA", "CH", "MO"]),
+    ("stretch", "Stira", &["S", "STRETCH", "STIRA"]),
+    ("join", "Unisci", &["J", "JOIN", "UNISCI"]),
+    ("pedit", "Modifica polilinea", &["PE", "PEDIT", "EDITPL"]),
+    ("draworder", "Ordine di visualizzazione", &["DR", "DRAWORDER", "ORDINE"]),
+    ("hatchtoback", "Tratteggi dietro", &["HATCHTOBACK", "TRATTEGGIDIETRO"]),
+    ("textedit", "Modifica testo", &["ED", "DDEDIT", "TEXTEDIT", "EDITTESTO"]),
+    ("plot", "Stampa", &["PLOT", "STAMPA", "PRINT"]),
+    ("region", "Regione da oggetti chiusi", &["REG", "REGION", "REGIONE"]),
+    ("union", "Unione di regioni", &["UNI", "UNION", "UNIONE"]),
+    ("subtract", "Sottrazione di regioni", &["SU", "SUBTRACT", "SOTTRAI"]),
+    ("intersect", "Intersezione di regioni", &["IN", "INTERSECT", "INTERSEZIONE"]),
+    ("ucs", "Sistema di coordinate utente", &["UCS", "UCSO", "SCU"]),
+    ("appload", "Carica applicazioni LISP", &["AP", "APPLOAD", "CARICAAPP", "LISP"]),
+    ("vlide", "Console ed editor LISP", &["VLIDE", "VLISP", "CONSOLELISP"]),
+    ("exportpdf", "Esporta PDF", &["EXPORTPDF", "ESPORTAPDF", "PDF"]),
+    ("exportsvg", "Esporta SVG", &["EXPORTSVG", "ESPORTASVG", "SVG"]),
+    ("mspace", "Spazio modello nella finestra", &["MS", "MSPACE", "MSPAZIO"]),
+    ("pspace", "Spazio carta", &["PS", "PSPACE", "PSPAZIO"]),
+    ("hatch", "Tratteggio", &["H", "BH", "HATCH", "TRATTEGGIO", "TRAT"]),
+    ("block", "Crea blocco", &["B", "BL", "BLOCK", "BLOCCO"]),
+    ("insert", "Inserisci blocco", &["I", "INS", "INSERT", "INSERISCI"]),
+    ("mview", "Finestra di layout", &["MV", "VP", "MVIEW", "VPORT", "FINESTRA"]),
+    // modifica
+    ("erase", "Cancella", &["E", "ERASE", "CANCELLA", "DEL"]),
+    ("move", "Sposta", &["M", "MOVE", "SPOSTA"]),
+    ("copy", "Copia", &["CO", "CP", "COPY", "COPIA"]),
+    ("rotate", "Ruota", &["RO", "ROTATE", "RUOTA"]),
+    ("scale", "Scala", &["SC", "SCALE", "SCALA"]),
+    ("mirror", "Specchio", &["MI", "MIRROR", "SPECCHIO"]),
+    ("offset", "Offset", &["O", "OFFSET"]),
+    ("trim", "Taglia", &["TR", "TRIM", "TAGLIA"]),
+    ("extend", "Estendi", &["EX", "EXTEND", "ESTENDI"]),
+    ("fillet", "Raccordo", &["F", "FILLET", "RACCORDO"]),
+    ("chamfer", "Cima", &["CHA", "CHAMFER", "CIMA", "CIMATURA"]),
+    ("explode", "Esplodi", &["X", "EXPLODE", "ESPLODI"]),
+    ("array", "Serie", &["AR", "ARRAY", "SERIE"]),
+    ("break", "Spezza", &["BR", "BREAK", "SPEZZA"]),
+    ("matchprop", "Copia proprietà", &["MA", "MATCHPROP", "COPIAPROPRIETA"]),
+    // interrogazione
+    ("dist", "Distanza", &["DI", "DIST", "DISTANZA", "MISURA"]),
+    ("area", "Area", &["AA", "AREA"]),
+    ("list", "Elenca", &["LI", "LS", "LIST", "LISTA", "ELENCA"]),
+    ("id", "Coordinate di un punto", &["ID"]),
+    // livelli e proprietà
+    ("layer", "Gestione livelli", &["LA", "LAYER", "LIVELLO", "LIVELLI"]),
+    ("layercl", "Livelli da riga di comando", &["-LAYER", "-LA", "-LIVELLO"]),
+    ("laycur", "Rende corrente il livello dell'oggetto", &["LAYCUR", "LIVCORR"]),
+    ("laymcur", "Livello dell'oggetto come corrente", &["LAYMCUR"]),
+    ("layiso", "Isola i livelli degli oggetti", &["LAYISO", "ISOLALIVELLO"]),
+    ("layon", "Accende tutti i livelli", &["LAYON", "ACCENDILIVELLI"]),
+    ("layoff", "Spegne il livello dell'oggetto", &["LAYOFF", "SPEGNILIVELLO"]),
+    ("layfrz", "Congela il livello dell'oggetto", &["LAYFRZ", "CONGELA"]),
+    ("laythw", "Scongela tutti i livelli", &["LAYTHW", "SCONGELA"]),
+    ("color", "Colore corrente", &["COL", "COLOR", "COLOUR", "COLORE"]),
+    ("linetype", "Tipo di linea corrente", &["LT", "LINETYPE", "TIPOLINEA", "-LINETYPE"]),
+    ("ltscale", "Scala del tipo di linea", &["LTS", "LTSCALE", "SCALATL"]),
+    ("lweight", "Spessore di linea corrente", &["LW", "LWEIGHT", "SPESSORE"]),
+    // vista
+    ("zoom", "Zoom", &["Z", "ZOOM"]),
+    ("zoomext", "Zoom estensione", &["ZE", "ZOOMESTENSIONE"]),
+    ("pan", "Pan", &["P", "PAN"]),
+    ("regen", "Rigenera", &["RE", "REGEN", "RIGENERA"]),
+    // impostazioni
+    ("osnap", "Impostazioni snap ad oggetto", &["OS", "OSNAP", "AGGANCI", "OSMODE"]),
+    ("ortho", "Modo orto", &["ORTHO", "ORTO"]),
+    ("grid", "Griglia", &["GRID", "GRIGLIA"]),
+    ("snap", "Snap a griglia", &["SN", "SNAP", "SCATTO"]),
+    ("polar", "Puntamento polare", &["POLAR", "POLARE"]),
+    // file e cronologia
+    ("new", "Nuovo disegno", &["NEW", "NUOVO"]),
+    ("open", "Apri", &["OPEN", "APRI"]),
+    ("save", "Salva", &["QSAVE", "SAVE", "SALVA"]),
+    ("saveas", "Salva con nome", &["SAVEAS", "SALVACOME", "SALVACON"]),
+    ("undo", "Annulla", &["U", "UNDO", "ANNULLA"]),
+    ("redo", "Ripristina", &["REDO", "RIPRISTINA", "RIPETI"]),
+    ("help", "Elenco dei comandi", &["?", "HELP", "COMANDI", "COMMANDS", "AIUTO"]),
+    ("quit", "Esci", &["QUIT", "EXIT", "ESCI", "CHIUDI"]),
+];
+
+/// Il nome interno di un comando dato quello digitato.
+pub fn lookup(typed: &str) -> Option<&'static str> {
+    let up = typed.trim().trim_start_matches('_').to_uppercase();
+    if up.is_empty() {
+        return None;
+    }
+    for (name, _, al) in COMMANDS {
+        if al.iter().any(|a| *a == up) || name.eq_ignore_ascii_case(&up) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+pub fn description(name: &str) -> &'static str {
+    COMMANDS.iter().find(|c| c.0 == name).map(|c| c.1).unwrap_or("")
+}
+
+/// Suggerimenti per un comando non riconosciuto (stessa iniziale, come fa GB-CAD).
+pub fn suggest(typed: &str) -> Vec<&'static str> {
+    let up = typed.trim().to_uppercase();
+    let pre: String = up.chars().take(3).collect();
+    let mut out: Vec<&'static str> = COMMANDS.iter().flat_map(|c| c.2.iter().copied()).filter(|a| a.starts_with(&pre)).collect();
+    out.sort();
+    out.dedup();
+    out.truncate(6);
+    out
+}
