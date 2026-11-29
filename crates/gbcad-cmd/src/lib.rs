@@ -279,6 +279,8 @@ impl State {
     /// Da chiamare prima di ogni modifica al documento (per ANNULLA).
     pub fn checkpoint(&mut self, label: &str) {
         self.history.push(label, &self.doc);
+        // dopo un punto di ripristino il documento cambia: il disegno in cache va rifatto
+        self.doc.touch();
         self.modified = true;
     }
     pub fn add(&mut self, g: Geom) -> EntityId {
@@ -653,6 +655,10 @@ impl Engine {
 
     /// Il punto effettivo per un punto del cursore: snap ad oggetto (se attivo) altrimenti vincoli.
     pub fn effective_point(&self, raw: P2, aperture: f64) -> (P2, Option<SnapHit>) {
+        self.effective_point_among(raw, aperture, self.st.doc.ents())
+    }
+    /// Come `effective_point`, cercando lo snap solo fra `ents` (gli oggetti vicini al cursore).
+    pub fn effective_point_among(&self, raw: P2, aperture: f64, ents: &[Entity]) -> (P2, Option<SnapHit>) {
         if matches!(self.want(), Want::Point | Want::Value) {
             let modes = match self.st.snap_override {
                 Some(k) => Some(SnapModes::only(k)),
@@ -660,7 +666,6 @@ impl Engine {
                 None => None,
             };
             if let Some(m) = modes {
-                let ents = self.st.doc.ents();
                 if let Some(h) = snap::find_snap(&self.st.doc, ents, raw, aperture, &m, self.st.prompt.base.or(self.st.last_point)) {
                     return (h.p, Some(h));
                 }

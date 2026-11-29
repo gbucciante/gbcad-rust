@@ -34,6 +34,12 @@ pub struct App {
     canvas: Rect,
     /// tutta l'area di disegno (con le finestre affiancate `canvas` è solo quella corrente)
     canvas_full: Rect,
+    /// GBCAD_BENCH=N: misura N fotogrammi di zoom e pan automatici, scrive i tempi ed esce
+    bench: Option<(usize, Vec<f64>, Instant)>,
+    /// Disegno in cache dello spazio modello (linee nella scheda grafica, riquadri per lo scarto).
+    dcache: crate::display::Cache,
+    /// Ultima vista disegnata e quando è cambiata: a vista ferma la cache si ritessella allo zoom giusto.
+    last_view: (View, Instant),
     fit_pending: bool,
     confirm: Option<Pending>,
     allow_close: bool,
@@ -133,6 +139,9 @@ impl App {
             grip: None,
             canvas: Rect::NOTHING,
             canvas_full: Rect::NOTHING,
+            dcache: crate::display::Cache::new(),
+            last_view: (View::default(), Instant::now()),
+            bench: std::env::var("GBCAD_BENCH").ok().and_then(|v| v.parse().ok()).map(|n| (n, vec![], Instant::now())),
             fit_pending: false,
             confirm: None,
             allow_close: false,
@@ -180,6 +189,31 @@ impl App {
     }
 
     /// Lo spazio che si vede: con MSPAZIO attivo è il layout, anche se si lavora nel modello.
+    /// Aggiorna il disegno in cache dello spazio modello: subito se il documento è cambiato,
+    /// a vista ferma se lo zoom è lontano da quello con cui si era tessellato.
+    fn update_cache(&mut self, ctx: &egui::Context) {
+        if self.space() != Space::Model {
+            return;
+        }
+        let v = self.view();
+        let now = Instant::now();
+        if v != self.last_view.0 {
+            self.last_view = (v, now);
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        let idle = now.duration_since(self.last_view.1).as_millis() >= 250;
+        let st = render::Style { paper_white: false, lwt: self.eng.st.modes.lwt };
+        let key = crate::display::key_of(&self.eng.st.doc, &st);
+        if self.dcache.stale(key, v.s, idle) {
+            self.dcache.build(&self.eng.st.doc, &st, key, v.s, v.c);
+        }
+    }
+
+    /// Le entità dello spazio corrente vicine a `q`: dalla cache se è aggiornata, altrimenti tutte.
+    fn near(&self, q: P2, tol: f64) -> std::borrow::Cow<'_, [Entity]> {
+        near_in(&self.dcache, &self.eng.st.doc, self.eng.st.modes.lwt, self.space() == Space::Model, q, tol)
+    }
+
     fn space(&self) -> Space {
         match self.mspace {
             Some((i, _)) => Space::Layout(i),
@@ -1993,6 +2027,42 @@ impl App {
 
     /* ---------------- area di disegno ---------------- */
 
+    /// Misura dei tempi (GBCAD_BENCH=N): dopo 20 fotogrammi di riscaldamento, a ogni fotogramma la
+    /// vista si sposta e si ingrandisce un poco, come con la rotella e il pan; alla fine scrive la
+    /// durata media e mediana di un fotogramma ed esce.
+    fn bench_step(&mut self, ctx: &egui::Context) {
+        let Some((n, times, last)) = &mut self.bench else { return };
+        let now = Instant::now();
+        times.push(now.duration_since(*last).as_secs_f64() * 1000.0);
+        *last = now;
+        let i = times.len();
+        if i > 20 + *n {
+            let mut t: Vec<f64> = times[21..].to_vec();
+            let avg = t.iter().sum::<f64>() / t.len() as f64;
+            t.sort_by(|a, b| a.total_cmp(b));
+            let med = t[t.len() / 2];
+            eprintln!("GBCAD_BENCH {} oggetti: {} fotogrammi, media {avg:.1} ms, mediana {med:.1} ms, {:.1} fps (cache: {} costruzioni, ultima {:.0} ms)", self.eng.st.doc.model.len(), t.len(), 1000.0 / avg, self.dcache.builds, self.dcache.build_ms);
+            std::process::exit(0);
+        }
+        if i == 20 {
+            // GBCAD_BENCH_ZOOM=k: si parte da uno zoom k volte più vicino della vista estesa
+            if let Some(z) = std::env::var("GBCAD_BENCH_ZOOM").ok().and_then(|z| z.parse::<f64>().ok()) {
+                let mut v = self.view();
+                v.s *= z;
+                self.set_view(v);
+            }
+        }
+        if i > 20 {
+            let mut v = self.view();
+            let k = i as f64;
+            // un po' di pan e uno zoom che va e viene
+            v.c = v.c + P2::new(3.0 / v.s, 2.0 / v.s);
+            v.s *= if (k / 15.0).floor() as i64 % 2 == 0 { 1.03 } else { 1.0 / 1.03 };
+            self.set_view(v);
+        }
+        ctx.request_repaint();
+    }
+
     /// Prepara le finestre affiancate del modello; true se ce ne sono più di una.
     fn prepare_tiles(&mut self, full: Rect) -> bool {
         let single = self.views.get(&Space::Model).copied().unwrap_or(View { c: P2::new(210.0, 148.5), s: 2.0 });
@@ -2031,9 +2101,7 @@ impl App {
                 render::draw_grid(&p, r, &v, self.eng.st.modes.grid_spacing, true, self.eng.st.ucs.origin, self.eng.st.ucs.angle);
             }
             let m = v.to_screen(r);
-            for e in doc.ents() {
-                render::draw_entity(&p, doc, e, &m, &style, None);
-            }
+            self.dcache.paint(&p, doc, doc.ents(), &m, r, &style);
             render::draw_ucs_icon(&p, r, self.eng.st.ucs.angle, self.eng.st.ucs.is_world());
             ui.painter().rect_stroke(r.expand(1.0), 0.0, Stroke::new(1.0_f32, Color32::from_gray(120)));
         }
@@ -2047,6 +2115,7 @@ impl App {
             // finestre affiancate (FINESTRE): le nuove prendono la vista corrente, una sola torna vista unica
             let mut swallow = false;
             let tiled = self.prepare_tiles(rect);
+            self.update_cache(ctx);
             if tiled {
                 let hover = ctx.input(|i| i.pointer.hover_pos());
                 if let Some(h) = hover.filter(|_| resp.clicked() || resp.secondary_clicked()) {
@@ -2207,11 +2276,15 @@ impl App {
                 mesh.indices = vec![0, 1, 2, 0, 2, 3];
                 painter.add(egui::Shape::mesh(mesh));
             }
-            for e in disp_ents {
-                if matches!(e.geom, Geom::Viewport { .. }) {
-                    continue;
+            if paper {
+                for e in disp_ents {
+                    if matches!(e.geom, Geom::Viewport { .. }) {
+                        continue;
+                    }
+                    render::draw_entity(&painter, doc, e, &m, &style, None);
                 }
-                render::draw_entity(&painter, doc, e, &m, &style, None);
+            } else {
+                self.dcache.paint(&painter, doc, disp_ents, &m, rect, &style);
             }
             // da qui in poi le coordinate sono quelle dello spazio in cui si lavora
             let (m, painter) = match &vp_now {
@@ -2232,20 +2305,20 @@ impl App {
             let picktol = 5.0 / px;
             let (eff, hit) = if self.grip.is_some() {
                 // con un grip attivo lo snap ad oggetto vale come in un comando
-                if let Some(h) = gbcad_core::snap::find_snap(doc, doc.ents(), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
+                if let Some(h) = gbcad_core::snap::find_snap(doc, &self.near(raw, aperture), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
                     (h.p, Some(h))
                 } else {
                     (self.eng.constrained(raw), None)
                 }
             } else {
-                self.eng.effective_point(raw, aperture)
+                self.eng.effective_point_among(raw, aperture, &self.near(raw, aperture))
             };
             self.snap_hit = hit;
             if inside {
                 self.cursor_world = eff;
                 self.eng.st.cursor = eff;
             }
-            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, doc.ents(), raw, picktol) } else { None };
+            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &self.near(raw, picktol), raw, picktol) } else { None };
 
             // selezione evidenziata e grip
             let accent = Color32::from_rgb(90, 160, 255);
@@ -2412,7 +2485,8 @@ impl App {
             }
 
             // clic
-            let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), p, picktol);
+            let (lwt, model) = (self.eng.st.modes.lwt, self.space() == Space::Model);
+            let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, &near_in(&self.dcache, &self.eng.st.doc, lwt, model, p, picktol), p, picktol);
             if resp.clicked_by(PointerButton::Primary) {
                 if let Some((gid, gi)) = self.grip.take() {
                     if let Some(e) = self.eng.st.doc.get(gid).cloned() {
@@ -2479,7 +2553,7 @@ impl App {
                     None => self.exit_mspace(),
                 }
             } else if resp.double_clicked_by(PointerButton::Primary) && want == Want::Idle {
-                if let Some(id) = gbcad_core::snap::pick(&self.eng.st.doc, self.eng.st.doc.ents(), raw, picktol) {
+                if let Some(id) = gbcad_core::snap::pick(&self.eng.st.doc, &self.near(raw, picktol), raw, picktol) {
                     self.box_start = None;
                     let is_text = matches!(self.eng.st.doc.get(id).map(|e| &e.geom), Some(Geom::Text { .. } | Geom::MText { .. } | Geom::Dim { .. }));
                     self.eng.st.sel = vec![id];
@@ -2547,6 +2621,7 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.bench_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm = Some(Pending::Quit);
@@ -2710,5 +2785,15 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.last_title = t;
         }
+    }
+}
+
+/// Le entità dello spazio corrente vicine a `q`: dalla cache se è aggiornata, altrimenti tutte.
+fn near_in<'a>(dc: &crate::display::Cache, doc: &'a Document, lwt: bool, model: bool, q: P2, tol: f64) -> std::borrow::Cow<'a, [Entity]> {
+    let st = render::Style { paper_white: false, lwt };
+    if model && dc.key() == crate::display::key_of(doc, &st) {
+        std::borrow::Cow::Owned(dc.near(doc.ents(), &BBox::from_pts(q, q), tol))
+    } else {
+        std::borrow::Cow::Borrowed(doc.ents())
     }
 }

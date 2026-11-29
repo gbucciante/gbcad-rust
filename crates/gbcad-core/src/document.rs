@@ -229,7 +229,28 @@ pub struct Document {
     pub tiles: Vec<Tile>,
     /// La finestra corrente fra `tiles`.
     pub tile_active: usize,
+    /// Revisione delle entità: cambia a ogni accesso in scrittura, così il disegno in cache sa
+    /// quando rifarsi (una copia del documento tiene la stessa revisione, perché ha lo stesso contenuto).
+    pub rev: Rev,
     next_id: EntityId,
+}
+
+/// Numero di revisione unico in tutto il programma; non conta nei confronti fra documenti.
+#[derive(Clone, Copy, Debug)]
+pub struct Rev(pub u64);
+
+static NEXT_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Rev {
+    pub fn fresh() -> Rev {
+        Rev(NEXT_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for Rev {
+    fn eq(&self, _: &Rev) -> bool {
+        true
+    }
 }
 
 impl Default for Document {
@@ -265,6 +286,7 @@ impl Document {
             bedit: None,
             tiles: Vec::new(),
             tile_active: 0,
+            rev: Rev::fresh(),
             next_id: 1,
         }
     }
@@ -324,7 +346,12 @@ impl Document {
             Space::Layout(i) => &self.layouts[i.min(self.layouts.len() - 1)].entities,
         }
     }
+    /// Segna le entità come cambiate (chi modifica `model` direttamente deve chiamarla).
+    pub fn touch(&mut self) {
+        self.rev = Rev::fresh();
+    }
     pub fn space_ents_mut(&mut self, s: Space) -> &mut Vec<Entity> {
+        self.rev = Rev::fresh();
         match s {
             Space::Model => &mut self.model,
             Space::Layout(i) => {
@@ -370,6 +397,7 @@ impl Document {
     }
     /// Riassegna gli id dopo una lettura da file.
     pub fn renumber(&mut self) {
+        self.touch();
         let mut next = 1;
         let mut f = |v: &mut Vec<Entity>| {
             for e in v.iter_mut() {
@@ -527,6 +555,7 @@ impl Document {
         };
         // via i contenuti dipendenti di un caricamento precedente
         let dep = format!("{name}|");
+        self.touch();
         self.blocks.retain(|k, _| !k.starts_with(&dep));
         for (bn, b) in &x.blocks {
             if b.xref.is_some() || bn.starts_with('*') {

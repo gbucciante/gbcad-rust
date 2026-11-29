@@ -23,6 +23,6 @@ pub mod solid;
 pub mod tess;
 
 pub use color::Color;
-pub use document::{Block, BlockEdit, Document, Group, History, Layer, LayerState, Layout, Linetype, Space, TextStyle, Tile, tile_layout};
+pub use document::{Block, BlockEdit, Document, Rev, Group, History, Layer, LayerState, Layout, Linetype, Space, TextStyle, Tile, tile_layout};
 pub use entity::{Gradient, PatLine, DimKind, Entity, EntityId, Geom, HAlign, LineWeight, Props, VAlign, Vertex};
 pub use geom::{p2, Affine, ArcGeom, BBox, P2};

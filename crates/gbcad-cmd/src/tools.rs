@@ -485,6 +485,7 @@ fn move_layers(doc: &mut Document, src: &[String], dest: &str) -> usize {
             }
         }
     };
+    doc.touch();
     fix(&mut doc.model);
     for l in &mut doc.layouts {
         fix(&mut l.entities);
@@ -508,6 +509,7 @@ fn lay_delete(st: &mut State, name: &str) {
     st.checkpoint("Elimina livello");
     let is = |e: &Entity| e.props.layer.eq_ignore_ascii_case(&real);
     let n0 = st.doc.model.len() + st.doc.layouts.iter().map(|l| l.entities.len()).sum::<usize>();
+    st.doc.touch();
     st.doc.model.retain(|e| !is(e));
     for l in &mut st.doc.layouts {
         l.entities.retain(|e| !is(e));

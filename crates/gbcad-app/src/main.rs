@@ -3,6 +3,7 @@
 
 mod app;
 mod blockpanels;
+mod display;
 mod dwg;
 mod pdfunder;
 mod panels;

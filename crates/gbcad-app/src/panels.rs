@@ -124,6 +124,7 @@ pub fn layers(ui: &mut egui::Ui, eng: &mut Engine) {
     if changed {
         let renames: Vec<(String, String)> = if layers.len() == old.len() { old.iter().zip(layers.iter()).filter(|(a, b)| a.name != b.name && !b.name.trim().is_empty()).map(|(a, b)| (a.name.clone(), b.name.clone())).collect() } else { vec![] };
         eng.st.checkpoint("Livelli");
+        eng.st.doc.touch();
         for (a, b) in &renames {
             for e in eng.st.doc.model.iter_mut().chain(eng.st.doc.layouts.iter_mut().flat_map(|l| l.entities.iter_mut())).chain(eng.st.doc.blocks.values_mut().flat_map(|b| b.entities.iter_mut())) {
                 if e.props.layer == *a {

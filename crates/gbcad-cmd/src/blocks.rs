@@ -349,6 +349,7 @@ pub fn enter(st: &mut State, name: &str) {
         return;
     }
     st.checkpoint(&format!("Editor del blocco «{name}»"));
+    st.doc.touch();
     let host = std::mem::take(&mut st.doc.model);
     let (base, dynamic) = def.as_ref().map(|b| (b.base, b.dynamic.clone())).unwrap_or((P2::ZERO, None));
     st.doc.bedit = Some(BlockEdit { name: name.clone(), host, host_space: st.doc.space, base, saved_base: base, dynamic, is_new: def.is_none() });
@@ -444,6 +445,7 @@ fn keep_instances(st: &mut State, name: &str, d: P2) -> usize {
 pub fn leave(st: &mut State) {
     let Some(b) = st.doc.bedit.take() else { return };
     st.doc.model = b.host;
+    st.doc.touch();
     st.doc.space = b.host_space;
     st.sel.clear();
     st.view_request = Some(crate::ViewRequest::Previous);
@@ -521,6 +523,7 @@ pub fn rename_inserts(doc: &mut Document, old: &str, new: &str, drop_dyn: bool) 
             }
         }
     };
+    doc.touch();
     doc.model.iter_mut().for_each(&mut fix);
     if let Some(b) = &mut doc.bedit {
         b.host.iter_mut().for_each(&mut fix);

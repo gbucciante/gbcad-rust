@@ -49,6 +49,25 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 
 `GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
+## Disegni grandi
+
+Lo spazio modello si disegna da una cache (`gbcad-app/src/display.rs`), come la visualizzazione
+accelerata di AutoCAD:
+
+- linee, archi, cerchi, polilinee, tipi di linea e blocchi esplosi si tessellano una volta sola e vanno
+  nella scheda grafica; zoom e pan cambiano solo la matrice;
+- le linee sono divise in celle di una griglia e ogni oggetto ha il suo riquadro: si disegna solo quello
+  che cade nella vista, e la scelta degli oggetti e lo snap guardano solo quelli vicini al cursore;
+- testi, punti, pieni e linee con spessore restano disegnati da egui, ma solo quelli in vista;
+- con pochi oggetti in vista (meno di 3.000) si disegna direttamente, preciso a ogni zoom;
+- la cache si rifà quando il disegno cambia; durante il movimento si usa quella pronta e, a vista ferma,
+  si ritessella se lo zoom è cambiato più di quattro volte.
+
+Per misurare: `cargo run --release -p gbcad-dxf --example disegno_grande -- grande.dxf` crea un disegno
+con 100.000 oggetti, poi `GBCAD_BENCH=60 target/release/gbcad grande.dxf` fa 60 fotogrammi di zoom e pan
+automatici e scrive il tempo medio (`GBCAD_BENCH_ZOOM=8` parte da uno zoom più vicino).
+`GBCAD_DIRETTO=0` usa sempre la scheda grafica (per confrontare i due disegni).
+
 ## Com'è fatto
 
 | crate | cosa contiene | corrisponde nel JS a |
