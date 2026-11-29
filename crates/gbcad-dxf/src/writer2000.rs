@@ -1375,7 +1375,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
                 }
             }
         }
-        Geom::Leader { pts, text, height, style, arrow } => {
+        Geom::Leader { pts, text, height, style, arrow, legs } => {
             // blocco anonimo con le parti, più i dati estesi per riaprirla come direttrice
             let Some(db) = ctx.dim_blocks.get(&key(e)) else { return };
             common(b, "INSERT", pr, owner, paper);
@@ -1394,6 +1394,15 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             }
             for chunk in xd_chunks(text) {
                 b.p(1000, chunk);
+            }
+            // direttrici aggiunte: numero di punti e punti (1011/1021/1031)
+            for l in legs {
+                b.p(1071, l.len() as i32);
+                for q in l {
+                    b.f(1011, q.x);
+                    b.f(1021, q.y);
+                    b.f(1031, 0.0);
+                }
             }
         }
         Geom::Table { p, cols, rows, cells, height, style } => {

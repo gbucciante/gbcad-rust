@@ -16,26 +16,35 @@ pub fn leader_side(pts: &[P2]) -> f64 {
 }
 
 pub fn leader_parts(g: &Geom) -> Vec<Geom> {
-    let Geom::Leader { pts, text, height, style, arrow } = g else { return vec![] };
+    let Geom::Leader { pts, text, height, style, arrow, legs } = g else { return vec![] };
     let mut out = vec![];
     if pts.len() < 2 {
         return out;
     }
     let h = if *height > 0.0 { *height } else { 2.5 };
     let ar = if *arrow > 0.0 { *arrow } else { h };
-    // freccia piena sul primo punto
-    let d = (pts[1] - pts[0]).norm();
-    let n = P2::new(-d.y, d.x);
-    let tip = pts[0];
-    let base = tip + d * ar;
-    out.push(Geom::Solid { pts: [tip, base + n * (ar / 6.0), base - n * (ar / 6.0), base - n * (ar / 6.0)] });
-    let mut path: Vec<P2> = pts.clone();
-    path[0] = if (pts[1] - pts[0]).len() > ar { base } else { pts[0] };
-    for w in path.windows(2) {
-        out.push(Geom::Line { a: w[0], b: w[1] });
+    let last = *pts.last().unwrap();
+    // ogni direttrice: freccia piena sul primo punto, tratti fino al punto d'appoggio
+    let leg = |path: Vec<P2>, out: &mut Vec<Geom>| {
+        if path.len() < 2 || (path[1] - path[0]).len() < 1e-12 {
+            return;
+        }
+        let d = (path[1] - path[0]).norm();
+        let n = P2::new(-d.y, d.x);
+        let tip = path[0];
+        let base = tip + d * ar;
+        out.push(Geom::Solid { pts: [tip, base + n * (ar / 6.0), base - n * (ar / 6.0), base - n * (ar / 6.0)] });
+        let mut path = path;
+        path[0] = if (path[1] - path[0]).len() > ar { base } else { path[0] };
+        for w in path.windows(2) {
+            out.push(Geom::Line { a: w[0], b: w[1] });
+        }
+    };
+    leg(pts.clone(), &mut out);
+    for l in legs {
+        leg(l.iter().copied().chain([last]).collect(), &mut out);
     }
     let side = leader_side(pts);
-    let last = *pts.last().unwrap();
     let land = last + P2::new(side * h * LANDING, 0.0);
     if !text.trim().is_empty() {
         out.push(Geom::Line { a: last, b: land });

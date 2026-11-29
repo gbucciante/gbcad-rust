@@ -8,6 +8,7 @@
 pub mod alias;
 mod annot;
 pub mod cadplus;
+pub mod spellchk;
 mod solidplus;
 mod annotate;
 mod civil;

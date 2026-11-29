@@ -43,7 +43,8 @@ pub fn grips(g: &Geom) -> Vec<P2> {
         Geom::Viewport { c, .. } => vec![*c],
         Geom::AttDef { p, .. } | Geom::Image { p, .. } => vec![*p],
         Geom::Surface { .. } | Geom::Solid3d { .. } => vec![],
-        Geom::Leader { pts, .. } | Geom::Wipeout { pts, .. } => pts.clone(),
+        Geom::Leader { pts, legs, .. } => pts.iter().chain(legs.iter().flatten()).copied().collect(),
+        Geom::Wipeout { pts, .. } => pts.clone(),
         Geom::Table { p, cols, rows, .. } => crate::annot::table_grips(*p, cols, rows),
     }
 }
@@ -137,12 +138,15 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
             }
             Geom::Dim { kind: *kind, p1: a, p2: b, dim_pt: d, text: text.clone(), height: *height, style: style.clone() }
         }
-        Geom::Leader { pts, text, height, style, arrow } => {
+        Geom::Leader { pts, text, height, style, arrow, legs } => {
             let mut v = pts.clone();
+            let mut lg = legs.clone();
             if let Some(x) = v.get_mut(i) {
                 *x = np;
+            } else if let Some(x) = lg.iter_mut().flatten().nth(i - pts.len()) {
+                *x = np;
             }
-            Geom::Leader { pts: v, text: text.clone(), height: *height, style: style.clone(), arrow: *arrow }
+            Geom::Leader { pts: v, text: text.clone(), height: *height, style: style.clone(), arrow: *arrow, legs: lg }
         }
         Geom::Wipeout { pts, frame } => {
             let mut v = pts.clone();

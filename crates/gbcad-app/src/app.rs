@@ -70,6 +70,7 @@ pub struct App {
     show_qat: bool,
     /// Libreria dei motivi di tratteggio (MOTIVI): aperta e filtro per nome.
     show_patterns: Option<String>,
+    spell: Option<SpellUi>,
     qat_new: String,
     /// finestra degli alias personali: copia in modifica, alias e comando nuovi, messaggio
     alias_edit: Option<(Vec<(String, String)>, String, String, String)>,
@@ -129,6 +130,7 @@ impl App {
         v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
         cc.egui_ctx.set_visuals(v);
         crate::settings::load_saved_patterns();
+        crate::settings::init_spell();
         let mut app = App {
             eng: Engine::new(),
             views: HashMap::new(),
@@ -171,6 +173,7 @@ impl App {
             bars: crate::toolbars::Toolbars::load(),
             show_qat: false,
             show_patterns: None,
+            spell: None,
             qat_new: String::new(),
             alias_edit: None,
             mspace: None,
@@ -657,6 +660,13 @@ impl App {
                 "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
                 "qatcust" => self.show_qat = true,
                 "hatchpatterns" => self.show_patterns = Some(String::new()),
+                "spell" => {
+                    if !gbcad_core::spell::has_dicts() {
+                        crate::settings::load_saved_dicts();
+                    }
+                    let sel = std::mem::take(&mut self.eng.st.sel);
+                    self.spell = Some(SpellUi { wh: if sel.is_empty() { Where::All } else { Where::Selected }, sel, ..Default::default() });
+                }
                 "ws_ribbon" => self.bars.set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
                 "ws_classic" => self.bars.set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
                 "toolbar" => self.bars.open_editor(0),
@@ -1912,6 +1922,194 @@ impl App {
         }
     }
 
+    fn spell_window(&mut self, ctx: &egui::Context) {
+        use gbcad_cmd::spellchk as sc;
+        use gbcad_core::spell;
+        let Some(mut u) = self.spell.take() else { return };
+        let mut open = true;
+        let mut act: Option<&str> = None;
+        let mut load: Option<std::path::PathBuf> = None;
+        let dicts = spell::dict_names();
+        egui::Window::new("Controllo ortografia").open(&mut open).resizable(false).collapsible(false).default_pos(egui::pos2(320.0, 140.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Dove controllare:");
+                egui::ComboBox::from_id_salt("spell_where")
+                    .selected_text(match u.wh {
+                        Where::All => "Intero disegno",
+                        Where::Current => "Spazio/layout corrente",
+                        Where::Selected => "Oggetti selezionati",
+                    })
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut u.wh, Where::All, "Intero disegno");
+                        ui.selectable_value(&mut u.wh, Where::Current, "Spazio/layout corrente");
+                        ui.selectable_value(&mut u.wh, Where::Selected, "Oggetti selezionati");
+                    });
+                let label = if u.started { "Ricomincia" } else { "Avvia" };
+                if ui.add_enabled(!dicts.is_empty(), egui::Button::new(label).min_size(egui::vec2(100.0, 0.0))).clicked() {
+                    act = Some("start");
+                }
+            });
+            if u.wh == Where::Selected && u.sel.is_empty() {
+                ui.label(egui::RichText::new("Nessun oggetto selezionato: selezionarli prima di ORTOGRAFIA.").weak());
+            }
+            ui.separator();
+            let has = u.hit.is_some();
+            egui::Grid::new("spell_grid").num_columns(2).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label("Non presente nel dizionario:");
+                    let w = u.hit.as_ref().map(|h| h.word.clone()).unwrap_or_default();
+                    ui.add_enabled(false, egui::TextEdit::singleline(&mut w.clone()).desired_width(260.0));
+                    ui.label("Suggerimenti:");
+                    ui.add_enabled_ui(has, |ui| ui.add(egui::TextEdit::singleline(&mut u.change).desired_width(260.0)));
+                    egui::Frame::none().stroke(Stroke::new(1.0_f32, Color32::from_gray(90))).inner_margin(2.0).show(ui, |ui| {
+                        ui.set_min_size(egui::vec2(256.0, 110.0));
+                        egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                            if has && u.sugg.is_empty() {
+                                ui.label(egui::RichText::new("(nessun suggerimento)").weak());
+                            }
+                            for sg in u.sugg.clone() {
+                                let r = ui.selectable_label(u.change == sg, &sg);
+                                if r.clicked() {
+                                    u.change = sg.clone();
+                                }
+                                if r.double_clicked() {
+                                    u.change = sg;
+                                    act = Some("change");
+                                }
+                            }
+                        });
+                    });
+                });
+                ui.vertical(|ui| {
+                    let bw = egui::vec2(150.0, 0.0);
+                    ui.add_space(16.0);
+                    if ui.add_enabled(has, egui::Button::new("Aggiungi al dizionario").min_size(bw)).clicked() {
+                        act = Some("add");
+                    }
+                    if ui.add_enabled(has, egui::Button::new("Ignora").min_size(bw)).clicked() {
+                        act = Some("ignore");
+                    }
+                    if ui.add_enabled(has, egui::Button::new("Ignora tutto").min_size(bw)).clicked() {
+                        act = Some("ignoreall");
+                    }
+                    ui.add_space(26.0);
+                    if ui.add_enabled(has && !u.change.is_empty(), egui::Button::new("Cambia").min_size(bw)).clicked() {
+                        act = Some("change");
+                    }
+                    if ui.add_enabled(has && !u.change.is_empty(), egui::Button::new("Cambia tutto").min_size(bw)).clicked() {
+                        act = Some("changeall");
+                    }
+                });
+                ui.end_row();
+            });
+            if let Some(h) = &u.hit {
+                // il contesto: la parola evidenziata nella sua riga
+                let ls = h.text[..h.a].rfind('\n').map_or(0, |i| i + 1);
+                let le = h.text[h.b..].find('\n').map_or(h.text.len(), |i| h.b + i);
+                let mut job = egui::text::LayoutJob::default();
+                let f = egui::TextFormat { font_id: FontId::proportional(13.0), color: ui.visuals().text_color(), ..Default::default() };
+                job.append(&h.text[ls..h.a], 0.0, f.clone());
+                job.append(&h.text[h.a..h.b], 0.0, egui::TextFormat { color: Color32::from_rgb(255, 110, 90), underline: Stroke::new(1.0_f32, Color32::from_rgb(255, 110, 90)), ..f.clone() });
+                job.append(&h.text[h.b..le], 0.0, f);
+                ui.add_space(4.0);
+                ui.label(job);
+            } else if let Some(m) = &u.status {
+                ui.add_space(4.0);
+                ui.label(m);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Dizionario principale:");
+                if dicts.is_empty() {
+                    ui.label(egui::RichText::new("nessuno").color(Color32::from_rgb(230, 150, 70)));
+                } else {
+                    ui.label(dicts.iter().map(|d| d.0.as_str()).collect::<Vec<_>>().join(", "));
+                }
+                if ui.button("Dizionari…").clicked() {
+                    load = rfd::FileDialog::new().set_title("Dizionario Hunspell (.dic con il suo .aff) o elenco di parole").add_filter("Dizionari", &["dic", "DIC", "txt", "TXT"]).pick_file();
+                }
+            });
+            if dicts.is_empty() {
+                ui.label(egui::RichText::new("Per controllare l'ortografia serve un dizionario: it_IT.dic e it_IT.aff (quelli di LibreOffice) o un elenco di parole. Si possono anche copiare nella cartella «dizionari» delle impostazioni.").weak().size(11.0));
+            }
+        });
+        if let Some(p) = load {
+            match spell::load_dict_file(&p) {
+                Some(n) => {
+                    crate::settings::remember_dict_path(&p);
+                    self.eng.st.msg(format!("Dizionario «{n}» caricato."));
+                }
+                None => self.eng.st.msg(format!("«{}» non contiene parole.", p.display())),
+            }
+        }
+        let doc = &mut self.eng.st.doc;
+        let mut go_next = false;
+        match act {
+            Some("start") => {
+                u.ts = sc::targets(doc, u.wh, &u.sel);
+                u.cur = sc::Cursor::default();
+                u.started = true;
+                u.changed = 0;
+                go_next = true;
+            }
+            Some("ignore") | Some("add") | Some("ignoreall") => {
+                if let Some(h) = &u.hit {
+                    match act {
+                        Some("add") => spell::add_user_word(&h.word),
+                        Some("ignoreall") => spell::ignore_word(&h.word),
+                        _ => {}
+                    }
+                    u.cur = sc::after(&u.ts, h, h.b - h.a);
+                }
+                go_next = true;
+            }
+            Some("change") | Some("changeall") => {
+                if let Some(h) = u.hit.clone() {
+                    let new = u.change.clone();
+                    self.eng.st.checkpoint("Ortografia");
+                    let doc = &mut self.eng.st.doc;
+                    let n = if act == Some("changeall") { sc::replace_all(doc, &u.ts, &h.word, &new) } else { usize::from(sc::replace(doc, &h, &new)) };
+                    doc.touch();
+                    u.changed += n;
+                    u.cur = sc::after(&u.ts, &h, new.len());
+                }
+                go_next = true;
+            }
+            _ => {}
+        }
+        if go_next {
+            u.hit = sc::next(&self.eng.st.doc, &u.ts, u.cur);
+            match &u.hit {
+                Some(h) => {
+                    u.sugg = spell::suggest(&h.word, 8);
+                    u.change = u.sugg.first().cloned().unwrap_or_else(|| h.word.clone());
+                    self.eng.st.sel = vec![h.t.id];
+                    if h.t.space != self.eng.st.doc.space {
+                        self.eng.st.space_request = Some(h.t.space);
+                    }
+                    let ents = self.eng.st.doc.space_ents(h.t.space);
+                    if let Some(e) = ents.iter().find(|e| e.id == h.t.id) {
+                        let bb = self.eng.st.doc.entity_bbox(e);
+                        if !bb.is_empty() {
+                            let size = (bb.width().max(bb.height()) * 0.9).max(1.0);
+                            self.eng.st.view_request = Some(ViewRequest::Window(BBox::from_pts(bb.center() - P2::new(size, size * 0.6), bb.center() + P2::new(size, size * 0.6))));
+                        }
+                    }
+                }
+                None => {
+                    u.sugg.clear();
+                    u.change.clear();
+                    u.status = Some(if u.changed > 0 { format!("Controllo ortografico completato: {} parole cambiate.", u.changed) } else { "Controllo ortografico completato.".into() });
+                    self.eng.st.msg(u.status.clone().unwrap_or_default());
+                }
+            }
+        }
+        if open {
+            self.spell = Some(u);
+        }
+    }
+
     fn qat_window(&mut self, ctx: &egui::Context) {
         if !self.show_qat {
             return;
@@ -2794,6 +2992,7 @@ impl eframe::App for App {
         }
         self.qat_window(ctx);
         self.patterns_window(ctx);
+        self.spell_window(ctx);
         self.alias_window(ctx);
         self.bars.editor_window(ctx, &mut self.eng);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
@@ -2901,6 +3100,22 @@ fn near_in<'a>(dc: &crate::display::Cache, doc: &'a Document, lwt: bool, model: 
 }
 
 /// Anteprima di un motivo di tratteggio nel quadrato `sq` (in pixel, scala fissa come nella tavolozza).
+#[derive(Default)]
+struct SpellUi {
+    wh: Where,
+    sel: Vec<EntityId>,
+    ts: Vec<gbcad_cmd::spellchk::Target>,
+    cur: gbcad_cmd::spellchk::Cursor,
+    hit: Option<gbcad_cmd::spellchk::Hit>,
+    sugg: Vec<String>,
+    change: String,
+    started: bool,
+    changed: usize,
+    status: Option<String>,
+}
+
+use gbcad_cmd::spellchk::Where;
+
 fn draw_pattern_preview(p: &egui::Painter, sq: Rect, name: &str, def: &str) {
     let col = Color32::from_gray(225);
     if name.eq_ignore_ascii_case("SOLID") {

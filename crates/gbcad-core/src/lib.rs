@@ -21,6 +21,7 @@ pub mod pattern;
 pub mod snap;
 pub mod solid;
 pub mod solidops;
+pub mod spell;
 pub mod export3d;
 pub mod tess;
 

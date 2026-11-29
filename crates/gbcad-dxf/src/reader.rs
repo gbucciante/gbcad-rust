@@ -1101,7 +1101,22 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
             // il testo sono i 1000 dopo l'ultimo punto
             let last_pt = xd.iter().rposition(|x| x.0 == 1030).unwrap_or(1);
             let text: String = xd.iter().skip(last_pt + 1).filter(|x| x.0 == 1000).map(|x| x.1.trim_end_matches(['\r', '\n'])).collect();
-            Some(Geom::Leader { pts, text: decode_dxf_text(&text), height, style, arrow })
+            let mut legs: Vec<Vec<P2>> = vec![];
+            let mut lx = 0.0;
+            for x in &xd {
+                match x.0 {
+                    1071 => legs.push(vec![]),
+                    1011 => lx = num(x.1),
+                    1021 => {
+                        if let Some(l) = legs.last_mut() {
+                            l.push(P2::new(lx, num(x.1)));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            legs.retain(|l| !l.is_empty());
+            Some(Geom::Leader { pts, text: decode_dxf_text(&text), height, style, arrow, legs })
         }
         "TABLE" => {
             let style = xd.get(1)?.1.trim().to_string();

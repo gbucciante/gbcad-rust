@@ -68,6 +68,58 @@ pub fn load_saved_patterns() -> usize {
     n
 }
 
+/// Il dizionario personale (le parole aggiunte con «Aggiungi al dizionario»).
+pub fn init_spell() {
+    if let Some(dir) = config_dir() {
+        gbcad_core::spell::set_user_file(dir.join("dizionario-utente.txt"));
+    }
+}
+
+pub fn remember_dict_path(p: &std::path::Path) {
+    let Some(dir) = config_dir() else { return };
+    let f = dir.join("dizionari.txt");
+    let mut list: Vec<String> = std::fs::read_to_string(&f).unwrap_or_default().lines().map(|s| s.to_string()).filter(|s| !s.trim().is_empty()).collect();
+    let s = p.display().to_string();
+    if !list.contains(&s) {
+        list.push(s);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&f, list.join("\n") + "\n");
+    }
+}
+
+/// Al primo controllo ortografico: i dizionari della cartella `dizionari` della configurazione,
+/// quelli ricordati, GBCAD_DICT e, se non c'è altro, l'italiano di LibreOffice o del sistema.
+pub fn load_saved_dicts() -> Vec<String> {
+    use gbcad_core::spell::load_dict_path;
+    let mut names = vec![];
+    if let Some(dir) = config_dir() {
+        if dir.join("dizionari").is_dir() {
+            names.extend(load_dict_path(&dir.join("dizionari")));
+        }
+        for l in std::fs::read_to_string(dir.join("dizionari.txt")).unwrap_or_default().lines() {
+            let p = std::path::Path::new(l.trim());
+            if !l.trim().is_empty() && p.exists() {
+                names.extend(load_dict_path(p));
+            }
+        }
+    }
+    if let Some(p) = std::env::var_os("GBCAD_DICT").filter(|p| !p.is_empty()) {
+        for p in std::env::split_paths(&p) {
+            names.extend(load_dict_path(&p));
+        }
+    }
+    if names.is_empty() {
+        let mut cands: Vec<std::path::PathBuf> = vec![];
+        for base in ["C:\\Program Files\\LibreOffice\\share\\extensions\\dict-it", "C:\\Program Files (x86)\\LibreOffice\\share\\extensions\\dict-it", "/usr/share/hunspell", "/usr/share/myspell/dicts", "/usr/share/myspell", "/Applications/LibreOffice.app/Contents/Resources/extensions/dict-it", "/usr/lib/libreoffice/share/extensions/dict-it"] {
+            cands.push(std::path::Path::new(base).join("it_IT.dic"));
+        }
+        if let Some(f) = cands.iter().find(|f| f.is_file()) {
+            names.extend(gbcad_core::spell::load_dict_file(f));
+        }
+    }
+    names
+}
+
 /// Legge un file .pgp: righe "ALIAS, *COMANDO", con ; per i commenti.
 pub fn parse_pgp(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];

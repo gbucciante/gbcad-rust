@@ -704,7 +704,7 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
         Geom::Hatch { loops, pattern, scale, angle, solid, lines, grad } => {
             Geom::Hatch { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect()).collect(), pattern: pattern.clone(), scale: *scale, angle: *angle, solid: *solid, lines: lines.clone(), grad: grad.clone() }
         }
-        Geom::Leader { pts, text, height, style, arrow } => Geom::Leader { pts: pts.iter().map(|p| mv(*p)).collect(), text: text.clone(), height: *height, style: style.clone(), arrow: *arrow },
+        Geom::Leader { pts, text, height, style, arrow, legs } => Geom::Leader { pts: pts.iter().map(|p| mv(*p)).collect(), text: text.clone(), height: *height, style: style.clone(), arrow: *arrow, legs: legs.iter().map(|l| l.iter().map(|p| mv(*p)).collect()).collect() },
         Geom::Wipeout { pts, frame } => Geom::Wipeout { pts: pts.iter().map(|p| mv(*p)).collect(), frame: *frame },
         Geom::Circle { c, .. } | Geom::Ellipse { c, .. } | Geom::Viewport { c, .. } => {
             if bb.contains(*c) {

@@ -140,8 +140,9 @@ pub enum Geom {
     /// Tratteggio: contorni chiusi (con bulge), motivo con le linee già scalate e ruotate, oppure pieno.
     Hatch { loops: Vec<Vec<Vertex>>, pattern: String, scale: f64, angle: f64, solid: bool, lines: Vec<PatLine>, grad: Option<Gradient> },
     /// Direttrice multipla (MLEADER): freccia sul primo punto, tratti fino all'ultimo, piccolo
-    /// tratto orizzontale d'appoggio e testo multilinea.
-    Leader { pts: Vec<P2>, text: String, height: f64, style: String, arrow: f64 },
+    /// tratto orizzontale d'appoggio e testo multilinea. `legs`: direttrici aggiunte
+    /// (AIMLEADEREDITADD), ognuna dalla sua freccia fino all'ultimo punto di `pts`.
+    Leader { pts: Vec<P2>, text: String, height: f64, style: String, arrow: f64, legs: Vec<Vec<P2>> },
     /// Tabella: angolo in alto a sinistra, larghezze delle colonne, altezze delle righe,
     /// celle riga per riga (la prima riga è il titolo, a tutta larghezza se le altre celle sono vuote).
     Table { p: P2, cols: Vec<f64>, rows: Vec<f64>, cells: Vec<String>, height: f64, style: String },

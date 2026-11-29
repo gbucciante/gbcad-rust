@@ -256,7 +256,7 @@ fn write_demo_terreno() {
 #[test]
 fn annotazioni_andata_e_ritorno_dxf2000() {
     let mut d = Document::new();
-    d.add(Geom::Leader { pts: vec![p2(0.0, 0.0), p2(10.0, 5.0), p2(20.0, 5.0)], text: "Riga uno\\PRiga due".into(), height: 2.5, style: "Standard".into(), arrow: 2.5 });
+    d.add(Geom::Leader { pts: vec![p2(0.0, 0.0), p2(10.0, 5.0), p2(20.0, 5.0)], text: "Riga uno\\PRiga due".into(), height: 2.5, style: "Standard".into(), arrow: 2.5, legs: vec![] });
     let cells = vec!["Titolo".into(), String::new(), "A".into(), "B; con punto e virgola".into()];
     d.add(Geom::Table { p: p2(50.0, 0.0), cols: vec![20.0, 30.0], rows: vec![8.0, 6.0], cells: cells.clone(), height: 2.0, style: "Standard".into() });
     d.add(Geom::Wipeout { pts: vec![p2(0.0, 0.0), p2(5.0, 0.0), p2(5.0, 5.0)], frame: false });
@@ -342,9 +342,9 @@ fn demo_annotazioni() {
     let t = d.add(Geom::Text { p: p2(30.0, 22.0), align_pt: Some(p2(30.0, 22.0)), height: 4.0, rot: 0.0, value: "BAGNO".into(), style: "Standard".into(), h: HAlign::Center, v: VAlign::Middle, width_factor: 1.0 });
     d.get_mut(t).unwrap().props.color = Color::Aci(2);
     // direttrici
-    let l = d.add(Geom::Leader { pts: vec![p2(60.0, 60.0), p2(75.0, 95.0), p2(90.0, 95.0)], text: "Muro portante\\Psp. 30 cm".into(), height: 3.5, style: "Standard".into(), arrow: 3.5 });
+    let l = d.add(Geom::Leader { pts: vec![p2(60.0, 60.0), p2(75.0, 95.0), p2(90.0, 95.0)], text: "Muro portante\\Psp. 30 cm".into(), height: 3.5, style: "Standard".into(), arrow: 3.5, legs: vec![] });
     d.get_mut(l).unwrap().props.color = Color::Aci(4);
-    let l = d.add(Geom::Leader { pts: vec![p2(30.0, 45.0), p2(-15.0, 60.0)], text: "Tramezzo".into(), height: 3.5, style: "Standard".into(), arrow: 3.5 });
+    let l = d.add(Geom::Leader { pts: vec![p2(30.0, 45.0), p2(-15.0, 60.0)], text: "Tramezzo".into(), height: 3.5, style: "Standard".into(), arrow: 3.5, legs: vec![] });
     d.get_mut(l).unwrap().props.color = Color::Aci(4);
     // nuvola di revisione attorno all'angolo in alto a destra
     let verts = gbcad_core::annot::revcloud(&[p2(95.0, 55.0), p2(130.0, 55.0), p2(130.0, 88.0), p2(95.0, 88.0)], true, 6.0, false);

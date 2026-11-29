@@ -429,7 +429,7 @@ impl Geom {
                 Geom::Viewport { c: m.apply(*c), w: w * k, h: h * k, view_c: *view_c, view_h: *view_h, on: *on }
             }
             Geom::Region { loops } => Geom::Region { loops: loops.iter().map(|l| l.iter().map(|v| Vertex { p: m.apply(v.p), bulge: if mir { -v.bulge } else { v.bulge } }).collect()).collect() },
-            Geom::Leader { pts, text, height, style, arrow } => Geom::Leader { pts: pts.iter().map(|q| m.apply(*q)).collect(), text: text.clone(), height: height * k, style: style.clone(), arrow: arrow * k },
+            Geom::Leader { pts, text, height, style, arrow, legs } => Geom::Leader { pts: pts.iter().map(|q| m.apply(*q)).collect(), text: text.clone(), height: height * k, style: style.clone(), arrow: arrow * k, legs: legs.iter().map(|l| l.iter().map(|q| m.apply(*q)).collect()).collect() },
             Geom::Table { p, cols, rows, cells, height, style } => {
                 // la tabella resta orizzontale: si sposta l'angolo e si scalano le misure
                 Geom::Table { p: m.apply(*p), cols: cols.iter().map(|c| c * k).collect(), rows: rows.iter().map(|r| r * k).collect(), cells: cells.clone(), height: height * k, style: style.clone() }

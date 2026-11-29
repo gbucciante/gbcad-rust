@@ -194,7 +194,7 @@ impl Command for MLeader {
             st.text_default = None;
             st.checkpoint("Direttrice multipla");
             let h = st.doc.header.textsize.max(1e-6);
-            st.add(Geom::Leader { pts: self.pts.clone(), text: t.trim_end_matches('\n').replace('\n', "\\P"), height: h, style: st.doc.current_text_style.clone(), arrow: h });
+            st.add(Geom::Leader { pts: self.pts.clone(), text: t.trim_end_matches('\n').replace('\n', "\\P"), height: h, style: st.doc.current_text_style.clone(), arrow: h, legs: vec![] });
             return Flow::Done;
         }
         match inp {
@@ -222,7 +222,7 @@ impl Command for MLeader {
         }
         let mut pts = self.pts.clone();
         pts.push(cursor);
-        annot::leader_parts(&Geom::Leader { pts, text: String::new(), height: st.doc.header.textsize, style: String::new(), arrow: st.doc.header.textsize })
+        annot::leader_parts(&Geom::Leader { pts, text: String::new(), height: st.doc.header.textsize, style: String::new(), arrow: st.doc.header.textsize, legs: vec![] })
     }
 }
 
