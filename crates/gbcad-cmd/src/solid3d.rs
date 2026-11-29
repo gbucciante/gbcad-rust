@@ -21,7 +21,7 @@ pub fn is_solid(g: &Geom) -> bool {
     matches!(g, Geom::Solid3d { .. })
 }
 
-fn is_profile(g: &Geom) -> bool {
+pub(crate) fn is_profile(g: &Geom) -> bool {
     matches!(g, Geom::Region { .. }) || hatch::closed_loop(g).is_some()
 }
 
@@ -438,7 +438,7 @@ impl Command for Prim {
 /* ---------------- ESTRUDI ---------------- */
 
 /// I contorni di un oggetto chiuso, nel piano, con la loro quota.
-fn profiles(st: &State, id: EntityId) -> Option<(Vec<Vec<P2>>, f64)> {
+pub(crate) fn profiles(st: &State, id: EntityId) -> Option<(Vec<Vec<P2>>, f64)> {
     let e = st.doc.get(id)?;
     let tol = (st.doc.extents(st.doc.space).width() * 1e-4).clamp(1e-4, 0.5);
     let loops = match &e.geom {
@@ -465,7 +465,7 @@ fn point_in(p: P2, l: &[P2]) -> bool {
 }
 
 /// Un solido dai contorni (pari-dispari: i contorni interni sono fori).
-fn solid_from_loops(polys: &[Vec<P2>], mut make: impl FnMut(&[P2]) -> Mesh3) -> Mesh3 {
+pub(crate) fn solid_from_loops(polys: &[Vec<P2>], mut make: impl FnMut(&[P2]) -> Mesh3) -> Mesh3 {
     let depth = |i: usize| polys.iter().enumerate().filter(|(j, o)| *j != i && point_in(polys[i][0], o)).count();
     let mut order: Vec<(usize, usize)> = (0..polys.len()).map(|i| (depth(i), i)).collect();
     order.sort();

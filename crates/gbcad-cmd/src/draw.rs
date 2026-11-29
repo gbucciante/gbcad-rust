@@ -612,6 +612,24 @@ impl Command for EllipseCmd {
 #[derive(Default)]
 struct SplineCmd {
     pts: Vec<P2>,
+    /// metodo CV: i punti sono vertici di controllo invece che punti di passaggio
+    cv: bool,
+    asking_method: bool,
+}
+
+impl SplineCmd {
+    fn geom(&self, pts: Vec<P2>, closed: bool) -> Geom {
+        if self.cv {
+            let (ctrl, knots) = crate::cadplus::cv_spline(&pts, closed);
+            Geom::Spline { degree: 3, ctrl, knots, fit: vec![], closed }
+        } else {
+            Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: pts, closed }
+        }
+    }
+    fn ask_first(&self, st: &mut State) {
+        st.ask_pt(if self.cv { "Specificare primo vertice di controllo o [Metodo]:" } else { "Specificare primo punto o [Metodo]:" }, None);
+        st.kw(&[("M", "Metodo")]);
+    }
 }
 
 impl Command for SplineCmd {
@@ -619,15 +637,32 @@ impl Command for SplineCmd {
         "spline"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        st.ask_pt("Specificare primo punto:", None);
+        self.ask_first(st);
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        if self.asking_method {
+            match inp {
+                Input::Keyword(k) if k == "CV" => self.cv = true,
+                Input::Keyword(k) if k == "AD" => self.cv = false,
+                Input::Enter => {}
+                _ => return Flow::Continue,
+            }
+            self.asking_method = false;
+            self.ask_first(st);
+            return Flow::Continue;
+        }
         match inp {
+            Input::Keyword(k) if k == "M" && self.pts.is_empty() => {
+                self.asking_method = true;
+                st.ask(Want::Value, &format!("Immettere metodo di creazione spline [Adatta/CV] <{}>:", if self.cv { "CV" } else { "Adatta" }));
+                st.kw(&[("AD", "Adatta"), ("CV", "CV")]);
+                Flow::Continue
+            }
             Input::Point(p) => {
                 self.pts.push(p);
                 st.last_point = Some(p);
-                st.ask_pt("Specificare punto successivo:", Some(p));
+                st.ask_pt(if self.cv { "Specificare vertice successivo:" } else { "Specificare punto successivo:" }, Some(p));
                 if self.pts.len() >= 3 {
                     st.kw(&[("C", "Chiudi"), ("A", "Annulla")]);
                 } else {
@@ -641,13 +676,15 @@ impl Command for SplineCmd {
             }
             Input::Keyword(k) if k == "C" => {
                 st.checkpoint("Spline");
-                st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: true });
+                let g = self.geom(self.pts.clone(), true);
+                st.add(g);
                 Flow::Done
             }
             Input::Enter => {
                 if self.pts.len() >= 2 {
                     st.checkpoint("Spline");
-                    st.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: self.pts.clone(), closed: false });
+                    let g = self.geom(self.pts.clone(), false);
+                    st.add(g);
                 }
                 Flow::Done
             }
@@ -655,12 +692,18 @@ impl Command for SplineCmd {
         }
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
-        if self.pts.is_empty() {
+        if self.pts.is_empty() || self.asking_method {
             return vec![];
         }
         let mut f = self.pts.clone();
         f.push(c);
-        vec![Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: f, closed: false }]
+        if self.cv {
+            // anche il poligono di controllo, come in AutoCAD
+            let verts = f.iter().map(|p| Vertex { p: *p, bulge: 0.0 }).collect();
+            vec![self.geom(f, false), Geom::Polyline { verts, closed: false, width: 0.0 }]
+        } else {
+            vec![self.geom(f, false)]
+        }
     }
 }
 

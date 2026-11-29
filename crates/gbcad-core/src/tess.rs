@@ -25,6 +25,10 @@ pub fn ellipse_point(c: P2, major: P2, ratio: f64, t: f64) -> P2 {
 /// Punti della spline (de Boor). Senza nodi: B-spline uniforme agganciata.
 pub fn spline_points(degree: u32, ctrl: &[P2], knots: &[f64], fit: &[P2], closed: bool, segs_per_span: usize) -> Vec<P2> {
     if ctrl.len() < 2 {
+        if fit.len() >= 3 {
+            let (c, k) = spline_fit_ctrl(fit, closed);
+            return spline_points(3, &c, &k, &[], closed, segs_per_span);
+        }
         return catmull_rom(fit, closed, segs_per_span);
     }
     let p = (degree.max(1) as usize).min(ctrl.len() - 1);
@@ -48,6 +52,121 @@ pub fn spline_points(degree: u32, ctrl: &[P2], knots: &[f64], fit: &[P2], closed
         out.push(de_boor(p, &kn, ctrl, u));
     }
     out
+}
+
+/// Spline cubica che passa per i punti di adattamento, come in AutoCAD: aperta con parametri a
+/// lunghezza di corda e nodi agganciati (interpolazione globale), chiusa periodica e liscia anche
+/// sulla giunzione. Restituisce vertici di controllo e nodi.
+pub fn spline_fit_ctrl(fit: &[P2], closed: bool) -> (Vec<P2>, Vec<f64>) {
+    let mut q: Vec<P2> = Vec::with_capacity(fit.len());
+    for p in fit {
+        if q.last().is_none_or(|l: &P2| l.dist(*p) > 1e-12) {
+            q.push(*p);
+        }
+    }
+    if closed && q.len() > 2 && q[0].dist(q[q.len() - 1]) < 1e-12 {
+        q.pop();
+    }
+    let n = q.len();
+    if n < 2 {
+        return (q, vec![]);
+    }
+    if n == 2 {
+        let (a, b) = (q[0], q[1]);
+        return (vec![a, a * (2.0 / 3.0) + b * (1.0 / 3.0), a * (1.0 / 3.0) + b * (2.0 / 3.0), b], vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    }
+    if closed {
+        // B-spline cubica uniforme periodica: (P[i-1] + 4 P[i] + P[i+1]) / 6 = Q[i]
+        let mut a = vec![vec![0.0; n]; n];
+        for i in 0..n {
+            a[i][(i + n - 1) % n] += 1.0 / 6.0;
+            a[i][i] += 4.0 / 6.0;
+            a[i][(i + 1) % n] += 1.0 / 6.0;
+        }
+        let p = solve_pts(a, &q);
+        let mut ctrl = vec![p[n - 1]];
+        ctrl.extend_from_slice(&p);
+        ctrl.push(p[0]);
+        ctrl.push(p[1]);
+        let knots = (0..ctrl.len() + 4).map(|i| i as f64).collect();
+        return (ctrl, knots);
+    }
+    let deg = 3.min(n - 1);
+    let mut u = vec![0.0; n];
+    let total: f64 = (1..n).map(|i| q[i].dist(q[i - 1])).sum();
+    for i in 1..n {
+        u[i] = u[i - 1] + q[i].dist(q[i - 1]) / total;
+    }
+    u[n - 1] = 1.0;
+    let mut kn = vec![0.0; deg + 1];
+    for j in 1..n - deg {
+        kn.push((j..j + deg).map(|i| u[i]).sum::<f64>() / deg as f64);
+    }
+    kn.extend(std::iter::repeat_n(1.0, deg + 1));
+    let a: Vec<Vec<f64>> = u.iter().map(|t| basis_all(deg, &kn, n, *t)).collect();
+    (solve_pts(a, &q), kn)
+}
+
+/// Le n funzioni di base B-spline di grado `p` nel parametro `u` (Cox-de Boor).
+fn basis_all(p: usize, kn: &[f64], n: usize, u: f64) -> Vec<f64> {
+    let m = kn.len() - 1;
+    let mut nb: Vec<f64> = (0..m).map(|i| if kn[i] <= u && u < kn[i + 1] { 1.0 } else { 0.0 }).collect();
+    // all'estremo finale vale l'ultimo intervallo non vuoto
+    if u >= kn[m] {
+        let last = (0..m).rev().find(|i| kn[*i] < kn[i + 1]).unwrap_or(0);
+        nb[last] = 1.0;
+    }
+    for d in 1..=p {
+        for i in 0..m - d {
+            let l = kn[i + d] - kn[i];
+            let r = kn[i + d + 1] - kn[i + 1];
+            let a = if l > 0.0 { (u - kn[i]) / l * nb[i] } else { 0.0 };
+            let b = if r > 0.0 { (kn[i + d + 1] - u) / r * nb[i + 1] } else { 0.0 };
+            nb[i] = a + b;
+        }
+    }
+    nb.truncate(n);
+    nb
+}
+
+/// Risolve A·X = Q (Gauss con pivot) per le due coordinate.
+fn solve_pts(mut a: Vec<Vec<f64>>, q: &[P2]) -> Vec<P2> {
+    let n = q.len();
+    let mut b: Vec<P2> = q.to_vec();
+    for c in 0..n {
+        let piv = (c..n).max_by(|i, j| a[*i][c].abs().total_cmp(&a[*j][c].abs())).unwrap();
+        a.swap(c, piv);
+        b.swap(c, piv);
+        let d = a[c][c];
+        if d.abs() < 1e-14 {
+            continue;
+        }
+        for r in c + 1..n {
+            let f = a[r][c] / d;
+            if f == 0.0 {
+                continue;
+            }
+            for k in c..n {
+                a[r][k] -= f * a[c][k];
+            }
+            b[r] = b[r] - b[c] * f;
+        }
+    }
+    let mut x = vec![P2::ZERO; n];
+    for r in (0..n).rev() {
+        let mut s = b[r];
+        for k in r + 1..n {
+            s = s - x[k] * a[r][k];
+        }
+        x[r] = if a[r][r].abs() < 1e-14 { s } else { s * (1.0 / a[r][r]) };
+    }
+    x
+}
+
+/// Punto della spline al parametro `u` (nodi validi, come quelli di `spline_fit_ctrl`).
+pub fn spline_eval(degree: u32, ctrl: &[P2], knots: &[f64], u: f64) -> P2 {
+    let p = (degree.max(1) as usize).min(ctrl.len() - 1);
+    de_boor(p, knots, ctrl, u)
 }
 
 fn de_boor(p: usize, kn: &[f64], ctrl: &[P2], u: f64) -> P2 {
@@ -347,4 +466,39 @@ fn text_rot(m: &Affine, rot: f64) -> f64 {
 /// Matrice di un INSERT: T(p)·R(rot)·S(sx,sy)·T(-base).
 pub fn insert_matrix(p: P2, sx: f64, sy: f64, rot: f64, base: P2) -> Affine {
     Affine::translate(p).then_pre(Affine::rotate(rot)).then_pre(Affine::scale(sx, sy)).then_pre(Affine::translate(-base))
+}
+
+#[cfg(test)]
+mod tests_spline {
+    use super::*;
+
+    #[test]
+    fn la_spline_passa_per_i_punti() {
+        let fit = vec![p2(0.0, 0.0), p2(10.0, 5.0), p2(20.0, -3.0), p2(35.0, 8.0), p2(40.0, 0.0)];
+        let (c, k) = spline_fit_ctrl(&fit, false);
+        assert_eq!(c.len(), 5);
+        assert_eq!(k.len(), 9);
+        // ogni punto di adattamento sta sulla curva
+        let pts = spline_points(3, &c, &k, &[], false, 400);
+        for f in &fit {
+            let d = pts.iter().map(|p| p.dist(*f)).fold(f64::MAX, f64::min);
+            assert!(d < 0.05, "{f:?} a {d}");
+        }
+        assert!(pts[0].dist(fit[0]) < 1e-9 && pts.last().unwrap().dist(fit[4]) < 1e-9);
+        // chiusa: passa per i punti e si richiude liscia
+        let fit = vec![p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 10.0), p2(0.0, 10.0)];
+        let (c, k) = spline_fit_ctrl(&fit, true);
+        let pts = spline_points(3, &c, &k, &[], true, 400);
+        assert!(pts[0].dist(fit[0]) < 1e-9 && pts.last().unwrap().dist(fit[0]) < 1e-9);
+        for f in &fit {
+            assert!(pts.iter().map(|p| p.dist(*f)).fold(f64::MAX, f64::min) < 0.05);
+        }
+        let t0 = pts[1] - pts[0];
+        let t1 = pts[pts.len() - 1] - pts[pts.len() - 2];
+        assert!(t0.norm().dot(t1.norm()) > 0.999);
+        // tre punti: grado 2, ancora per i punti
+        let (c, k) = spline_fit_ctrl(&[p2(0.0, 0.0), p2(5.0, 5.0), p2(10.0, 0.0)], false);
+        let pts = spline_points(3, &c, &k, &[], false, 200);
+        assert!(pts.iter().map(|p| p.dist(p2(5.0, 5.0))).fold(f64::MAX, f64::min) < 0.05);
+    }
 }

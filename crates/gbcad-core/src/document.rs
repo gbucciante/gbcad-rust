@@ -232,6 +232,8 @@ pub struct Document {
     /// Revisione delle entità: cambia a ogni accesso in scrittura, così il disegno in cache sa
     /// quando rifarsi (una copia del documento tiene la stessa revisione, perché ha lo stesso contenuto).
     pub rev: Rev,
+    /// Oggetti nascosti per ora (NASCONDIOGGETTI, ISOLAOGGETTI): non si salvano nel file.
+    pub hidden: std::collections::BTreeSet<EntityId>,
     next_id: EntityId,
 }
 
@@ -287,6 +289,7 @@ impl Document {
             tiles: Vec::new(),
             tile_active: 0,
             rev: Rev::fresh(),
+            hidden: Default::default(),
             next_id: 1,
         }
     }
@@ -419,7 +422,25 @@ impl Document {
         self.layer(&e.props.layer)
     }
     pub fn is_visible(&self, e: &Entity) -> bool {
-        self.entity_layer(e).map(|l| l.visible()).unwrap_or(true)
+        !self.hidden.contains(&e.id) && self.entity_layer(e).map(|l| l.visible()).unwrap_or(true)
+    }
+    /// Nasconde gli oggetti (come NASCONDIOGGETTI): restano nel disegno ma non si vedono.
+    pub fn hide(&mut self, ids: &[EntityId]) {
+        self.hidden.extend(ids.iter().copied());
+        self.touch();
+    }
+    /// Lascia visibili solo questi oggetti dello spazio corrente (ISOLAOGGETTI).
+    pub fn isolate(&mut self, keep: &[EntityId]) {
+        let others: Vec<EntityId> = self.ents().iter().map(|e| e.id).filter(|i| !keep.contains(i)).collect();
+        self.hidden.extend(others);
+        self.touch();
+    }
+    /// Mostra di nuovo tutti gli oggetti nascosti o isolati; restituisce quanti erano.
+    pub fn unhide_all(&mut self) -> usize {
+        let n = self.hidden.len();
+        self.hidden.clear();
+        self.touch();
+        n
     }
     pub fn is_locked(&self, e: &Entity) -> bool {
         self.entity_layer(e).map(|l| l.locked).unwrap_or(false)
@@ -634,7 +655,7 @@ impl Document {
     }
 
     pub fn flatten(&self, e: &Entity, out: &mut Vec<Entity>, depth: usize) {
-        if depth > 16 {
+        if depth > 16 || (depth == 0 && self.hidden.contains(&e.id)) {
             return;
         }
         if e.props.annotative {

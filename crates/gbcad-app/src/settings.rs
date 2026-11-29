@@ -39,6 +39,35 @@ pub fn config_dir() -> Option<PathBuf> {
     std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("gbcad"))
 }
 
+/// Le cartelle (o i file) di motivi .pat caricate dall'utente: si ricaricano all'avvio.
+pub fn remember_pat_path(p: &std::path::Path) {
+    let Some(dir) = config_dir() else { return };
+    let f = dir.join("cartelle-motivi.txt");
+    let mut list: Vec<String> = std::fs::read_to_string(&f).unwrap_or_default().lines().map(|s| s.to_string()).filter(|s| !s.trim().is_empty()).collect();
+    let s = p.display().to_string();
+    if !list.contains(&s) {
+        list.push(s);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(&f, list.join("\n") + "\n");
+    }
+}
+
+/// All'avvio: i motivi della cartella `motivi` della configurazione e quelli delle cartelle ricordate.
+pub fn load_saved_patterns() -> usize {
+    let Some(dir) = config_dir() else { return 0 };
+    let mut n = 0;
+    if dir.join("motivi").is_dir() {
+        n += gbcad_core::hatch::load_pat_path(&dir.join("motivi")).len();
+    }
+    for l in std::fs::read_to_string(dir.join("cartelle-motivi.txt")).unwrap_or_default().lines() {
+        let p = std::path::Path::new(l.trim());
+        if !l.trim().is_empty() && p.exists() {
+            n += gbcad_core::hatch::load_pat_path(p).len();
+        }
+    }
+    n
+}
+
 /// Legge un file .pgp: righe "ALIAS, *COMANDO", con ; per i commenti.
 pub fn parse_pgp(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = vec![];

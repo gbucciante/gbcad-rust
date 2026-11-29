@@ -269,7 +269,7 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
                     let mut pat = pattern.clone();
                     egui::ComboBox::from_id_salt("hpat").selected_text(&pat).show_ui(ui, |ui| {
                         for n in gbcad_core::hatch::pattern_names() {
-                            ui.selectable_value(&mut pat, n.to_string(), n);
+                            ui.selectable_value(&mut pat, n.clone(), n);
                         }
                     });
                     ui.end_row();

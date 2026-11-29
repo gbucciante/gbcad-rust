@@ -89,7 +89,7 @@ impl Orbit {
         let (cp, sp) = (self.pitch.cos(), self.pitch.sin());
         add(self.target, mul([cp * self.yaw.cos(), cp * self.yaw.sin(), sp], self.dist))
     }
-    fn basis(&self) -> (V3, V3, V3) {
+    pub fn basis(&self) -> (V3, V3, V3) {
         let f = norm(sub(self.target, self.eye()));
         let r = norm(cross(f, [0.0, 0.0, 1.0]));
         let u = cross(r, f);
@@ -489,7 +489,120 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     // controlli della finestra come in AutoCAD: [-][Personalizzata][Ombreggiato]
     let label = format!("[-][{}][{}]", if o.persp { "Prospettiva" } else { "Parallela" }, if o.shaded { "Ombreggiato" } else { "Filo di ferro" });
     p.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, label, FontId::proportional(13.0), Color32::from_gray(210));
-    p.text(rect.right_top() + egui::vec2(-10.0, 6.0), egui::Align2::RIGHT_TOP, "Trascinare: orbita · Maiusc/rotella premuta: pan · rotella: zoom · Esc o PIANTA: torna in 2D", FontId::proportional(12.0), Color32::from_gray(160));
+    p.text(rect.right_bottom() + egui::vec2(-10.0, -6.0), egui::Align2::RIGHT_BOTTOM, "Trascinare: orbita · Maiusc/rotella premuta: pan · rotella: zoom · Esc o PIANTA: torna in 2D", FontId::proportional(12.0), Color32::from_gray(160));
+}
+
+/* ---------------- cubo delle viste (ViewCube) ---------------- */
+
+/// Dove porta un clic sul cubo delle viste.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CubeHit {
+    /// azimut e altezza della nuova vista
+    View(f64, f64),
+    /// la vista iniziale (isometrica sud-ovest su tutto il modello)
+    Home,
+}
+
+const FACES: [([f64; 3], &str); 6] = [
+    ([0.0, 0.0, 1.0], "SUPERIORE"),
+    ([0.0, 0.0, -1.0], "INFERIORE"),
+    ([0.0, -1.0, 0.0], "ANTERIORE"),
+    ([0.0, 1.0, 0.0], "POSTERIORE"),
+    ([1.0, 0.0, 0.0], "DESTRA"),
+    ([-1.0, 0.0, 0.0], "SINISTRA"),
+];
+
+/// Vista guardando dalla direzione `d` (verso il centro).
+pub fn view_from(d: V3) -> (f64, f64) {
+    let h = (d[0] * d[0] + d[1] * d[1]).sqrt();
+    if h < 1e-9 {
+        // dall'alto o dal basso: si tiene il nord in su
+        return ((-90f64).to_radians(), if d[2] > 0.0 { 1.55 } else { -1.55 });
+    }
+    (d[1].atan2(d[0]), d[2].atan2(h).clamp(-1.55, 1.55))
+}
+
+/// Disegna il cubo delle viste in alto a destra; restituisce cosa c'è sotto `hover`.
+pub fn viewcube(p: &Painter, rect: Rect, o: &Orbit, hover: Option<Pos2>) -> Option<CubeHit> {
+    let c = rect.right_top() + egui::vec2(-72.0, 78.0);
+    let s = 30.0;
+    let (r, u, f) = o.basis();
+    let to = |q: V3| c + egui::vec2((dot(q, r) * s) as f32, -(dot(q, u) * s) as f32);
+    let inside = |poly: &[Pos2], h: Pos2| {
+        let mut ins = false;
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.y > h.y) != (b.y > h.y) && h.x < a.x + (h.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+                ins = !ins;
+            }
+        }
+        ins
+    };
+    let mut hit = None;
+    // bussola attorno alla base del cubo
+    let ring: Vec<Pos2> = (0..=48).map(|i| {
+        let a = i as f64 / 48.0 * std::f64::consts::TAU;
+        to([1.7 * a.cos(), 1.7 * a.sin(), -1.0])
+    }).collect();
+    p.add(Shape::line(ring, Stroke::new(1.5_f32, Color32::from_gray(140))));
+    for (d, l) in [([0.0, 2.05, -1.0], "N"), ([0.0, -2.05, -1.0], "S"), ([2.05, 0.0, -1.0], "E"), ([-2.05, 0.0, -1.0], "O")] {
+        p.text(to(d), egui::Align2::CENTER_CENTER, l, FontId::proportional(11.0), Color32::from_gray(210));
+    }
+    // facce visibili (quelle rivolte all'osservatore), dalla più lontana
+    let mut faces: Vec<(f64, usize)> = FACES.iter().enumerate().map(|(i, (n, _))| (dot(*n, f), i)).filter(|(d, _)| *d < -1e-6).collect();
+    faces.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (d, i) in faces {
+        let (n, label) = FACES[i];
+        // due assi del piano della faccia
+        let a1 = if n[2].abs() > 0.5 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+        let a2 = cross(n, a1);
+        let corner = |x: f64, y: f64| to(add(n, add(mul(a1, x), mul(a2, y))));
+        let poly = vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+        let over = hover.is_some_and(|h| inside(&poly, h));
+        if over {
+            hit = Some(CubeHit::View(view_from(n).0, view_from(n).1));
+        }
+        let shade = (150.0 + 90.0 * (-d)) as u8;
+        let fill = if over { Color32::from_rgb(120, 170, 230) } else { Color32::from_gray(shade) };
+        p.add(Shape::convex_polygon(poly.clone(), fill, Stroke::new(1.0_f32, Color32::from_gray(90))));
+        // la scritta si stringe con la faccia vista di scorcio
+        let lc = corner(0.0, 0.0);
+        let w = poly.iter().map(|q| q.x).fold(f32::MIN, f32::max) - poly.iter().map(|q| q.x).fold(f32::MAX, f32::min);
+        let size = (w * 0.85 / (label.len() as f32 * 0.62)).min(9.0);
+        if size >= 5.0 && -d > 0.3 {
+            p.text(lc, egui::Align2::CENTER_CENTER, label, FontId::proportional(size), Color32::from_gray(40));
+        }
+    }
+    // angoli: le viste isometriche
+    for x in [-1.0, 1.0] {
+        for y in [-1.0, 1.0] {
+            for z in [-1.0, 1.0] {
+                let v = [x, y, z];
+                if dot(v, f) > -0.2 {
+                    continue;
+                }
+                let q = to(v);
+                let rc = Rect::from_center_size(q, egui::vec2(9.0, 9.0));
+                if hover.is_some_and(|h| rc.contains(h)) {
+                    p.rect_filled(rc, 2.0, Color32::from_rgb(120, 170, 230));
+                    let (yaw, pitch) = view_from(norm(v));
+                    hit = Some(CubeHit::View(yaw, pitch));
+                }
+            }
+        }
+    }
+    // casa: vista iniziale
+    let home = c + egui::vec2(-(s as f32) * 1.6, -(s as f32) * 1.6);
+    let hr = Rect::from_center_size(home, egui::vec2(16.0, 16.0));
+    let hov = hover.is_some_and(|h| hr.contains(h));
+    let hc = if hov { Color32::from_rgb(120, 170, 230) } else { Color32::from_gray(200) };
+    let pt = |x: f32, y: f32| home + egui::vec2(x, y);
+    p.add(Shape::line(vec![pt(-7.0, 0.0), pt(0.0, -7.0), pt(7.0, 0.0)], Stroke::new(1.5_f32, hc)));
+    p.add(Shape::line(vec![pt(-5.0, -1.0), pt(-5.0, 6.0), pt(5.0, 6.0), pt(5.0, -1.0)], Stroke::new(1.5_f32, hc)));
+    if hov {
+        hit = Some(CubeHit::Home);
+    }
+    hit
 }
 
 #[cfg(test)]

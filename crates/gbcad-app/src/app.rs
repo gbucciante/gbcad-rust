@@ -68,6 +68,8 @@ pub struct App {
     /// barre degli strumenti e area di lavoro (multifunzione o classica)
     bars: crate::toolbars::Toolbars,
     show_qat: bool,
+    /// Libreria dei motivi di tratteggio (MOTIVI): aperta e filtro per nome.
+    show_patterns: Option<String>,
     qat_new: String,
     /// finestra degli alias personali: copia in modifica, alias e comando nuovi, messaggio
     alias_edit: Option<(Vec<(String, String)>, String, String, String)>,
@@ -126,6 +128,7 @@ impl App {
         v.widgets.hovered.weak_bg_fill = crate::ribbon::HOVER;
         v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
         cc.egui_ctx.set_visuals(v);
+        crate::settings::load_saved_patterns();
         let mut app = App {
             eng: Engine::new(),
             views: HashMap::new(),
@@ -167,6 +170,7 @@ impl App {
             qat: crate::settings::load_qat(),
             bars: crate::toolbars::Toolbars::load(),
             show_qat: false,
+            show_patterns: None,
             qat_new: String::new(),
             alias_edit: None,
             mspace: None,
@@ -652,6 +656,7 @@ impl App {
                 "cleanscreen" => self.clean = !self.clean,
                 "aliasedit" => self.alias_edit = Some((self.eng.st.user_aliases.clone(), String::new(), String::new(), String::new())),
                 "qatcust" => self.show_qat = true,
+                "hatchpatterns" => self.show_patterns = Some(String::new()),
                 "ws_ribbon" => self.bars.set_workspace(crate::toolbars::Workspace::Ribbon, &mut self.eng),
                 "ws_classic" => self.bars.set_workspace(crate::toolbars::Workspace::Classic, &mut self.eng),
                 "toolbar" => self.bars.open_editor(0),
@@ -1795,6 +1800,28 @@ impl App {
                         self.clean = !self.clean;
                     }
                     ui.separator();
+                    // isolamento degli oggetti: la lampadina della barra di stato di AutoCAD
+                    let nh = self.eng.st.doc.hidden.len();
+                    let bulb = egui::RichText::new("💡").color(if nh > 0 { Color32::from_rgb(230, 90, 60) } else { Color32::from_rgb(220, 200, 90) });
+                    let mut go: Option<&str> = None;
+                    ui.menu_button(bulb, |ui| {
+                        if ui.button("Isola oggetti").clicked() {
+                            go = Some("ISOLAOGGETTI");
+                            ui.close_menu();
+                        }
+                        if ui.button("Nascondi oggetti").clicked() {
+                            go = Some("NASCONDIOGGETTI");
+                            ui.close_menu();
+                        }
+                        if ui.add_enabled(nh > 0, egui::Button::new("Termina isolamento oggetti")).clicked() {
+                            go = Some("MOSTRAOGGETTI");
+                            ui.close_menu();
+                        }
+                    }).response.on_hover_text(if nh > 0 { format!("Isolamento oggetti: {nh} nascosti") } else { "Isolamento oggetti".to_string() });
+                    if let Some(c) = go {
+                        self.run(c);
+                    }
+                    ui.separator();
                     ui.label(if self.eng.st.doc.space == Space::Model { "MODELLO" } else { "CARTA" });
                     ui.separator();
                     ui.label(format!("{} oggetti", self.eng.st.doc.ents().len()));
@@ -1826,6 +1853,65 @@ impl App {
     }
 
     /// Personalizza la barra di accesso rapido (il menu a tendina "▾" di AutoCAD).
+    /// La tavolozza dei motivi di tratteggio con le anteprime, come quella di AutoCAD; si possono
+    /// caricare altri motivi da una cartella di file .pat (le cartelle si ricordano).
+    fn patterns_window(&mut self, ctx: &egui::Context) {
+        let Some(mut filter) = self.show_patterns.take() else { return };
+        let mut open = true;
+        let mut pick: Option<String> = None;
+        let mut load: Option<std::path::PathBuf> = None;
+        let cur = self.eng.st.vars.hatch_pattern.clone();
+        egui::Window::new("Motivi di tratteggio").open(&mut open).default_size(egui::vec2(560.0, 460.0)).default_pos(egui::pos2(300.0, 120.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Cerca:");
+                ui.text_edit_singleline(&mut filter);
+                if ui.button("Carica cartella .pat…").clicked() {
+                    load = rfd::FileDialog::new().set_title("Cartella con i file .pat").pick_folder();
+                }
+                if ui.button("Carica file .pat…").clicked() {
+                    load = rfd::FileDialog::new().add_filter("Motivi di tratteggio", &["pat", "PAT"]).pick_file();
+                }
+            });
+            ui.label(egui::RichText::new(format!("Motivo corrente: {cur} — clic su un'anteprima per sceglierlo")).weak());
+            ui.separator();
+            let f = filter.to_ascii_uppercase();
+            let pats: Vec<(String, String, String)> = gbcad_core::hatch::all_patterns().into_iter().filter(|p| f.is_empty() || p.0.contains(&f) || p.1.to_ascii_uppercase().contains(&f)).collect();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (name, desc, def) in &pats {
+                        let size = egui::vec2(96.0, 112.0);
+                        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+                        let p = ui.painter_at(rect);
+                        let sq = Rect::from_min_size(rect.min + egui::vec2(8.0, 4.0), egui::vec2(80.0, 80.0));
+                        let sel = name.eq_ignore_ascii_case(&cur);
+                        p.rect_filled(sq, 2.0, Color32::from_rgb(33, 40, 48));
+                        draw_pattern_preview(&p, sq, name, def);
+                        let border = if sel { Color32::from_rgb(90, 160, 255) } else if resp.hovered() { Color32::from_gray(170) } else { Color32::from_gray(80) };
+                        p.rect_stroke(sq, 2.0, Stroke::new(if sel { 2.0_f32 } else { 1.0_f32 }, border));
+                        p.text(egui::pos2(rect.center().x, sq.max.y + 12.0), egui::Align2::CENTER_CENTER, name, FontId::proportional(11.0), Color32::from_gray(220));
+                        if resp.on_hover_text(desc).clicked() {
+                            pick = Some(name.clone());
+                        }
+                    }
+                });
+            });
+        });
+        if let Some(path) = load {
+            let names = gbcad_core::hatch::load_pat_path(&path);
+            self.eng.st.msg(format!("{} motivi caricati da {}.", names.len(), path.display()));
+            if !names.is_empty() {
+                crate::settings::remember_pat_path(&path);
+            }
+        }
+        if let Some(n) = pick {
+            self.eng.st.msg(format!("Motivo di tratteggio corrente: {n}."));
+            self.eng.st.vars.hatch_pattern = n;
+        }
+        if open {
+            self.show_patterns = Some(filter);
+        }
+    }
+
     fn qat_window(&mut self, ctx: &egui::Context) {
         if !self.show_qat {
             return;
@@ -2155,6 +2241,21 @@ impl App {
                         o = crate::view3d::Orbit { shaded: o.shaded, persp: o.persp, zscale: o.zscale, ..crate::view3d::Orbit::fit(&self.eng.st.doc) };
                     }
                     crate::view3d::draw(&painter, rect, &self.eng.st.doc, &o);
+                    // cubo delle viste: un clic su una faccia o su un angolo cambia la vista
+                    let hov = ctx.input(|i| i.pointer.hover_pos());
+                    match crate::view3d::viewcube(&painter, rect, &o, hov) {
+                        Some(crate::view3d::CubeHit::View(yaw, pitch)) if resp.clicked() => {
+                            o.yaw = yaw;
+                            o.pitch = pitch;
+                            ctx.request_repaint();
+                        }
+                        Some(crate::view3d::CubeHit::Home) if resp.clicked() => {
+                            o = crate::view3d::Orbit { shaded: o.shaded, persp: o.persp, zscale: o.zscale, ..crate::view3d::Orbit::fit(&self.eng.st.doc) };
+                            ctx.request_repaint();
+                        }
+                        Some(_) => ctx.request_repaint(),
+                        None => {}
+                    }
                     if resp.dragged() || scroll != 0.0 {
                         ctx.request_repaint();
                     }
@@ -2692,6 +2793,7 @@ impl eframe::App for App {
             }
         }
         self.qat_window(ctx);
+        self.patterns_window(ctx);
         self.alias_window(ctx);
         self.bars.editor_window(ctx, &mut self.eng);
         panels::dimstyle_window(ctx, &mut self.show_dimstyle, &mut self.ds_sel, &mut self.eng);
@@ -2795,5 +2897,25 @@ fn near_in<'a>(dc: &crate::display::Cache, doc: &'a Document, lwt: bool, model: 
         std::borrow::Cow::Owned(dc.near(doc.ents(), &BBox::from_pts(q, q), tol))
     } else {
         std::borrow::Cow::Borrowed(doc.ents())
+    }
+}
+
+/// Anteprima di un motivo di tratteggio nel quadrato `sq` (in pixel, scala fissa come nella tavolozza).
+fn draw_pattern_preview(p: &egui::Painter, sq: Rect, name: &str, def: &str) {
+    let col = Color32::from_gray(225);
+    if name.eq_ignore_ascii_case("SOLID") {
+        p.rect_filled(sq.shrink(6.0), 0.0, col);
+        return;
+    }
+    let poly = vec![vec![P2::new(sq.min.x as f64, sq.min.y as f64), P2::new(sq.max.x as f64, sq.min.y as f64), P2::new(sq.max.x as f64, sq.max.y as f64), P2::new(sq.min.x as f64, sq.max.y as f64)]];
+    // la scala si adatta perché il motivo si veda: circa 6 ripetizioni nel quadrato
+    let base = gbcad_core::hatch::parse_pat(def, 1.0, 0.0);
+    let period = base.iter().map(|l| l.offset.len().max(l.dashes.iter().map(|d| d.abs()).sum::<f64>())).fold(0.0, f64::max).max(0.5);
+    let k = (80.0 / 6.0 / period).clamp(0.2, 8.0);
+    let lines = gbcad_core::hatch::transform_lines(&gbcad_core::hatch::parse_pat(def, k, 0.0), &Affine::translate(P2::new(sq.min.x as f64, sq.min.y as f64)));
+    if let Some(segs) = gbcad_core::hatch::hatch_segments(&poly, &lines, 0.8, 4000) {
+        for (a, b) in segs {
+            p.line_segment([egui::pos2(a.x as f32, a.y as f32), egui::pos2(b.x as f32, b.y as f32)], Stroke::new(1.0_f32, col));
+        }
     }
 }

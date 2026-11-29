@@ -29,18 +29,91 @@ pub const PATTERNS: &[(&str, &str, &str)] = &[
     ("AR-CONC", "Calcestruzzo (semplificato)", "50, 0,0, 4.12267,-10.0658, 3.81,-41.9\n355, 0,0, -7.11058,10.1527, 3.048,-33.526\n100.4514, 3.0362,-0.2657, 10.3374,6.6627, 3.2411,-35.6526\n46.1842, 0,5.08, 6.18289,-15.0923, 5.715,-62.865\n96.6356, 4.4054,4.0627, 15.5061,9.9940, 4.8617,-53.4789"),
 ];
 
-pub fn pattern_names() -> Vec<&'static str> {
-    PATTERNS.iter().map(|p| p.0).collect()
+/// Motivi caricati da file .pat (nome, descrizione, righe), oltre a quelli predefiniti.
+static USER_PATTERNS: std::sync::RwLock<Vec<(String, String, String)>> = std::sync::RwLock::new(Vec::new());
+
+/// Tutti i motivi: prima quelli predefiniti, poi quelli caricati da file.
+pub fn all_patterns() -> Vec<(String, String, String)> {
+    let mut v: Vec<(String, String, String)> = PATTERNS.iter().map(|p| (p.0.to_string(), p.1.to_string(), p.2.to_string())).collect();
+    if let Ok(u) = USER_PATTERNS.read() {
+        v.extend(u.iter().filter(|(n, _, _)| !PATTERNS.iter().any(|p| p.0.eq_ignore_ascii_case(n))).cloned());
+    }
+    v
 }
 
-pub fn pattern_description(name: &str) -> Option<&'static str> {
-    PATTERNS.iter().find(|p| p.0.eq_ignore_ascii_case(name)).map(|p| p.1)
+pub fn pattern_names() -> Vec<String> {
+    all_patterns().into_iter().map(|p| p.0).collect()
+}
+
+pub fn pattern_description(name: &str) -> Option<String> {
+    all_patterns().into_iter().find(|p| p.0.eq_ignore_ascii_case(name)).map(|p| p.1)
+}
+
+fn pattern_def(name: &str) -> Option<String> {
+    if let Some(p) = PATTERNS.iter().find(|p| p.0.eq_ignore_ascii_case(name)) {
+        return Some(p.2.to_string());
+    }
+    USER_PATTERNS.read().ok()?.iter().find(|p| p.0.eq_ignore_ascii_case(name)).map(|p| p.2.clone())
+}
+
+/// Legge un file .pat (come acad.pat / acadiso.pat: «*NOME, descrizione» e le righe sotto, «;» commenti)
+/// e aggiunge i suoi motivi alla libreria. Restituisce i nomi letti; un motivo già caricato si sostituisce.
+pub fn load_pat_file(text: &str) -> Vec<String> {
+    let mut found: Vec<(String, String, String)> = vec![];
+    for raw in text.lines() {
+        let l = raw.trim();
+        if l.is_empty() || l.starts_with(';') {
+            continue;
+        }
+        if let Some(h) = l.strip_prefix('*') {
+            let (n, d) = h.split_once(',').unwrap_or((h, ""));
+            let n = n.trim().to_ascii_uppercase();
+            if !n.is_empty() {
+                found.push((n, d.trim().to_string(), String::new()));
+            }
+            continue;
+        }
+        if let Some(cur) = found.last_mut() {
+            let def = l.split(';').next().unwrap_or("").trim();
+            if def.split(',').filter(|t| t.trim().parse::<f64>().is_ok()).count() >= 5 {
+                cur.2.push_str(def);
+                cur.2.push('\n');
+            }
+        }
+    }
+    let found: Vec<_> = found.into_iter().filter(|p| !p.2.is_empty()).collect();
+    let names = found.iter().map(|p| p.0.clone()).collect();
+    if let Ok(mut u) = USER_PATTERNS.write() {
+        for p in found {
+            u.retain(|q| !q.0.eq_ignore_ascii_case(&p.0));
+            u.push(p);
+        }
+    }
+    names
+}
+
+/// Carica tutti i file .pat di una cartella (o un file solo); restituisce i motivi letti.
+pub fn load_pat_path(path: &std::path::Path) -> Vec<String> {
+    let files: Vec<std::path::PathBuf> = if path.is_dir() {
+        let mut v: Vec<_> = std::fs::read_dir(path).map(|r| r.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pat"))).collect()).unwrap_or_default();
+        v.sort();
+        v
+    } else {
+        vec![path.to_path_buf()]
+    };
+    let mut names = vec![];
+    for f in files {
+        if let Ok(b) = std::fs::read(&f) {
+            names.extend(load_pat_file(&String::from_utf8_lossy(&b)));
+        }
+    }
+    names
 }
 
 /// Le righe del motivo `name` con scala e angolo (radianti) applicati. `None` se il motivo non c'è.
 pub fn pattern_lines(name: &str, scale: f64, angle: f64) -> Option<Vec<PatLine>> {
-    let def = PATTERNS.iter().find(|p| p.0.eq_ignore_ascii_case(name))?.2;
-    Some(parse_pat(def, scale, angle))
+    let def = pattern_def(name)?;
+    Some(parse_pat(&def, scale, angle))
 }
 
 /// Legge righe in formato .pat ("angolo, x, y, dx, dy, trattini...").

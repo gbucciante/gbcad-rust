@@ -20,6 +20,8 @@ pub mod modify;
 pub mod pattern;
 pub mod snap;
 pub mod solid;
+pub mod solidops;
+pub mod export3d;
 pub mod tess;
 
 pub use color::Color;

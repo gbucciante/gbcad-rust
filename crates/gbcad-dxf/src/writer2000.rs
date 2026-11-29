@@ -1511,9 +1511,14 @@ fn write_spline(b: &mut W, pr: &Props, owner: &str, paper: bool, degree: u32, ct
         let k = if knots.len() == ctrl.len() + d as usize + 1 { knots.to_vec() } else { clamped_knots(ctrl.len(), d) };
         (d, ctrl.to_vec(), k)
     } else if fit.len() >= 2 {
-        // solo punti di passaggio: la stessa curva che si vede (Catmull-Rom) in tratti di Bézier cubici
-        let (c, k) = catmull_to_bezier(fit, closed);
-        (3, c, k)
+        // solo punti di passaggio: la stessa curva che si vede (interpolazione cubica come AutoCAD)
+        let (c, k) = gbcad_core::tess::spline_fit_ctrl(fit, closed);
+        if c.len() < 4 {
+            let (c, k) = catmull_to_bezier(fit, closed);
+            (3, c, k)
+        } else {
+            (3, c, k)
+        }
     } else {
         return;
     };
