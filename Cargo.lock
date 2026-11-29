@@ -1263,6 +1263,7 @@ dependencies = [
  "eframe",
  "gbcad-cmd",
  "gbcad-core",
+ "gbcad-dwg",
  "gbcad-dxf",
  "gbcad-plot",
  "image",
@@ -1284,6 +1285,15 @@ version = "0.1.0"
 dependencies = [
  "geo",
  "spade",
+]
+
+[[package]]
+name = "gbcad-dwg"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "gbcad-core",
+ "gbcad-dxf",
 ]
 
 [[package]]

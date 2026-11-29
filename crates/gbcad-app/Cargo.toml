@@ -14,6 +14,7 @@ gbcad-core.workspace = true
 gbcad-dxf.workspace = true
 gbcad-cmd.workspace = true
 gbcad-plot.workspace = true
+gbcad-dwg.workspace = true
 eframe = "0.29"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }

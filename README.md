@@ -15,25 +15,48 @@ Disegno di prova costruito solo con la riga di comando:
 
     cargo run -p gbcad-app --example demo -- demo.dxf
 
-Prove (98 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
+Prove (134 controlli: geometria, DXF, stampa, LISP, terreno, vincoli, blocchi, comandi digitati come da una persona):
 
     cargo test --workspace
 
 Su Linux servono le librerie grafiche di sistema (`libxkbcommon-x11`, `libGL`/`libEGL`,
 più un portale XDG o GTK per le finestre Apri/Salva). Su Windows e macOS non serve nulla.
 
-## Programmi esterni (facoltativi)
+## DWG con LibreDWG integrata
 
-Due funzioni usano programmi a parte, avviati come processi separati: così le loro licenze GPL
-non si estendono a GB-CAD.
+GB-CAD apre e salva i DWG da solo: [LibreDWG](https://www.gnu.org/software/libredwg/) è collegata
+dentro il programma (crate `gbcad-dwg`). La conversione gira in un processo figlio dello stesso
+`gbcad`, così un DWG danneggiato che fa cadere LibreDWG non chiude il disegno aperto.
+
+- **Aprire**: tutte le versioni che LibreDWG legge (R13…2018). Se non ci riesce e c'è ODA File Converter,
+  si riprova con quello.
+- **Salvare**: in DWG AutoCAD 2000 con LibreDWG, che scrive bene solo fino a quella versione. Per
+  2004, 2007, 2010, 2013 o 2018 serve **ODA File Converter** (facoltativo, gratuito): si sceglie la versione
+  in *File > Formato di salvataggio DWG*. GB-CAD lo trova nei percorsi d'installazione abituali o con
+  `GBCAD_ODA`.
+
+Per compilare con LibreDWG:
+
+    scripts/libredwg.sh          # scarica e compila LibreDWG 0.13.3 in target/libredwg-build
+    cargo build --release        # build.rs la trova e la collega
+
+Si può indicare un'altra installazione con `LIBREDWG_DIR` (cartella con `lib/libredwg.a`) e
+`LIBREDWG_SRC` (sorgenti già configurati, per gli header interni). Se LibreDWG non c'è, GB-CAD si
+compila lo stesso con un avviso. Per i DWG usa allora ODA File Converter o gli strumenti `dwg2dxf` e `dxf2dwg`
+in `libredwg/bin` accanto al programma (o in `GBCAD_LIBREDWG`). `GBCAD_NO_LIBREDWG=1` forza questa
+versione senza LibreDWG.
+
+Su Windows si compila con la toolchain GNU di Rust (`x86_64-pc-windows-gnu`) e MSYS2 (pacchetti
+`mingw-w64-x86_64-gcc` e `make`): `scripts/libredwg.sh` va lanciato dalla shell MINGW64, poi
+`cargo build --release --target x86_64-pc-windows-gnu`.
+
+## Programmi esterni (facoltativi)
 
 | funzione | programmi | dove li cerca |
 |---|---|---|
-| aprire e salvare **DWG** | `dwg2dxf`, `dxf2dwg` di LibreDWG (oppure ODA File Converter) | `GBCAD_LIBREDWG`, poi `libredwg/bin` accanto a `gbcad`, poi il PATH |
 | **INSERISCIPDF** (PDF sottoposto) | `pdfinfo`, `pdftoppm` di Poppler | `GBCAD_POPPLER`, poi `poppler/bin` (o `poppler/Library/bin`) accanto a `gbcad`, poi il PATH |
+| DWG nelle versioni dopo la 2000 | ODA File Converter | `GBCAD_ODA`, poi i percorsi d'installazione abituali |
 
-- LibreDWG: `scripts/libredwg.sh` li compila in `dist/libredwg`; su Windows si usa il pacchetto win64
-  delle release di LibreDWG, copiando `dwg2dxf.exe`, `dxf2dwg.exe` e le DLL in `libredwg\bin`.
 - Poppler: su Linux è il pacchetto `poppler-utils`, su macOS `brew install poppler`; su Windows si
   scompatta lo zip delle release di *poppler-windows* in una cartella `poppler` accanto a `gbcad.exe`
   (dentro ci sarà `Library\bin\pdftoppm.exe`).
@@ -45,7 +68,11 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 
 - `gbcad.pgp`: alias personali (ALIASEDIT), nello stesso formato di `acad.pgp` (`PP, *PLINE`);
 - `barra-rapida.txt`: i comandi della barra di accesso rapido (menu ▾ accanto alle icone, o CUI);
-- `barre.txt`: area di lavoro corrente e barre degli strumenti (quali, dove, con quali comandi).
+- `barre.txt`: area di lavoro corrente e barre degli strumenti (quali, dove, con quali comandi);
+- `motivi/` e `cartelle-motivi.txt`: motivi di tratteggio .pat caricati all'avvio (MOTIVI, CARICAMOTIVI);
+- `dizionari/`, `dizionari.txt` e `dizionario-utente.txt`: dizionari per ORTOGRAFIA (Hunspell `.dic`
+  con il suo `.aff`, oppure elenchi di parole) e parole aggiunte dall'utente;
+- `formato-dwg.txt`: la versione DWG scelta per il salvataggio.
 
 `GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
@@ -126,5 +153,20 @@ salvano come IMAGE con IMAGEDEF (le apre AutoCAD), i vincoli nei dati estesi. I 
 ![Editor di blocchi](docs/schermata-editor-blocchi.png)
 ![Vincoli](docs/schermata-vincoli.png)
 
+Funzioni prese da G-BIM, con i nomi di AutoCAD: LOFT, SWEEP, SVUOTA, PREMITIRA, SERIE3D, SPOSTA3D,
+SEZIONEPOLILINEA, il cubo delle viste in 3DORBITA, NASCONDI/ISOLA/MOSTRAOGGETTI, EDITSPLINE (punti di
+adattamento ↔ vertici di controllo), MOTIVI con le anteprime dei .pat, ESPORTA3D (glTF, OBJ, 3MF, STEP),
+ORTOGRAFIA, ATTEXT, BREAKLINE e MLEADEREDIT.
+
+![Cubo delle viste](docs/schermata-cubo-viste.png)
+![Controllo ortografia](docs/schermata-ortografia.png)
+
 Il piano completo del porting, la mappa delle funzioni e cosa integrare dalle librerie
 Rust esistenti sono in [docs/PIANO.md](docs/PIANO.md).
+
+## Licenza
+
+GB-CAD è software libero, distribuito con la **GNU General Public License versione 3 o successiva**
+(file [LICENSE](LICENSE)). La licenza è GPL perché il programma collega LibreDWG, che è GPL-3.
+Chi distribuisce `gbcad` deve renderne disponibili i sorgenti alle stesse condizioni.
+ODA File Converter e Poppler restano programmi separati, ognuno con la sua licenza.

@@ -68,6 +68,18 @@ pub fn load_saved_patterns() -> usize {
     n
 }
 
+/// Versione DWG scelta per il salvataggio (formato-dwg.txt).
+pub fn load_dwg_version() -> crate::dwg::DwgVer {
+    config_dir().and_then(|d| std::fs::read_to_string(d.join("formato-dwg.txt")).ok()).and_then(|s| crate::dwg::DwgVer::from_year(&s)).unwrap_or_default()
+}
+
+pub fn save_dwg_version(v: crate::dwg::DwgVer) {
+    if let Some(d) = config_dir() {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = std::fs::write(d.join("formato-dwg.txt"), v.year());
+    }
+}
+
 /// Il dizionario personale (le parole aggiunte con «Aggiungi al dizionario»).
 pub fn init_spell() {
     if let Some(dir) = config_dir() {

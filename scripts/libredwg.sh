@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Compila gli strumenti dwg2dxf e dxf2dwg di LibreDWG (GPL-3) e li mette in dist/libredwg/,
-# da copiare accanto all'eseguibile gbcad: GB-CAD li trova da solo e li avvia come programmi
-# separati, quindi la licenza GPL resta a quegli strumenti e non si estende a GB-CAD.
+# Compila LibreDWG (GPL-3) come libreria statica in target/libredwg-build: la collega dentro
+# GB-CAD il build.rs del crate gbcad-dwg (per questo GB-CAD è GPL-3). Mette anche gli strumenti
+# dwg2dxf e dxf2dwg in dist/libredwg, utili solo alle versioni di GB-CAD compilate senza LibreDWG.
 #
 #   scripts/libredwg.sh            # versione predefinita
 #   LIBREDWG_VER=0.13.3 scripts/libredwg.sh
 #
-# Su Windows: usare MSYS2 (pacchetti mingw-w64 gcc, make) con lo stesso script, oppure lo zip
-# win64 pubblicato fra le release di LibreDWG, copiando dwg2dxf.exe, dxf2dwg.exe e le DLL in
-# libredwg\bin accanto a gbcad.exe.
+# Su Windows: lanciarlo dalla shell MINGW64 di MSYS2 (pacchetti mingw-w64-x86_64-gcc, make) e
+# compilare GB-CAD con la toolchain Rust x86_64-pc-windows-gnu.
 set -euo pipefail
 VER="${LIBREDWG_VER:-0.13.3}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -32,7 +31,7 @@ strip "$DEST/bin/"* 2>/dev/null || true
 cp COPYING "$DEST/COPYING"
 cat > "$DEST/LEGGIMI.txt" <<TXT
 Strumenti LibreDWG $VER (https://www.gnu.org/software/libredwg/), licenza GPL-3 (vedi COPYING).
-GB-CAD li usa come programmi esterni per aprire e salvare i file DWG.
+Servono solo alle versioni di GB-CAD compilate senza LibreDWG integrata.
 Sorgenti: https://github.com/LibreDWG/libredwg/releases/tag/$VER
 TXT
-echo "Pronto: $DEST (copiare la cartella libredwg accanto a gbcad)"
+echo "Pronto: libreria in $WORK/inst/lib (cargo build la collega), strumenti in $DEST"

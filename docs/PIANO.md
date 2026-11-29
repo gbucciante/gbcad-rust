@@ -123,7 +123,7 @@ parametrico in casa, truck come nucleo intercambiabile, Fornjot chiuso, SolidCra
 | **egui / eframe** | già usato. Si passa al backend **wgpu** quando servono disegni da decine di migliaia di oggetti (oggi: OpenGL via glow, più portabile) | fase 2–3 |
 | **lyon** (tassellazione) | per tratteggi pieni, polilinee con spessore e testi a contorno | fase 2 |
 | **dxf** (crate) | utile per la *scrittura* DXF 2000+ con handle e OBJECTS, che è la parte più lunga; la *lettura* resta la nostra, già tarata sui file reali di GB-CAD | fase 2, da provare su file AutoCAD reali |
-| **DWG** | **fatto come processo esterno**: ODA File Converter (variabile `GBCAD_ODA` o percorso standard) oppure `dwg2dxf`/`dxf2dwg` di LibreDWG allegati (`scripts/libredwg.sh`), così il programma non diventa GPL | LibreDWG provato |
+| **DWG** | **fatto con LibreDWG collegata** (crate `gbcad-dwg`, GB-CAD è GPL-3): apre tutte le versioni lette da LibreDWG e salva in DWG 2000; per 2004…2018 ODA File Converter facoltativo (`GBCAD_ODA`) | LibreDWG provato |
 | **booleane 2D** (`geo`, che usa `i_overlay`) | **integrato**: UNIONE/SOTTRAI/INTERSEZIONE fra regioni | fatto |
 | **ezpz** (risolutore di vincoli di Zoo) | non usato: per i vincoli geometrici è bastato un risolutore iterativo nostro; resta il candidato per i vincoli dimensionali | dopo |
 | **spade** | **integrato**: triangolazione delle superfici TIN | fatto |

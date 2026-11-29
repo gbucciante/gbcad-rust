@@ -1361,7 +1361,6 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
                     b.pt(13, *p1);
                     b.pt(14, *q2);
                     b.pt(15, *v);
-                    b.pt(16, P2::ZERO);
                 }
                 DimKind::Diameter => {
                     b.p(100, "AcDbDiametricDimension");

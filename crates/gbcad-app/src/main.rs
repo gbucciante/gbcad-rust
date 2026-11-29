@@ -15,7 +15,12 @@ mod toolbars;
 mod view3d;
 
 fn main() -> eframe::Result<()> {
-    let file = std::env::args().nth(1);
+    let args: Vec<String> = std::env::args().collect();
+    // conversione DWG in un processo figlio (vedi dwg.rs)
+    if let Some(code) = dwg::child_main(&args) {
+        std::process::exit(code);
+    }
+    let file = args.get(1).cloned();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_min_inner_size([800.0, 500.0]).with_title("GB-CAD"),
         ..Default::default()

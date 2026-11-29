@@ -53,6 +53,7 @@ pub struct App {
     cmd_height: f32,
     tab: crate::ribbon::Tab,
     save_r12: bool,
+    save_dwg: crate::dwg::DwgVer,
     show_dimstyle: bool,
     show_textstyle: bool,
     ds_sel: String,
@@ -160,6 +161,7 @@ impl App {
             cmd_height: 112.0,
             tab: crate::ribbon::Tab::Home,
             save_r12: false,
+            save_dwg: crate::settings::load_dwg_version(),
             show_dimstyle: false,
             show_textstyle: false,
             ds_sel: String::new(),
@@ -459,8 +461,11 @@ impl App {
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let r12 = self.save_r12;
         let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
-        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
-        let fmt = if ext == "dwg" { "DWG" } else if r12 { "DXF R12" } else { "DXF 2000" };
+        // il DWG si scrive dal DXF 2000 anche se per il DXF è scelto R12
+        let s = if ext == "dwg" && r12 { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) } else { s };
+        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path, self.save_dwg).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
+        let dwg_fmt = format!("DWG {}", self.save_dwg.year());
+        let fmt = if ext == "dwg" { dwg_fmt.as_str() } else if r12 { "DXF R12" } else { "DXF 2000" };
         match res {
             Ok(_) => {
                 self.eng.st.msg(format!("Salvato {} ({fmt}).", path.display()));
@@ -473,7 +478,7 @@ impl App {
 
     fn save(&mut self, force_ask: bool) -> bool {
         let target = if force_ask || self.file.is_none() {
-            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter("DWG (LibreDWG)", &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
+            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter(&format!("AutoCAD {} Disegno (*.dwg)", self.save_dwg.year()), &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
         } else {
             self.file.clone()
         };
@@ -929,6 +934,18 @@ impl App {
                     ui.label("Formato di salvataggio DXF:");
                     ui.radio_value(&mut self.save_r12, false, "AutoCAD 2000 (consigliato)");
                     ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
+                    ui.separator();
+                    ui.label("Formato di salvataggio DWG:");
+                    let oda = crate::dwg::oda_available();
+                    let before = self.save_dwg;
+                    for v in crate::dwg::DwgVer::ALL {
+                        let label = if v == crate::dwg::DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };
+                        let ok = v == crate::dwg::DwgVer::R2000 || oda;
+                        ui.add_enabled_ui(ok, |ui| ui.radio_value(&mut self.save_dwg, v, label)).response.on_disabled_hover_text("Serve ODA File Converter installato (o la variabile GBCAD_ODA)");
+                    }
+                    if self.save_dwg != before {
+                        crate::settings::save_dwg_version(self.save_dwg);
+                    }
                     ui.separator();
                     if ui.button("Esci").clicked() {
                         go = Some("quit");

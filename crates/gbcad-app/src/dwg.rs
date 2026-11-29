@@ -1,6 +1,9 @@
-//! DWG tramite un convertitore esterno (processo separato, così la licenza GPL di LibreDWG non si
-//! estende a GB-CAD): ODA File Converter, se installato, altrimenti dwg2dxf/dxf2dwg di LibreDWG.
-//! È lo stesso schema del "PONTEODA" della versione JavaScript.
+//! DWG: LibreDWG è collegata dentro GB-CAD (crate gbcad-dwg, GPL-3) e legge e scrive i DWG da sola.
+//! La conversione gira in un processo figlio dello stesso programma (`gbcad --dwg2dxf …`): se un
+//! DWG danneggiato fa cadere LibreDWG, il disegno aperto resta al sicuro.
+//! ODA File Converter, se installato, resta l'alternativa per salvare nelle versioni DWG più recenti
+//! (LibreDWG scrive bene fino ad AutoCAD 2000) e per i DWG che LibreDWG non riesce a leggere.
+//! Gli strumenti esterni dwg2dxf/dxf2dwg servono solo alle versioni compilate senza LibreDWG.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -91,11 +94,84 @@ fn oda() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// Versione del DWG da scrivere: AutoCAD 2000 con LibreDWG, le altre con ODA File Converter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DwgVer {
+    #[default]
+    R2000,
+    R2004,
+    R2007,
+    R2010,
+    R2013,
+    R2018,
+}
+
+impl DwgVer {
+    pub const ALL: [DwgVer; 6] = [DwgVer::R2000, DwgVer::R2004, DwgVer::R2007, DwgVer::R2010, DwgVer::R2013, DwgVer::R2018];
+    pub fn year(self) -> &'static str {
+        match self {
+            DwgVer::R2000 => "2000",
+            DwgVer::R2004 => "2004",
+            DwgVer::R2007 => "2007",
+            DwgVer::R2010 => "2010",
+            DwgVer::R2013 => "2013",
+            DwgVer::R2018 => "2018",
+        }
+    }
+    pub fn from_year(y: &str) -> Option<DwgVer> {
+        DwgVer::ALL.into_iter().find(|v| v.year() == y.trim())
+    }
+    fn oda(self) -> String {
+        format!("ACAD{}", self.year())
+    }
+}
+
+pub fn oda_available() -> bool {
+    oda().is_some()
+}
+
+/// Con che cosa si leggono i DWG, per il messaggio all'apertura.
 pub fn available() -> Option<String> {
+    if gbcad_dwg::linked() {
+        return Some(format!("LibreDWG {} integrata", gbcad_dwg::version().unwrap_or_default()));
+    }
     if let Some(p) = oda() {
         return Some(format!("ODA File Converter ({})", p.display()));
     }
     which("dwg2dxf").map(|p| format!("LibreDWG ({})", p.display()))
+}
+
+/// Il processo figlio: `gbcad --dwg2dxf IN OUT` o `gbcad --dxf2dwg IN OUT`. Ritorna il codice d'uscita.
+pub fn child_main(args: &[String]) -> Option<i32> {
+    let (op, inp, out) = (args.get(1)?, args.get(2)?, args.get(3)?);
+    let r = match op.as_str() {
+        "--dwg2dxf" => gbcad_dwg::dwg_to_dxf_file(Path::new(inp), Path::new(out), false),
+        "--dxf2dwg" => gbcad_dwg::dxf_to_dwg_file(Path::new(inp), Path::new(out), false),
+        _ => return None,
+    };
+    Some(match r {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    })
+}
+
+/// Converte con LibreDWG integrata in un processo figlio. Nelle prove (dove l'eseguibile è quello
+/// delle prove) si converte direttamente.
+fn linked_convert(op: &str, inp: &Path, out: &Path) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let is_gbcad = exe.file_stem().is_some_and(|s| s == "gbcad");
+    if !is_gbcad {
+        return if op == "--dwg2dxf" { gbcad_dwg::dwg_to_dxf_file(inp, out, true) } else { gbcad_dwg::dxf_to_dwg_file(inp, out, true) };
+    }
+    let o = Command::new(exe).arg(op).arg(inp).arg(out).output().map_err(|e| e.to_string())?;
+    if o.status.success() && out.is_file() {
+        return Ok(());
+    }
+    let msg = String::from_utf8_lossy(&o.stderr).lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("").to_string();
+    Err(if o.status.code().is_none() { "LibreDWG si è interrotta: il file è danneggiato o usa parti non ancora supportate".into() } else if msg.is_empty() { "LibreDWG non è riuscita a convertire il file".into() } else { msg })
 }
 
 fn temp_dir(tag: &str) -> std::io::Result<PathBuf> {
@@ -105,66 +181,87 @@ fn temp_dir(tag: &str) -> std::io::Result<PathBuf> {
     Ok(d)
 }
 
-/// DWG → testo DXF.
-pub fn dwg_to_dxf(dwg: &Path) -> Result<Vec<u8>, String> {
-    if let Some(conv) = oda() {
-        let inp = temp_dir("in").map_err(|e| e.to_string())?;
-        let out = temp_dir("out").map_err(|e| e.to_string())?;
-        std::fs::copy(dwg, inp.join("disegno.dwg")).map_err(|e| e.to_string())?;
-        let st = Command::new(conv).arg(&inp).arg(&out).args(["ACAD2018", "DXF", "0", "1", "*.DWG"]).status().map_err(|e| e.to_string())?;
-        let f = out.join("disegno.dxf");
-        if !st.success() || !f.is_file() {
-            return Err("la conversione con ODA File Converter non è riuscita".into());
-        }
-        return std::fs::read(f).map_err(|e| e.to_string());
+fn oda_convert(conv: &Path, src: &Path, ext_in: &str, ext_out: &str, ver: &str) -> Result<Vec<u8>, String> {
+    let inp = temp_dir("oda-in").map_err(|e| e.to_string())?;
+    let out = temp_dir("oda-out").map_err(|e| e.to_string())?;
+    std::fs::copy(src, inp.join(format!("disegno.{ext_in}"))).map_err(|e| e.to_string())?;
+    let st = Command::new(conv).arg(&inp).arg(&out).args([ver, &ext_out.to_ascii_uppercase(), "0", "1", &format!("*.{}", ext_in.to_ascii_uppercase())]).status().map_err(|e| e.to_string())?;
+    let f = out.join(format!("disegno.{ext_out}"));
+    if !st.success() || !f.is_file() {
+        return Err("la conversione con ODA File Converter non è riuscita".into());
     }
-    if let Some(conv) = which("dwg2dxf") {
-        let out = temp_dir("out").map_err(|e| e.to_string())?.join("disegno.dxf");
-        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(dwg).output().map_err(|e| e.to_string())?;
-        if !out.is_file() {
-            return Err(format!("dwg2dxf non è riuscito: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
-        }
-        return std::fs::read(out).map_err(|e| e.to_string());
-    }
-    Err("per aprire i DWG servono gli strumenti LibreDWG (cartella \"libredwg\" accanto al programma) oppure ODA File Converter (variabile GBCAD_ODA)".into())
+    std::fs::read(f).map_err(|e| e.to_string())
 }
 
-/// Testo DXF → DWG.
-pub fn dxf_to_dwg(dxf: &str, dwg: &Path) -> Result<(), String> {
-    if let Some(conv) = oda() {
-        let inp = temp_dir("in").map_err(|e| e.to_string())?;
-        let out = temp_dir("out").map_err(|e| e.to_string())?;
-        std::fs::write(inp.join("disegno.dxf"), dxf).map_err(|e| e.to_string())?;
-        let st = Command::new(conv).arg(&inp).arg(&out).args(["ACAD2018", "DWG", "0", "1", "*.DXF"]).status().map_err(|e| e.to_string())?;
-        let f = out.join("disegno.dwg");
-        if !st.success() || !f.is_file() {
-            return Err("la conversione con ODA File Converter non è riuscita".into());
+/// DWG → testo DXF: LibreDWG integrata, poi ODA File Converter se c'è, poi gli strumenti esterni.
+pub fn dwg_to_dxf(dwg: &Path) -> Result<Vec<u8>, String> {
+    let tmp = temp_dir("dwg").map_err(|e| e.to_string())?;
+    let inp = tmp.join("disegno.dwg");
+    std::fs::copy(dwg, &inp).map_err(|e| e.to_string())?;
+    let mut errs = vec![];
+    if gbcad_dwg::linked() {
+        let out = tmp.join("disegno.dxf");
+        match linked_convert("--dwg2dxf", &inp, &out) {
+            Ok(()) => return std::fs::read(out).map_err(|e| e.to_string()),
+            Err(e) => errs.push(e),
         }
-        std::fs::copy(f, dwg).map_err(|e| e.to_string())?;
+    }
+    if let Some(conv) = oda() {
+        match oda_convert(&conv, &inp, "dwg", "dxf", "ACAD2018") {
+            Ok(b) => return Ok(b),
+            Err(e) => errs.push(e),
+        }
+    }
+    if let Some(conv) = which("dwg2dxf") {
+        let out = tmp.join("esterno.dxf");
+        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(&inp).output().map_err(|e| e.to_string())?;
+        if out.is_file() {
+            return std::fs::read(out).map_err(|e| e.to_string());
+        }
+        errs.push(format!("dwg2dxf non è riuscito: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
+    }
+    if errs.is_empty() {
+        errs.push("per aprire i DWG serve LibreDWG (integrata o nella cartella \"libredwg\" accanto al programma) oppure ODA File Converter (variabile GBCAD_ODA)".into());
+    }
+    Err(errs.join("; "))
+}
+
+/// Testo DXF → DWG nella versione scelta.
+pub fn dxf_to_dwg(dxf: &str, dwg: &Path, ver: DwgVer) -> Result<(), String> {
+    let tmp = temp_dir("dxf").map_err(|e| e.to_string())?;
+    let inp = tmp.join("disegno.dxf");
+    std::fs::write(&inp, dxf).map_err(|e| e.to_string())?;
+    let out = tmp.join("disegno.dwg");
+    if ver == DwgVer::R2000 && gbcad_dwg::linked() {
+        linked_convert("--dxf2dwg", &inp, &out)?;
+        std::fs::copy(&out, dwg).map_err(|e| e.to_string())?;
         return Ok(());
     }
+    if let Some(conv) = oda() {
+        let b = oda_convert(&conv, &inp, "dxf", "dwg", &ver.oda())?;
+        return std::fs::write(dwg, b).map_err(|e| e.to_string());
+    }
+    if ver != DwgVer::R2000 {
+        return Err(format!("per salvare in DWG {} serve ODA File Converter (variabile GBCAD_ODA); con LibreDWG integrata si salva in DWG 2000", ver.year()));
+    }
     if let Some(conv) = which("dxf2dwg") {
-        let tmp = temp_dir("in").map_err(|e| e.to_string())?.join("disegno.dxf");
-        std::fs::write(&tmp, dxf).map_err(|e| e.to_string())?;
-        let out = tmp.with_extension("dwg");
-        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(&tmp).output().map_err(|e| e.to_string())?;
+        let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(&inp).output().map_err(|e| e.to_string())?;
         if !out.is_file() {
             return Err(format!("dxf2dwg non è riuscito: {}", String::from_utf8_lossy(&o.stderr).lines().last().unwrap_or("")));
         }
         std::fs::copy(&out, dwg).map_err(|e| e.to_string())?;
         return Ok(());
     }
-    Err("per salvare in DWG serve ODA File Converter oppure dxf2dwg di LibreDWG".into())
+    Err("per salvare in DWG serve LibreDWG integrata, ODA File Converter oppure dxf2dwg di LibreDWG".into())
 }
 
 #[cfg(test)]
 mod tests {
-    /// DXF → DWG → DXF con gli strumenti LibreDWG, poi lettura con il nostro lettore.
-    /// Si esegue solo se GBCAD_LIBREDWG indica una cartella con dwg2dxf e dxf2dwg.
+    /// DXF → DWG → DXF con LibreDWG integrata (o gli strumenti esterni), poi lettura con il nostro lettore.
     #[test]
     fn andata_e_ritorno_dwg() {
-        if std::env::var_os("GBCAD_LIBREDWG").is_none() {
-            eprintln!("GBCAD_LIBREDWG non impostata: prova saltata");
+        if !gbcad_dwg::linked() && std::env::var_os("GBCAD_LIBREDWG").is_none() {
+            eprintln!("LibreDWG non disponibile: prova saltata");
             return;
         }
         let mut doc = gbcad_core::Document::new();
@@ -174,7 +271,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gbcad-dwgtest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dwg = dir.join("prova.dwg");
-        super::dxf_to_dwg(&dxf, &dwg).unwrap();
+        super::dxf_to_dwg(&dxf, &dwg, super::DwgVer::R2000).unwrap();
         assert!(std::fs::metadata(&dwg).unwrap().len() > 1000);
         let back = super::dwg_to_dxf(&dwg).unwrap();
         let (d2, _) = gbcad_dxf::read_dxf_bytes(&back).unwrap();
