@@ -170,16 +170,6 @@ fn lisp_unbalanced(s: &str) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, file: Option<String>) -> Self {
-        // tema scuro con i grigi-blu dell'interfaccia di AutoCAD
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = Color32::from_rgb(44, 51, 63);
-        v.window_fill = Color32::from_rgb(52, 60, 73);
-        v.extreme_bg_color = Color32::from_rgb(33, 40, 48);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(62, 72, 88);
-        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 72, 88);
-        v.widgets.hovered.weak_bg_fill = crate::ribbon::HOVER;
-        v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
-        cc.egui_ctx.set_visuals(v);
         crate::settings::load_saved_patterns();
         crate::settings::init_spell();
         let mut app = App {
@@ -270,6 +260,9 @@ impl App {
     /// Mette in opera le opzioni che non si leggono a ogni disegno (scala dell'interfaccia, icona UCS).
     fn apply_prefs(&mut self, ctx: &egui::Context) {
         ctx.set_zoom_factor(self.prefs.ui_scale);
+        crate::ribbon::set_light(self.prefs.light);
+        crate::ribbon::set_mono(self.prefs.mono_icons);
+        ctx.set_visuals(crate::ribbon::visuals());
         render::UCS_ICON.with(|c| c.set(self.prefs.ucs));
     }
 
@@ -990,6 +983,12 @@ impl App {
                 }
                 "topbar" => self.hide_qat = !self.hide_qat,
                 "doclinks" => self.show_links = true,
+                "theme" => {
+                    self.prefs.light = !self.prefs.light;
+                    self.apply_prefs(ctx);
+                    let _ = self.prefs.save(&self.eng.st.modes);
+                    self.eng.st.msg(if self.prefs.light { "Tema chiaro." } else { "Tema scuro." });
+                }
                 "pagesetup" => match self.eng.st.doc.space {
                     Space::Layout(i) => self.page_setup = Some(crate::plotdlg::PageSetup::new(&self.eng.st.doc, i)),
                     Space::Model => self.eng.st.msg("IMPOSTAPAGINA: passare a un layout per sceglierne il foglio."),
@@ -1410,7 +1409,7 @@ impl App {
     fn toolbar(&mut self, ctx: &egui::Context) {
         use crate::ribbon::{self as rb, Tab};
         // schede della barra multifunzione
-        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK()).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
@@ -1433,18 +1432,18 @@ impl App {
                     if t == Tab::BlockEditor {
                         ui.painter().rect_filled(r.shrink2(egui::vec2(1.0, 0.0)), egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, if sel { Color32::from_rgb(52, 110, 62) } else { Color32::from_rgb(40, 82, 48) });
                     } else if sel {
-                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
+                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG());
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 3.0, rb::HOVER);
+                        ui.painter().rect_filled(r, 3.0, rb::HOVER());
                     }
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel { Color32::WHITE } else { Color32::from_gray(185) });
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel && crate::ribbon::light() && t != Tab::BlockEditor { rb::TEXT() } else if sel { Color32::WHITE } else if crate::ribbon::light() { Color32::from_gray(60) } else { Color32::from_gray(185) });
                     if resp.clicked() {
                         self.tab = t;
                     }
                 }
             });
         });
-        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG()).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
             let go: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
             let b = |ui: &mut egui::Ui, id: &'static str, label: &str, tip: &str| {
                 if rb::big(ui, id, label, tip) {
@@ -2669,7 +2668,7 @@ impl App {
             egui::ScrollArea::vertical().max_height(hist_h).min_scrolled_height(hist_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                 let start = self.eng.st.log.len().saturating_sub(300);
                 for l in &self.eng.st.log[start..] {
-                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(Color32::from_gray(190)));
+                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(crate::ribbon::weak_text()));
                 }
             });
             ui.horizontal(|ui| {

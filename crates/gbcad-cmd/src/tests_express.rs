@@ -292,7 +292,7 @@ fn vpsync_finestre_multiple_vpmax() {
     let mut e = eng();
     add(&mut e, Geom::line(P2::ZERO, p2(100.0, 50.0)));
     e.st.doc.space = Space::Layout(0);
-    type_all(&mut e, &["FINESTREMULTIPLE", "2", "V", "0,0", "200,100"]);
+    type_all(&mut e, &["FINESTREMULTIPLE", "2", "V", "0", "F", "0,0", "200,100"]);
     let vps: Vec<EntityId> = e.st.doc.ents().iter().filter(|x| matches!(x.geom, Geom::Viewport { .. })).map(|x| x.id).collect();
     assert_eq!(vps.len(), 2);
     if let Some(Entity { geom: Geom::Viewport { view_h, view_c, .. }, .. }) = e.st.doc.get_mut(vps[0]) {

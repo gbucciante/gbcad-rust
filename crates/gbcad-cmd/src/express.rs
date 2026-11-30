@@ -609,13 +609,11 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 }
                 let ext = st.doc.extents(Space::Model);
                 st.checkpoint("Finestre multiple");
-                let mut ids = Vec::new();
                 for r in &rects {
                     let (w, h) = (r.width(), r.height());
                     let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * h / w) * 1.05) };
-                    ids.push(st.add(Geom::Viewport { c: r.center(), w, h, view_c: vc, view_h: vh.max(1e-6), on: true }));
+                    st.add(Geom::Viewport { c: r.center(), w, h, view_c: vc, view_h: vh.max(1e-6), on: true });
                 }
-                st.sel = ids;
                 st.msg(format!("Create {} finestre. Doppio clic dentro una finestra per spostare o zoomare la vista.", rects.len()));
             },
         ),
@@ -659,6 +657,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "manual" => form("manual", vec![], |st, _| st.panel_request = Some("manual")),
         "video" => form("video", vec![], |st, _| st.panel_request = Some("video")),
         "doclinks" => form("doclinks", vec![], |st, _| st.panel_request = Some("doclinks")),
+        "theme" => form("theme", vec![], |st, _| st.panel_request = Some("theme")),
         "pagesetup" => form("pagesetup", vec![], |st, _| st.panel_request = Some("pagesetup")),
         "drawingrecovery" => form("drawingrecovery", vec![], |st, _| st.panel_request = Some("recover")),
         "fileforget" => form("fileforget", vec![], |st, _| st.panel_request = Some("fileforget")),

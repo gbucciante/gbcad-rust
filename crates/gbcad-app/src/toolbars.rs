@@ -222,7 +222,7 @@ impl Toolbars {
             if idx.is_empty() {
                 continue;
             }
-            let frame = egui::Frame::none().fill(crate::ribbon::BG).inner_margin(egui::Margin::same(2.0));
+            let frame = egui::Frame::none().fill(crate::ribbon::BG()).inner_margin(egui::Margin::same(2.0));
             let mut body = |ui: &mut egui::Ui, this: &mut Self, vertical: bool| {
                 for &i in &idx {
                     if let Some(c) = this.bar(ui, i, vertical, eng, &mut changed) {
@@ -551,7 +551,7 @@ impl egui::Widget for ToolButton {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let (r, resp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
         if resp.hovered() {
-            ui.painter().rect(r, 2.0, crate::ribbon::HOVER, Stroke::new(1.0_f32, crate::ribbon::HOVER_BORDER));
+            ui.painter().rect(r, 2.0, crate::ribbon::HOVER(), Stroke::new(1.0_f32, crate::ribbon::HOVER_BORDER));
         }
         crate::ribbon::icon(ui.painter(), r.shrink(3.0), &self.0);
         resp

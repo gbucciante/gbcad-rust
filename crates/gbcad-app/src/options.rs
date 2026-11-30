@@ -317,6 +317,19 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                         ui.radio_value(&mut u.ws, Workspace::Classic, "GB-CAD classico (menu e barre degli strumenti)");
                         ui.checkbox(&mut u.menubar, "Mostra la barra dei menu in alto");
                     });
+                    group(ui, "Tema e icone", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Tema colori");
+                            ui.radio_value(&mut p.light, false, "Scuro");
+                            ui.radio_value(&mut p.light, true, "Chiaro");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Set di icone");
+                            ui.radio_value(&mut p.mono_icons, false, "A colori");
+                            ui.radio_value(&mut p.mono_icons, true, "Monocromatiche");
+                        });
+                        note(ui, "Come il tema Scuro/Chiaro di AutoCAD (COLORTHEME). L'area di disegno resta del suo colore.");
+                    });
                     group(ui, "Dimensione dell'interfaccia", |ui| {
                         combo(ui, "uis", &mut p.ui_scale, &[(0.8, "80% (più piccola)"), (0.9, "90%"), (1.0, "Normale"), (1.15, "115% (più grande)"), (1.25, "125%"), (1.5, "150%")], 200.0);
                         note(ui, "Barre, icone, menu e testi delle finestre.");
