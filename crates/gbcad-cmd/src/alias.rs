@@ -365,6 +365,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("manual", "Apre il manuale", &["MANUALE", "MANUAL"]),
     ("video", "Apre il video di esempio", &["VIDEO", "DIMOSTRAZIONE"]),
     ("doclinks", "Collegamenti a manuale e video", &["COLLEGAMENTI", "LINK"]),
+    ("drawingrecovery", "Gestione recupero disegni (salvataggi automatici)", &["DRAWINGRECOVERY", "RECUPERODISEGNI", "DRM"]),
     ("odaponte", "Converte DWG/DXF in un'altra versione con ODA File Converter", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
     ("fileforget", "Scollega il disegno dal suo file (Salva chiederà dove)", &["SCOLLEGA"]),
     ("wipeoutframe", "Bordo delle maschere sì/no", &["WIPEOUTFRAME", "BORDOMASCHERA"]),

@@ -174,6 +174,17 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                         ui.radio_value(&mut u.save_r12, false, "AutoCAD 2000 DXF (consigliato)");
                         ui.radio_value(&mut u.save_r12, true, "AutoCAD R12 DXF (massima compatibilità)");
                     });
+                    group(ui, "Precauzioni per la sicurezza dei file", |ui| {
+                        let mut on = p.savetime > 0.0;
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut on, "Salvataggio automatico ogni").changed() {
+                                p.savetime = if on { 10.0 } else { 0.0 };
+                            }
+                            ui.add_enabled(on, egui::DragValue::new(&mut p.savetime).range(1.0..=600.0).speed(1.0).fixed_decimals(0));
+                            ui.label("minuti (SAVETIME)");
+                        });
+                        note(ui, "Se il programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI).");
+                    });
                     group(ui, "Salvataggio DWG", |ui| {
                         for v in DwgVer::ALL {
                             let label = if v == DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };

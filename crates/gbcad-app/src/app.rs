@@ -131,6 +131,9 @@ pub struct App {
     hide_qat: bool,
     /// COLLEGAMENTI: finestra dei collegamenti a manuale e video
     show_links: bool,
+    autosave: crate::recover::Autosave,
+    recover_list: Vec<crate::recover::Entry>,
+    show_recover: bool,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -241,7 +244,11 @@ impl App {
             bars_out: false,
             hide_qat: false,
             show_links: false,
+            autosave: Default::default(),
+            recover_list: crate::recover::orphans(),
+            show_recover: false,
         };
+        app.show_recover = !app.recover_list.is_empty();
         app.eng.st.user_aliases = crate::settings::load_aliases();
         app.prefs = crate::prefs::Prefs::load(&mut app.eng.st.modes);
         app.saved_modes = app.eng.st.modes.clone();
@@ -973,6 +980,10 @@ impl App {
                 }
                 "topbar" => self.hide_qat = !self.hide_qat,
                 "doclinks" => self.show_links = true,
+                "recover" => {
+                    self.recover_list = crate::recover::orphans();
+                    self.show_recover = true;
+                }
                 "manual" => open_doc(&mut self.eng, "GB-CAD-manuale.html", Some("https://github.com/gbucciante/gbcad-rust#readme")),
                 "video" => open_doc(&mut self.eng, "GB-CAD-video.mp4", None),
                 "fileforget" => {
@@ -3401,6 +3412,11 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // uscita normale: la copia di sicurezza non serve più
+        self.autosave.clear();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.bench_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
@@ -3463,6 +3479,10 @@ impl eframe::App for App {
         panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
         panels::help_window(ctx, &mut self.show_help, &mut self.eng);
         self.links_window(ctx);
+        self.recover_window(ctx);
+        if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
+            self.eng.st.msg(m);
+        }
         if let Some(dlg) = &mut self.plot_dlg {
             if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
                 let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
@@ -3736,6 +3756,34 @@ impl App {
     }
 
     /// COLLEGAMENTI: manuale e video.
+    /// Gestione recupero disegni: apre o elimina i salvataggi automatici rimasti.
+    fn recover_window(&mut self, ctx: &egui::Context) {
+        if !self.show_recover {
+            return;
+        }
+        let mut open = true;
+        match crate::recover::show(ctx, &self.recover_list, &mut open) {
+            Some(crate::recover::Action::Open(e)) => {
+                if self.eng.st.modified {
+                    self.eng.st.msg("Salva o chiudi il disegno corrente prima di aprire un disegno recuperato.");
+                } else {
+                    self.load(e.sv.clone());
+                    self.file = e.orig.clone();
+                    self.eng.st.modified = true;
+                    crate::recover::remove(&e.sv);
+                    self.recover_list.retain(|x| x.sv != e.sv);
+                    self.eng.st.msg(format!("Recuperato «{}»: salvalo per tenerlo{}.", e.name(), if e.orig.is_some() { " (Salva sostituisce l'originale)" } else { "" }));
+                }
+            }
+            Some(crate::recover::Action::Delete(e)) => {
+                crate::recover::remove(&e.sv);
+                self.recover_list.retain(|x| x.sv != e.sv);
+            }
+            None => {}
+        }
+        self.show_recover = open;
+    }
+
     fn links_window(&mut self, ctx: &egui::Context) {
         if !self.show_links {
             return;
