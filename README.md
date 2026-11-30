@@ -74,10 +74,17 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
   con il suo `.aff`, oppure elenchi di parole) e parole aggiunte dall'utente;
 - `formato-dwg.txt`: la versione DWG scelta per il salvataggio;
 - `opzioni.txt`: le impostazioni della finestra OPZIONI (puntatore, mirino, tasto destro, icona UCS,
-  scala dell'interfaccia, snap e modi di disegno). Dalla scheda File si esporta e si importa tutta la
+  scala dell'interfaccia, tema chiaro o scuro, icone a colori o monocromatiche, salvataggio
+  automatico, snap e modi di disegno). Dalla scheda File si esporta e si importa tutta la
   configurazione in un solo file.
 
 ![Finestra Opzioni](docs/schermata-opzioni.png)
+
+- `formati-carta.txt`: i formati di foglio personalizzati (Stampa e IMPOSTAPAGINA);
+- `autosalvataggi/`: le copie del salvataggio automatico (`*.sv$`, ogni SAVETIME minuti). Se il
+  programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI).
+
+![Tema chiaro con icone monocromatiche](docs/schermata-tema-chiaro.png)
 
 `GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
@@ -179,6 +186,24 @@ a parte, per il secondo schermo), PULSANTI, MANUALE, VIDEO, COLLEGAMENTI, CONVER
 Converter), SCOLLEGA, INVERTIPL.
 
 ![Express Tools](docs/schermata-express-tools.png)
+
+Dalla versione web di GB-CAD sono arrivate anche:
+
+- tratteggi associativi: seguono il contorno quando lo si modifica (MODIFTRATT → ASsociativo per
+  attivarli o toglierli); l'associatività si conserva nel DXF;
+- grip a metà dei segmenti delle polilinee e menu del tasto destro sul grip: aggiungi o rimuovi
+  vertice, converti in arco o in linea;
+- grip sui quattro angoli delle immagini, che le ridimensionano a proporzioni bloccate;
+- snap ad oggetto sulle linee dei PDF sottoposti (servono `pdftocairo` di Poppler);
+- finestre di layout sagomate: MVIEW → Oggetto o Poligonale, e VPCLIP (RITAGLIAFINESTRA); si
+  stampano ritagliate e si salvano nel DXF;
+- FINMUL con tutte le disposizioni (1, 2, 3 con una grande, 4, griglia), distanza fra le finestre
+  e adattamento al foglio;
+- formati di foglio personalizzati e IMPOSTAPAGINA per il foglio dei layout;
+- tema chiaro e icone monocromatiche (OPZIONI → Interfaccia, o il comando TEMA);
+- salvataggio automatico e recupero dei disegni.
+
+![Finestra di layout sagomata](docs/schermata-finestra-sagomata.png)
 
 Il piano completo del porting, la mappa delle funzioni e cosa integrare dalle librerie
 Rust esistenti sono in [docs/PIANO.md](docs/PIANO.md).

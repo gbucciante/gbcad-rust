@@ -234,6 +234,11 @@ pub struct Document {
     pub rev: Rev,
     /// Oggetti nascosti per ora (NASCONDIOGGETTI, ISOLAOGGETTI): non si salvano nel file.
     pub hidden: std::collections::BTreeSet<EntityId>,
+    /// Tratteggi associativi (id del tratteggio → oggetti del contorno).
+    pub hatch_assoc: BTreeMap<EntityId, crate::assoc::HatchAssoc>,
+    /// Finestre di layout sagomate (VPCLIP): il contorno, con i punti in unità di larghezza e
+    /// altezza della finestra attorno al suo centro (così segue spostamenti e ridimensionamenti).
+    pub vp_clip: BTreeMap<EntityId, Vec<P2>>,
     next_id: EntityId,
 }
 
@@ -290,6 +295,8 @@ impl Document {
             tile_active: 0,
             rev: Rev::fresh(),
             hidden: Default::default(),
+            hatch_assoc: Default::default(),
+            vp_clip: Default::default(),
             next_id: 1,
         }
     }
@@ -350,6 +357,25 @@ impl Document {
         }
     }
     /// Segna le entità come cambiate (chi modifica `model` direttamente deve chiamarla).
+    /// Il contorno sagomato di una finestra di layout, in coordinate del foglio.
+    pub fn vp_clip_pts(&self, e: &Entity) -> Option<Vec<P2>> {
+        let Geom::Viewport { c, w, h, .. } = &e.geom else { return None };
+        let n = self.vp_clip.get(&e.id)?;
+        (n.len() >= 3).then(|| n.iter().map(|q| P2::new(c.x + q.x * w, c.y + q.y * h)).collect())
+    }
+    /// Imposta il contorno sagomato (coordinate del foglio); None lo toglie.
+    pub fn set_vp_clip(&mut self, id: EntityId, pts: Option<&[P2]>) {
+        let Some(Geom::Viewport { c, w, h, .. }) = self.get(id).map(|e| e.geom.clone()) else { return };
+        match pts {
+            Some(p) if p.len() >= 3 && w > 0.0 && h > 0.0 => {
+                self.vp_clip.insert(id, p.iter().map(|q| P2::new((q.x - c.x) / w, (q.y - c.y) / h)).collect());
+            }
+            _ => {
+                self.vp_clip.remove(&id);
+            }
+        }
+        self.touch();
+    }
     pub fn touch(&mut self) {
         self.rev = Rev::fresh();
     }

@@ -402,6 +402,12 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_CON");
     body.p(70, 0);
+    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP"] {
+        let h = body.h();
+        rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+        body.p(2, app);
+        body.p(70, 0);
+    }
     body.p(0, "ENDTAB");
 
     // DIMSTYLE
@@ -898,6 +904,16 @@ fn write_layout_ents(b: &mut W, ctx: &Ctx, l: &Layout, owner: &str, paper: bool)
     for e in &l.entities {
         if let Geom::Viewport { .. } = e.geom {
             write_viewport(b, e, owner, id, id as i32);
+            // finestra sagomata: il contorno nei dati estesi (punti relativi alla finestra)
+            if let Some(clip) = ctx.doc.vp_clip.get(&e.id).filter(|c| c.len() >= 3 && e.id != 0) {
+                b.p(1001, "GBCAD_VPCLIP");
+                b.p(1071, e.id);
+                for q in clip {
+                    b.f(1010, q.x);
+                    b.f(1020, q.y);
+                    b.f(1030, 0.0);
+                }
+            }
             id += 1;
         } else {
             write_entity(b, ctx, e, owner, paper);
@@ -1008,6 +1024,20 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             }
             b.p(1002, "}");
         }
+    }
+    let has_con = e.id != 0 && cons.iter().any(|c| c.refs().any(|r| r.ent == e.id));
+    // tratteggi associativi: il tratteggio porta il suo numero, il modo e gli oggetti del contorno
+    if let (Some(a), Geom::Hatch { .. }) = (ctx.doc.hatch_assoc.get(&e.id), &e.geom) {
+        b.p(1001, "GBCAD_HAS");
+        b.p(1071, e.id);
+        b.p(1070, a.by_point as i32);
+        for s in &a.src {
+            b.p(1071, *s);
+        }
+    } else if e.id != 0 && !has_con && ctx.doc.hatch_assoc.values().any(|a| a.src.contains(&e.id)) {
+        // un oggetto di contorno: porta il suo numero
+        b.p(1001, "GBCAD_ID");
+        b.p(1071, e.id);
     }
 }
 

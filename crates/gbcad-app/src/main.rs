@@ -7,6 +7,7 @@ mod display;
 mod dwg;
 mod options;
 mod prefs;
+mod recover;
 mod pdfunder;
 mod panels;
 mod plotdlg;

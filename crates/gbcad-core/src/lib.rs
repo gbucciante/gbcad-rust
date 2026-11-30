@@ -4,6 +4,7 @@
 //! dal JavaScript originale, senza dipendenze dall'interfaccia.
 
 pub mod annot;
+pub mod assoc;
 pub mod color;
 pub mod dim;
 pub mod dynblock;
@@ -24,6 +25,7 @@ pub mod solidops;
 pub mod spell;
 pub mod export3d;
 pub mod tess;
+pub mod underlay;
 
 pub use color::Color;
 pub use document::{Block, BlockEdit, Document, Rev, Group, History, Layer, LayerState, Layout, Linetype, Space, TextStyle, Tile, tile_layout};

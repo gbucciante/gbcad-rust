@@ -174,6 +174,17 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                         ui.radio_value(&mut u.save_r12, false, "AutoCAD 2000 DXF (consigliato)");
                         ui.radio_value(&mut u.save_r12, true, "AutoCAD R12 DXF (massima compatibilità)");
                     });
+                    group(ui, "Precauzioni per la sicurezza dei file", |ui| {
+                        let mut on = p.savetime > 0.0;
+                        ui.horizontal(|ui| {
+                            if ui.checkbox(&mut on, "Salvataggio automatico ogni").changed() {
+                                p.savetime = if on { 10.0 } else { 0.0 };
+                            }
+                            ui.add_enabled(on, egui::DragValue::new(&mut p.savetime).range(1.0..=600.0).speed(1.0).fixed_decimals(0));
+                            ui.label("minuti (SAVETIME)");
+                        });
+                        note(ui, "Se il programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI).");
+                    });
                     group(ui, "Salvataggio DWG", |ui| {
                         for v in DwgVer::ALL {
                             let label = if v == DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };
@@ -305,6 +316,19 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                         ui.radio_value(&mut u.ws, Workspace::Ribbon, "Disegno e annotazione (barra multifunzione, come AutoCAD)");
                         ui.radio_value(&mut u.ws, Workspace::Classic, "GB-CAD classico (menu e barre degli strumenti)");
                         ui.checkbox(&mut u.menubar, "Mostra la barra dei menu in alto");
+                    });
+                    group(ui, "Tema e icone", |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Tema colori");
+                            ui.radio_value(&mut p.light, false, "Scuro");
+                            ui.radio_value(&mut p.light, true, "Chiaro");
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Set di icone");
+                            ui.radio_value(&mut p.mono_icons, false, "A colori");
+                            ui.radio_value(&mut p.mono_icons, true, "Monocromatiche");
+                        });
+                        note(ui, "Come il tema Scuro/Chiaro di AutoCAD (COLORTHEME). L'area di disegno resta del suo colore.");
                     });
                     group(ui, "Dimensione dell'interfaccia", |ui| {
                         combo(ui, "uis", &mut p.ui_scale, &[(0.8, "80% (più piccola)"), (0.9, "90%"), (1.0, "Normale"), (1.15, "115% (più grande)"), (1.25, "125%"), (1.5, "150%")], 200.0);

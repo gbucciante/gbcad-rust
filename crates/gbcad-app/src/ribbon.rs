@@ -5,12 +5,146 @@
 use eframe::egui;
 use egui::{Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
-pub const BG: Color32 = Color32::from_rgb(59, 68, 83);
-pub const BG_DARK: Color32 = Color32::from_rgb(44, 51, 63);
-pub const TITLE_BG: Color32 = Color32::from_rgb(50, 58, 71);
-pub const HOVER: Color32 = Color32::from_rgb(78, 90, 110);
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+static MONO: AtomicBool = AtomicBool::new(false);
+
+/// Tema chiaro dell'interfaccia (come il tema «Chiaro» di AutoCAD).
+pub fn set_light(on: bool) {
+    LIGHT.store(on, Ordering::Relaxed);
+}
+pub fn light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+/// Set di icone monocromatiche (altrimenti a colori).
+pub fn set_mono(on: bool) {
+    MONO.store(on, Ordering::Relaxed);
+}
+pub fn mono() -> bool {
+    MONO.load(Ordering::Relaxed)
+}
+
+#[allow(non_snake_case)]
+pub fn BG() -> Color32 {
+    if light() { Color32::from_rgb(240, 242, 245) } else { Color32::from_rgb(59, 68, 83) }
+}
+#[allow(non_snake_case)]
+pub fn BG_DARK() -> Color32 {
+    if light() { Color32::from_rgb(226, 229, 234) } else { Color32::from_rgb(44, 51, 63) }
+}
+#[allow(non_snake_case)]
+pub fn TITLE_BG() -> Color32 {
+    if light() { Color32::from_rgb(218, 223, 230) } else { Color32::from_rgb(50, 58, 71) }
+}
+#[allow(non_snake_case)]
+pub fn HOVER() -> Color32 {
+    if light() { Color32::from_rgb(205, 222, 242) } else { Color32::from_rgb(78, 90, 110) }
+}
 pub const HOVER_BORDER: Color32 = Color32::from_rgb(90, 140, 210);
-pub const TEXT: Color32 = Color32::from_rgb(225, 228, 232);
+#[allow(non_snake_case)]
+pub fn TEXT() -> Color32 {
+    if light() { Color32::from_rgb(28, 32, 38) } else { Color32::from_rgb(225, 228, 232) }
+}
+/// Testo secondario (didascalie, note).
+pub fn weak_text() -> Color32 {
+    if light() { Color32::from_gray(90) } else { Color32::from_gray(190) }
+}
+
+/// I colori dell'interfaccia per il tema scelto.
+pub fn visuals() -> egui::Visuals {
+    if light() {
+        let mut v = egui::Visuals::light();
+        v.panel_fill = Color32::from_rgb(226, 229, 234);
+        v.window_fill = Color32::from_rgb(240, 242, 245);
+        v.extreme_bg_color = Color32::WHITE;
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(214, 219, 226);
+        v.widgets.inactive.bg_fill = Color32::from_rgb(214, 219, 226);
+        v.widgets.hovered.weak_bg_fill = HOVER();
+        v.selection.bg_fill = Color32::from_rgb(150, 190, 235);
+        v
+    } else {
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = Color32::from_rgb(44, 51, 63);
+        v.window_fill = Color32::from_rgb(52, 60, 73);
+        v.extreme_bg_color = Color32::from_rgb(33, 40, 48);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(62, 72, 88);
+        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 72, 88);
+        v.widgets.hovered.weak_bg_fill = HOVER();
+        v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
+        v
+    }
+}
+
+/// Colore di un tratto d'icona secondo il tema e il set di icone.
+fn icon_color(c: Color32) -> Color32 {
+    if c == Color32::TRANSPARENT || c.a() == 0 {
+        return c;
+    }
+    let bg = BG();
+    if c == bg {
+        return c;
+    }
+    let (r, g, b) = (c.r() as f32, c.g() as f32, c.b() as f32);
+    let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    let sat = r.max(g).max(b) - r.min(g).min(b);
+    if mono() {
+        // un solo tono, più o meno intenso secondo la luminosità
+        let tone: [f32; 3] = if light() { [55.0, 62.0, 74.0] } else { [222.0, 226.0, 232.0] };
+        let k = if light() { 1.0 - 0.35 * (lum / 255.0) } else { 0.6 + 0.4 * (lum / 255.0) };
+        let t = |x: f32| (x * k).clamp(0.0, 255.0) as u8;
+        return Color32::from_rgba_unmultiplied(t(tone[0]), t(tone[1]), t(tone[2]), c.a());
+    }
+    if light() && lum > 140.0 && sat < 40.0 {
+        // i tratti chiari (bianco, grigio) diventano scuri sul fondo chiaro
+        let v = (255.0 - lum * 0.8) as u8;
+        return Color32::from_rgba_unmultiplied(v / 2 + 20, v / 2 + 24, v / 2 + 30, c.a());
+    }
+    c
+}
+
+fn recolor(shape: &mut Shape) {
+    match shape {
+        Shape::LineSegment { stroke, .. } => {
+            if let egui::epaint::ColorMode::Solid(c) = &mut stroke.color {
+                *c = icon_color(*c);
+            }
+        }
+        Shape::Path(p) => {
+            p.fill = icon_color(p.fill);
+            if let egui::epaint::ColorMode::Solid(c) = &mut p.stroke.color {
+                *c = icon_color(*c);
+            }
+        }
+        Shape::Circle(c) => {
+            c.fill = icon_color(c.fill);
+            c.stroke.color = icon_color(c.stroke.color);
+        }
+        Shape::Rect(r) => {
+            r.fill = icon_color(r.fill);
+            r.stroke.color = icon_color(r.stroke.color);
+        }
+        Shape::Vec(v) => v.iter_mut().for_each(recolor),
+        _ => {}
+    }
+}
+
+/// Disegna l'icona `id` col tema e il set di icone correnti.
+pub fn icon(p: &Painter, r: Rect, id: &str) {
+    if !light() && !mono() {
+        return icon_raw(p, r, id);
+    }
+    let layer = p.layer_id();
+    let n0 = p.ctx().graphics(|g| g.get(layer).map(|l| l.next_idx().0).unwrap_or(0));
+    icon_raw(p, r, id);
+    p.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        let n1 = list.next_idx().0;
+        for i in n0..n1 {
+            list.mutate_shape(egui::layers::ShapeIdx(i), |cs| recolor(&mut cs.shape));
+        }
+    });
+}
 
 const W: Color32 = Color32::from_rgb(232, 235, 240);
 const G: Color32 = Color32::from_rgb(160, 168, 180);
@@ -55,7 +189,7 @@ impl Tab {
 }
 
 /// Disegna l'icona `id` nel rettangolo (coordinate dell'icona da 0 a 1, y verso il basso).
-pub fn icon(p: &Painter, r: Rect, id: &str) {
+fn icon_raw(p: &Painter, r: Rect, id: &str) {
     let s = r.width().min(r.height());
     let o = r.center() - Vec2::splat(s / 2.0);
     let q = |x: f32, y: f32| Pos2::new(o.x + x * s, o.y + y * s);
@@ -491,7 +625,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
         }
         "union" | "subtract" | "intersect" | "region" | "boolean" => {
             p.circle_filled(q(0.38, 0.5), s * 0.28, if id == "subtract" { B } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
-            p.circle_filled(q(0.62, 0.5), s * 0.28, if id == "subtract" { BG } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
+            p.circle_filled(q(0.62, 0.5), s * 0.28, if id == "subtract" { BG() } else { Color32::from_rgba_unmultiplied(70, 160, 255, 160) });
             circ(0.38, 0.5, 0.28, W);
             circ(0.62, 0.5, 0.28, W);
         }
@@ -612,13 +746,13 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                 }
                 "filletedge" => {
                     // lo spigolo in alto davanti arrotondato
-                    fill(&[(0.48, 0.42), (0.58, 0.42), (0.58, 0.52)], BG);
+                    fill(&[(0.48, 0.42), (0.58, 0.42), (0.58, 0.52)], BG());
                     arc(0.48, 0.52, 0.1, 0.0, std::f32::consts::FRAC_PI_2, Y);
                     ln((0.38, 0.42), (0.48, 0.42), Y);
                     ln((0.58, 0.52), (0.58, 0.62), Y);
                 }
                 "chamferedge" => {
-                    fill(&[(0.44, 0.42), (0.58, 0.42), (0.58, 0.56)], BG);
+                    fill(&[(0.44, 0.42), (0.58, 0.42), (0.58, 0.56)], BG());
                     ln((0.44, 0.42), (0.58, 0.56), Y);
                     ln((0.66, 0.35), (0.8, 0.22), Y);
                 }
@@ -679,7 +813,7 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
                     let outer = ell(0.5, 0.52, 0.4, 0.24, 0.0, 2.0 * pi);
                     p.add(Shape::convex_polygon(outer.iter().map(|t| q(t.0, t.1)).collect(), fr, Stroke::new(w, dark)));
                     let inner = ell(0.5, 0.48, 0.16, 0.08, 0.0, 2.0 * pi);
-                    p.add(Shape::convex_polygon(inner.iter().map(|t| q(t.0, t.1)).collect(), BG, Stroke::new(w, dark)));
+                    p.add(Shape::convex_polygon(inner.iter().map(|t| q(t.0, t.1)).collect(), BG(), Stroke::new(w, dark)));
                     pl(&ell(0.5, 0.42, 0.3, 0.14, 0.15 * pi, 0.85 * pi), tp);
                 }
             }
@@ -1435,31 +1569,31 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
 /// Pulsante grande: icona 32 px e scritta sotto (su una o due righe), come i comandi principali di AutoCAD.
 pub fn big(ui: &mut Ui, id: &str, label: &str, tip: &str) -> bool {
     // la scritta non va mai a capo da sola: il pulsante si allarga quanto la riga più lunga
-    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(11.5), TEXT());
     let wdt = (galley.size().x + 8.0).max(52.0);
     let (r, resp) = ui.allocate_exact_size(Vec2::new(wdt, 72.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
+        p.rect(r, 2.0, HOVER(), Stroke::new(1.0_f32, HOVER_BORDER));
     }
     icon(p, Rect::from_center_size(Pos2::new(r.center().x, r.top() + 21.0), Vec2::splat(32.0)), id);
     let gpos = Pos2::new(r.center().x - galley.size().x / 2.0, r.top() + 41.0);
-    ui.painter().galley(gpos, galley, TEXT);
+    ui.painter().galley(gpos, galley, TEXT());
     resp.on_hover_text(tip).clicked()
 }
 
 /// Pulsante piccolo: icona 16 px e scritta a destra.
 pub fn small(ui: &mut Ui, id: &str, label: &str, tip: &str, width: f32) -> bool {
     // la scritta non deve finire sotto la colonna accanto: il pulsante si allarga se serve
-    let tw = if label.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), TEXT).size().x + 27.0 };
+    let tw = if label.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(12.0), TEXT()).size().x + 27.0 };
     let (r, resp) = ui.allocate_exact_size(Vec2::new(width.max(tw), 22.0), Sense::click());
     let p = ui.painter();
     if resp.hovered() {
-        p.rect(r, 2.0, HOVER, Stroke::new(1.0_f32, HOVER_BORDER));
+        p.rect(r, 2.0, HOVER(), Stroke::new(1.0_f32, HOVER_BORDER));
     }
     icon(p, Rect::from_min_size(r.min + Vec2::new(3.0, 3.0), Vec2::splat(16.0)), id);
     if !label.is_empty() {
-        p.text(Pos2::new(r.left() + 23.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), TEXT);
+        p.text(Pos2::new(r.left() + 23.0, r.center().y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(12.0), TEXT());
     }
     resp.on_hover_text(tip).clicked()
 }
@@ -1480,11 +1614,11 @@ pub fn panel(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
         });
         let w = ui.min_rect().width().max(60.0);
         let (r, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
-        ui.painter().rect_filled(r, 0.0, TITLE_BG);
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title.to_string(), egui::FontId::proportional(11.5), Color32::from_rgb(190, 196, 205));
+        ui.painter().rect_filled(r, 0.0, TITLE_BG());
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, title.to_string(), egui::FontId::proportional(11.5), if light() { Color32::from_rgb(70, 76, 86) } else { Color32::from_rgb(190, 196, 205) });
     });
     let r = resp.response.rect;
-    ui.painter().line_segment([Pos2::new(r.right() + 3.0, r.top() + 4.0), Pos2::new(r.right() + 3.0, r.bottom() - 2.0)], Stroke::new(1.0_f32, Color32::from_rgb(78, 88, 104)));
+    ui.painter().line_segment([Pos2::new(r.right() + 3.0, r.top() + 4.0), Pos2::new(r.right() + 3.0, r.bottom() - 2.0)], Stroke::new(1.0_f32, if light() { Color32::from_rgb(190, 196, 206) } else { Color32::from_rgb(78, 88, 104) }));
     ui.add_space(6.0);
 }
 

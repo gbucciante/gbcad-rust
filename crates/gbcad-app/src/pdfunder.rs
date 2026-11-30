@@ -89,6 +89,28 @@ pub fn render(pdf: &Path, page: u32, px: u32) -> Result<PathBuf, String> {
     Err(last)
 }
 
+/// Le linee vettoriali della pagina, per lo snap: un SVG accanto al PNG (stesso nome), scritto da
+/// `pdftocairo -svg`. Senza pdftocairo lo snap resta sui soli angoli dell'immagine.
+pub fn write_vectors(pdf: &Path, page: u32, png: &Path) -> Result<usize, String> {
+    let exe = which("pdftocairo").ok_or("pdftocairo (Poppler) non trovato: niente snap sulle linee del PDF")?;
+    let svg = png.with_extension("svg");
+    let out = Command::new(exe).args(["-svg", "-f", &page.to_string(), "-l", &page.to_string()]).arg(pdf).arg(&svg).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("conversione SVG non riuscita").to_string());
+    }
+    Ok(load_vectors(&svg, None))
+}
+
+/// Legge l'SVG accanto all'immagine e collega le sue linee all'immagine (chiave = percorso nel disegno).
+pub fn load_vectors(svg: &Path, key: Option<&str>) -> usize {
+    let Ok(text) = std::fs::read_to_string(svg) else { return 0 };
+    let segs = gbcad_core::underlay::svg_segments(&text);
+    let n = segs.len();
+    let key = key.map(str::to_string).unwrap_or_else(|| svg.with_extension("png").to_string_lossy().to_string());
+    gbcad_core::underlay::register(&key, segs);
+    n
+}
+
 /// La finestra "Inserisci PDF": pagina e qualità.
 pub struct PdfDlg {
     pub path: PathBuf,
@@ -166,6 +188,14 @@ mod tests {
         let png = render(&pdf, 1, 1024).unwrap();
         let (pw, ph) = image::image_dimensions(&png).unwrap();
         assert_eq!(pw.max(ph), 1024);
+        // le linee del PDF per lo snap: la diagonale 0,0-100,50 del disegno c'è
+        if which("pdftocairo").is_some() {
+            let n = write_vectors(&pdf, 1, &png).unwrap();
+            assert!(n >= 1);
+            let segs = gbcad_core::underlay::get(&png.to_string_lossy()).unwrap();
+            let slope = segs.iter().map(|(a, b)| ((b.y - a.y) * h) / ((b.x - a.x) * w)).any(|s| (s - 0.5).abs() < 0.01);
+            assert!(slope, "{segs:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

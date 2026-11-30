@@ -101,11 +101,17 @@ pub struct Prefs {
     pub ucs: UcsIcon,
     /// scala dell'interfaccia (barre, icone, testi)
     pub ui_scale: f32,
+    /// minuti fra un salvataggio automatico e l'altro (SAVETIME, 0 = mai)
+    pub savetime: f32,
+    /// tema chiaro dell'interfaccia (COLORTHEME = 1)
+    pub light: bool,
+    /// icone monocromatiche
+    pub mono_icons: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { pickbox: 10.0, cursor_size: 5.0, aperture: 0.0, idle: IdleCursor::Both, cursor_color: None, rc_none: RcAct::Last, rc_sel: RcAct::Menu, rc_cmd: RcAct::Enter, ucs: UcsIcon::default(), ui_scale: 1.0 }
+        Prefs { pickbox: 10.0, cursor_size: 5.0, aperture: 0.0, idle: IdleCursor::Both, cursor_color: None, rc_none: RcAct::Last, rc_sel: RcAct::Menu, rc_cmd: RcAct::Enter, ucs: UcsIcon::default(), ui_scale: 1.0, savetime: 10.0, light: false, mono_icons: false }
     }
 }
 
@@ -142,6 +148,9 @@ impl Prefs {
         kv("ucs_labels", b(u.labels).into());
         kv("ucs_axes", b(u.axes).into());
         kv("ui_scale", self.ui_scale.to_string());
+        kv("savetime", self.savetime.to_string());
+        kv("theme", if self.light { "light" } else { "dark" }.into());
+        kv("icons", if self.mono_icons { "mono" } else { "color" }.into());
         kv("osnap", b(m.osnap).into());
         let on: Vec<String> = SnapModes::ALL.iter().filter(|k| m.snap_modes.get(**k)).map(|k| format!("{k:?}")).collect();
         kv("snaps", on.join(","));
@@ -201,6 +210,9 @@ impl Prefs {
                 "ucs_labels" => p.ucs.labels = on,
                 "ucs_axes" => p.ucs.axes = on,
                 "ui_scale" => p.ui_scale = f.map(|x| x.clamp(0.6, 1.6) as f32).unwrap_or(p.ui_scale),
+                "savetime" => p.savetime = f.map(|x| x.clamp(0.0, 600.0) as f32).unwrap_or(p.savetime),
+                "theme" => p.light = v == "light",
+                "icons" => p.mono_icons = v == "mono",
                 "osnap" => m.osnap = on,
                 "snaps" => {
                     for k in SnapModes::ALL {

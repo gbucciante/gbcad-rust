@@ -87,6 +87,8 @@ pub struct App {
     /// il clic è cominciato con un menu aperto: serve solo a chiuderlo
     press_in_menu: bool,
     rc_menu: Option<Pos2>,
+    /// menu del grip di una polilinea (tasto destro sul grip): posizione, oggetto, grip
+    grip_menu: Option<(Pos2, EntityId, usize)>,
     show_dimstyle: bool,
     show_textstyle: bool,
     ds_sel: String,
@@ -131,6 +133,10 @@ pub struct App {
     hide_qat: bool,
     /// COLLEGAMENTI: finestra dei collegamenti a manuale e video
     show_links: bool,
+    autosave: crate::recover::Autosave,
+    recover_list: Vec<crate::recover::Entry>,
+    show_recover: bool,
+    page_setup: Option<crate::plotdlg::PageSetup>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -164,16 +170,6 @@ fn lisp_unbalanced(s: &str) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, file: Option<String>) -> Self {
-        // tema scuro con i grigi-blu dell'interfaccia di AutoCAD
-        let mut v = egui::Visuals::dark();
-        v.panel_fill = Color32::from_rgb(44, 51, 63);
-        v.window_fill = Color32::from_rgb(52, 60, 73);
-        v.extreme_bg_color = Color32::from_rgb(33, 40, 48);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(62, 72, 88);
-        v.widgets.inactive.bg_fill = Color32::from_rgb(62, 72, 88);
-        v.widgets.hovered.weak_bg_fill = crate::ribbon::HOVER;
-        v.selection.bg_fill = Color32::from_rgb(40, 100, 170);
-        cc.egui_ctx.set_visuals(v);
         crate::settings::load_saved_patterns();
         crate::settings::init_spell();
         let mut app = App {
@@ -210,6 +206,7 @@ impl App {
             saved_modes: Default::default(),
             options: None,
             rc_menu: None,
+            grip_menu: None,
             press_in_menu: false,
             show_dimstyle: false,
             show_textstyle: false,
@@ -241,7 +238,12 @@ impl App {
             bars_out: false,
             hide_qat: false,
             show_links: false,
+            autosave: Default::default(),
+            recover_list: crate::recover::orphans(),
+            show_recover: false,
+            page_setup: None,
         };
+        app.show_recover = !app.recover_list.is_empty();
         app.eng.st.user_aliases = crate::settings::load_aliases();
         app.prefs = crate::prefs::Prefs::load(&mut app.eng.st.modes);
         app.saved_modes = app.eng.st.modes.clone();
@@ -258,6 +260,9 @@ impl App {
     /// Mette in opera le opzioni che non si leggono a ogni disegno (scala dell'interfaccia, icona UCS).
     fn apply_prefs(&mut self, ctx: &egui::Context) {
         ctx.set_zoom_factor(self.prefs.ui_scale);
+        crate::ribbon::set_light(self.prefs.light);
+        crate::ribbon::set_mono(self.prefs.mono_icons);
+        ctx.set_visuals(crate::ribbon::visuals());
         render::UCS_ICON.with(|c| c.set(self.prefs.ucs));
     }
 
@@ -655,6 +660,11 @@ impl App {
             return t.clone();
         }
         let real = self.resolve(path);
+        // un PDF sottoposto: le sue linee (SVG accanto all'immagine) servono allo snap
+        let svg = real.with_extension("svg");
+        if svg.is_file() && gbcad_core::underlay::get(path).is_none() {
+            crate::pdfunder::load_vectors(&svg, Some(path));
+        }
         let tex = image::open(&real).ok().map(|img| {
             // le immagini molto grandi si riducono per la memoria video
             let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
@@ -973,6 +983,20 @@ impl App {
                 }
                 "topbar" => self.hide_qat = !self.hide_qat,
                 "doclinks" => self.show_links = true,
+                "theme" => {
+                    self.prefs.light = !self.prefs.light;
+                    self.apply_prefs(ctx);
+                    let _ = self.prefs.save(&self.eng.st.modes);
+                    self.eng.st.msg(if self.prefs.light { "Tema chiaro." } else { "Tema scuro." });
+                }
+                "pagesetup" => match self.eng.st.doc.space {
+                    Space::Layout(i) => self.page_setup = Some(crate::plotdlg::PageSetup::new(&self.eng.st.doc, i)),
+                    Space::Model => self.eng.st.msg("IMPOSTAPAGINA: passare a un layout per sceglierne il foglio."),
+                },
+                "recover" => {
+                    self.recover_list = crate::recover::orphans();
+                    self.show_recover = true;
+                }
                 "manual" => open_doc(&mut self.eng, "GB-CAD-manuale.html", Some("https://github.com/gbucciante/gbcad-rust#readme")),
                 "video" => open_doc(&mut self.eng, "GB-CAD-video.mp4", None),
                 "fileforget" => {
@@ -1385,7 +1409,7 @@ impl App {
     fn toolbar(&mut self, ctx: &egui::Context) {
         use crate::ribbon::{self as rb, Tab};
         // schede della barra multifunzione
-        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon_tabs").frame(egui::Frame::none().fill(rb::BG_DARK()).inner_margin(egui::Margin::symmetric(6.0, 0.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // l'editor di blocchi porta la sua scheda contestuale (verde, come in AutoCAD) e la apre
@@ -1408,18 +1432,18 @@ impl App {
                     if t == Tab::BlockEditor {
                         ui.painter().rect_filled(r.shrink2(egui::vec2(1.0, 0.0)), egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, if sel { Color32::from_rgb(52, 110, 62) } else { Color32::from_rgb(40, 82, 48) });
                     } else if sel {
-                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG);
+                        ui.painter().rect_filled(r, egui::Rounding { nw: 3.0, ne: 3.0, sw: 0.0, se: 0.0 }, rb::BG());
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(r, 3.0, rb::HOVER);
+                        ui.painter().rect_filled(r, 3.0, rb::HOVER());
                     }
-                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel { Color32::WHITE } else { Color32::from_gray(185) });
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, t.label(), FontId::proportional(13.0), if sel && crate::ribbon::light() && t != Tab::BlockEditor { rb::TEXT() } else if sel { Color32::WHITE } else if crate::ribbon::light() { Color32::from_gray(60) } else { Color32::from_gray(185) });
                     if resp.clicked() {
                         self.tab = t;
                     }
                 }
             });
         });
-        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(rb::BG()).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 4.0, bottom: 2.0 })).show(ctx, |ui| {
             let go: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
             let b = |ui: &mut egui::Ui, id: &'static str, label: &str, tip: &str| {
                 if rb::big(ui, id, label, tip) {
@@ -2644,7 +2668,7 @@ impl App {
             egui::ScrollArea::vertical().max_height(hist_h).min_scrolled_height(hist_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                 let start = self.eng.st.log.len().saturating_sub(300);
                 for l in &self.eng.st.log[start..] {
-                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(Color32::from_gray(190)));
+                    ui.label(egui::RichText::new(l).monospace().size(12.5).color(crate::ribbon::weak_text()));
                 }
             });
             ui.horizontal(|ui| {
@@ -2954,7 +2978,20 @@ impl App {
                             doc.anno_vp.set(None);
                         }
                         let active = self.mspace.map(|(_, id)| id == e.id).unwrap_or(false);
-                        painter.rect_stroke(vr, 0.0, if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) });
+                        let stroke = if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) };
+                        match doc.vp_clip_pts(e) {
+                            // finestra sagomata: fuori dalla sagoma torna il foglio
+                            Some(pts) => {
+                                let sp: Vec<Pos2> = pts.iter().map(|q| render::pos(&m, *q)).collect();
+                                if *on {
+                                    render::mask_outside(&painter.with_clip_rect(vr.expand(1.0).intersect(rect)), vr.expand(1.0), &sp, Color32::WHITE);
+                                }
+                                painter.add(egui::Shape::closed_line(sp, stroke));
+                            }
+                            None => {
+                                painter.rect_stroke(vr, 0.0, stroke);
+                            }
+                        }
                     }
                 }
             }
@@ -3280,8 +3317,11 @@ impl App {
                 }
             }
             if !block_click && resp.clicked_by(PointerButton::Secondary) {
+                let pl_grip = grip_under.filter(|(id, _)| self.eng.is_idle() && matches!(self.eng.st.doc.get(*id).map(|e| &e.geom), Some(Geom::Polyline { .. })));
                 if self.grip.is_some() {
                     self.grip = None;
+                } else if let (Some((id, gi)), Some(h)) = (pl_grip, hover) {
+                    self.grip_menu = Some((h, id, gi));
                 } else {
                     use crate::prefs::RcAct;
                     let a = if !self.eng.is_idle() { self.prefs.rc_cmd } else if self.eng.st.sel.is_empty() { self.prefs.rc_none } else { self.prefs.rc_sel };
@@ -3305,6 +3345,85 @@ impl App {
     /// (le finestre in Middle, i suggerimenti in Tooltip).
     fn menu_open(ctx: &egui::Context) -> bool {
         ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground))
+    }
+
+    /// Menu del grip di una polilinea, come i grip multifunzione di AutoCAD.
+    fn grip_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some((at, id, gi)) = self.grip_menu else { return };
+        let Some(Geom::Polyline { verts, closed, .. }) = self.eng.st.doc.get(id).map(|e| e.geom.clone()) else {
+            self.grip_menu = None;
+            return;
+        };
+        let n = verts.len();
+        let segs = gbcad_core::grips::pline_segs(n, closed);
+        // grip di vertice o di metà segmento
+        let (vertex, seg) = if gi < n { (Some(gi), None) } else { (None, Some(gi - n)) };
+        let mut go: Option<&str> = None;
+        let area = egui::Area::new(egui::Id::new("grip_menu")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(170.0);
+                if ui.button(if vertex.is_some() { "Stira vertice" } else { "Stira" }).clicked() {
+                    go = Some("stretch");
+                }
+                if ui.add_enabled(segs > 0, egui::Button::new("Aggiungi vertice")).clicked() {
+                    go = Some("add");
+                }
+                if vertex.is_some() && ui.add_enabled(n > if closed { 3 } else { 2 }, egui::Button::new("Rimuovi vertice")).clicked() {
+                    go = Some("remove");
+                }
+                if let Some(j) = seg {
+                    if verts[j].bulge == 0.0 {
+                        if ui.button("Converti in arco").clicked() {
+                            go = Some("arc");
+                        }
+                    } else if ui.button("Converti in linea").clicked() {
+                        go = Some("line");
+                    }
+                }
+            });
+        });
+        let close = area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let g = self.eng.st.doc.get(id).map(|e| e.geom.clone()).unwrap();
+        let set = |app: &mut App, label: &str, ng: Geom| {
+            app.eng.st.checkpoint(label);
+            if let Some(e) = app.eng.st.doc.get_mut(id) {
+                e.geom = ng;
+            }
+        };
+        match go {
+            Some("stretch") => {
+                self.grip = Some((id, gi));
+                self.eng.st.msg("** STIRA ** Specificare punto di stiramento (Esc per annullare):");
+            }
+            Some("add") => {
+                // dopo il vertice (o a metà del segmento): il nuovo vertice segue il puntatore
+                let after = vertex.map(|v| if v < segs { v } else { v - 1 }).or(seg).unwrap_or(0);
+                let m = gbcad_core::grips::seg_mid(&verts[after], verts[(after + 1) % n].p);
+                set(self, "Aggiungi vertice", gbcad_core::grips::pline_add_vertex(&g, after, m));
+                self.grip = Some((id, after + 1));
+                self.eng.st.msg("** AGGIUNGI VERTICE ** Specificare il nuovo vertice:");
+            }
+            Some("remove") => {
+                if let Some(ng) = vertex.and_then(|v| gbcad_core::grips::pline_remove_vertex(&g, v)) {
+                    set(self, "Rimuovi vertice", ng);
+                    self.eng.st.msg("Vertice rimosso.");
+                }
+            }
+            Some("arc") => {
+                let j = seg.unwrap_or(0);
+                set(self, "Converti in arco", gbcad_core::grips::pline_set_bulge(&g, j, 0.4));
+                // il grip a metà arco segue il puntatore
+                self.grip = Some((id, n + j));
+                self.eng.st.msg("** CONVERTI IN ARCO ** Specificare il punto medio dell'arco:");
+            }
+            Some("line") => {
+                set(self, "Converti in linea", gbcad_core::grips::pline_set_bulge(&g, seg.unwrap_or(0), 0.0));
+            }
+            _ => {}
+        }
+        if go.is_some() || close {
+            self.grip_menu = None;
+        }
     }
 
     fn rc_menu_ui(&mut self, ctx: &egui::Context) {
@@ -3401,6 +3520,11 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // uscita normale: la copia di sicurezza non serve più
+        self.autosave.clear();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.bench_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
@@ -3460,9 +3584,32 @@ impl eframe::App for App {
             });
         }
         self.canvas_ui(ctx);
+        // tratteggi associativi: si ricalcolano dopo modifiche con i grip o nelle proprietà
+        self.eng.sync_assoc();
         panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
         panels::help_window(ctx, &mut self.show_help, &mut self.eng);
         self.links_window(ctx);
+        self.recover_window(ctx);
+        if let Some(ps) = &mut self.page_setup {
+            match ps.show(ctx, &self.eng.st.doc) {
+                Some(Some((w, h))) => {
+                    let li = ps.layout;
+                    self.page_setup = None;
+                    self.eng.st.checkpoint("Imposta pagina");
+                    if let Some(l) = self.eng.st.doc.layouts.get_mut(li) {
+                        l.paper_w = w;
+                        l.paper_h = h;
+                    }
+                    self.eng.st.msg(format!("Foglio del layout: {w:.0} x {h:.0} mm."));
+                    self.fit_pending = true;
+                }
+                Some(None) => self.page_setup = None,
+                None => {}
+            }
+        }
+        if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
+            self.eng.st.msg(m);
+        }
         if let Some(dlg) = &mut self.plot_dlg {
             if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
                 let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
@@ -3491,6 +3638,10 @@ impl eframe::App for App {
                             self.pdf_dlg = None;
                             let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                             self.eng.st.msg(format!("PDF «{name}», pagina {page}: {:.1} x {:.1} mm. Indicare il punto di inserimento (angolo in basso a sinistra).", w, w * ph as f64 / pw.max(1) as f64));
+                            match crate::pdfunder::write_vectors(&path, page, &png) {
+                                Ok(n) => self.eng.st.msg(format!("Snap sul PDF attivo: {n} linee vettoriali.")),
+                                Err(e) => self.eng.st.msg(e),
+                            }
                             self.eng.attach_pdf(&png.to_string_lossy(), pw, ph, w);
                         }
                         Err(e) => dlg.err = Some(format!("Pagina non disegnata: {e}")),
@@ -3505,6 +3656,7 @@ impl eframe::App for App {
         self.spell_window(ctx);
         self.options_window(ctx);
         self.rc_menu_ui(ctx);
+        self.grip_menu_ui(ctx);
         if self.eng.st.modes != self.saved_modes {
             self.save_prefs();
         }
@@ -3736,6 +3888,34 @@ impl App {
     }
 
     /// COLLEGAMENTI: manuale e video.
+    /// Gestione recupero disegni: apre o elimina i salvataggi automatici rimasti.
+    fn recover_window(&mut self, ctx: &egui::Context) {
+        if !self.show_recover {
+            return;
+        }
+        let mut open = true;
+        match crate::recover::show(ctx, &self.recover_list, &mut open) {
+            Some(crate::recover::Action::Open(e)) => {
+                if self.eng.st.modified {
+                    self.eng.st.msg("Salva o chiudi il disegno corrente prima di aprire un disegno recuperato.");
+                } else {
+                    self.load(e.sv.clone());
+                    self.file = e.orig.clone();
+                    self.eng.st.modified = true;
+                    crate::recover::remove(&e.sv);
+                    self.recover_list.retain(|x| x.sv != e.sv);
+                    self.eng.st.msg(format!("Recuperato «{}»: salvalo per tenerlo{}.", e.name(), if e.orig.is_some() { " (Salva sostituisce l'originale)" } else { "" }));
+                }
+            }
+            Some(crate::recover::Action::Delete(e)) => {
+                crate::recover::remove(&e.sv);
+                self.recover_list.retain(|x| x.sv != e.sv);
+            }
+            None => {}
+        }
+        self.show_recover = open;
+    }
+
     fn links_window(&mut self, ctx: &egui::Context) {
         if !self.show_links {
             return;

@@ -575,37 +575,46 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "finmul" => form(
             "finmul",
             vec![
-                Step::Kw(s("Numero di finestre"), vec![("2", "2"), ("3", "3"), ("4", "4")], "4"),
-                Step::Lazy(|_, a| (a[0].text() != "4").then(|| Step::Kw(s("Disposizione"), vec![("O", "Orizzontale"), ("V", "Verticale")], "V"))),
-                Step::Point(s("Specificare il primo angolo")),
-                Step::PointFrom(s("Specificare l'angolo opposto"), 2),
+                Step::Kw(s("Disposizione [1/2/3/4/Griglia]"), vec![("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("G", "Griglia")], "4"),
+                Step::Lazy(|_, a| match a[0].text() {
+                    "2" => Some(Step::Kw(s("Disposizione [Orizzontale/Verticale]"), vec![("O", "Orizzontale"), ("V", "Verticale")], "V")),
+                    "3" => Some(Step::Kw(s("Finestra grande [Sinistra/Destra/sOpra/sOtto]"), vec![("S", "Sinistra"), ("D", "Destra"), ("O", "sOpra"), ("T", "sotTo")], "S")),
+                    "G" => Some(Step::Num(s("Numero di righe"), 2.0)),
+                    _ => None,
+                }),
+                Step::Lazy(|_, a| (a[0].text() == "G").then(|| Step::Num(s("Numero di colonne"), 3.0))),
+                Step::Num(s("Distanza fra le finestre (mm)"), 0.0),
+                Step::Kw(s("Area [Finestra/Adatta al foglio]"), vec![("F", "Finestra"), ("A", "Adatta")], "A"),
+                Step::Lazy(|_, a| (a[4].text() == "F").then(|| Step::Point(s("Specificare il primo angolo")))),
+                Step::Lazy(|_, a| (a[4].text() == "F").then(|| Step::PointFrom(s("Specificare l'angolo opposto"), 5))),
             ],
             |st, a| {
-                if !matches!(st.doc.space, Space::Layout(_)) {
+                let Space::Layout(li) = st.doc.space else {
                     st.msg("** Comando consentito solo in un layout **");
                     return;
-                }
-                let bb = BBox::from_pts(a[2].pt(), a[3].pt());
-                if bb.width() < 1e-6 || bb.height() < 1e-6 {
+                };
+                let bb = if a[4].text() == "F" {
+                    BBox::from_pts(a[5].pt(), a[6].pt())
+                } else {
+                    // il foglio meno 10 mm di margine
+                    let l = &st.doc.layouts[li.min(st.doc.layouts.len() - 1)];
+                    BBox::from_pts(p2(10.0, 10.0), p2(l.paper_w - 10.0, l.paper_h - 10.0))
+                };
+                let rows = a[1].num().round().max(1.0) as usize;
+                let cols = a[2].num().round().max(1.0) as usize;
+                let rects = finmul_rects(a[0].text(), a[1].text(), rows, cols, a[3].num().max(0.0), bb);
+                if rects.is_empty() || rects.iter().any(|r| r.width() < 1e-6 || r.height() < 1e-6) {
+                    st.msg("L'area è troppo piccola per questa disposizione.");
                     return;
                 }
-                let n: usize = a[0].text().parse().unwrap_or(4);
-                let (cols, rows) = match (n, a[1].text()) {
-                    (4, _) => (2, 2),
-                    (k, "O") => (1, k),
-                    (k, _) => (k, 1),
-                };
-                let (w, h) = (bb.width() / cols as f64, bb.height() / rows as f64);
                 let ext = st.doc.extents(Space::Model);
-                let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * h / w) * 1.05) };
                 st.checkpoint("Finestre multiple");
-                for i in 0..cols {
-                    for j in 0..rows {
-                        let c = bb.min + p2(w * (i as f64 + 0.5), h * (j as f64 + 0.5));
-                        st.add(Geom::Viewport { c, w, h, view_c: vc, view_h: vh.max(1e-6), on: true });
-                    }
+                for r in &rects {
+                    let (w, h) = (r.width(), r.height());
+                    let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * h / w) * 1.05) };
+                    st.add(Geom::Viewport { c: r.center(), w, h, view_c: vc, view_h: vh.max(1e-6), on: true });
                 }
-                st.msg(format!("Create {} finestre.", cols * rows));
+                st.msg(format!("Create {} finestre. Doppio clic dentro una finestra per spostare o zoomare la vista.", rects.len()));
             },
         ),
         "vpmax" => form("vpmax", vec![Step::Pick("Selezionare la finestra da ingrandire:", is_vp)], |st, a| {
@@ -648,6 +657,9 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "manual" => form("manual", vec![], |st, _| st.panel_request = Some("manual")),
         "video" => form("video", vec![], |st, _| st.panel_request = Some("video")),
         "doclinks" => form("doclinks", vec![], |st, _| st.panel_request = Some("doclinks")),
+        "theme" => form("theme", vec![], |st, _| st.panel_request = Some("theme")),
+        "pagesetup" => form("pagesetup", vec![], |st, _| st.panel_request = Some("pagesetup")),
+        "drawingrecovery" => form("drawingrecovery", vec![], |st, _| st.panel_request = Some("recover")),
         "fileforget" => form("fileforget", vec![], |st, _| st.panel_request = Some("fileforget")),
         "odaponte" => form(
             "odaponte",
@@ -1818,5 +1830,30 @@ fn dsl_call(st: &State, a: &[String]) -> String {
             pic.replace("YYYY", &format!("{y:04}")).replace("YY", &format!("{:02}", y % 100)).replace("MO", &format!("{mo:02}")).replace("DD", &format!("{d:02}")).replace("HH", &format!("{h:02}")).replace("MM", &format!("{mi:02}")).replace("SS", &format!("{s:02}"))
         }
         _ => format!("$({},??)", a[0]),
+    }
+}
+
+/// I riquadri di FINMUL: 1, 2 (O/V), 3 con una grande (S/D/O/T), 4, griglia righe × colonne.
+pub fn finmul_rects(kind: &str, opt: &str, rows: usize, cols: usize, g: f64, bb: BBox) -> Vec<BBox> {
+    let (x0, y0, w, h) = (bb.min.x, bb.min.y, bb.width(), bb.height());
+    let r = |x: f64, y: f64, w: f64, h: f64| BBox::from_pts(p2(x, y), p2(x + w, y + h));
+    let grid = |nr: usize, nc: usize| -> Vec<BBox> {
+        let (cw, ch) = ((w - g * (nc as f64 - 1.0)) / nc as f64, (h - g * (nr as f64 - 1.0)) / nr as f64);
+        // dall'alto a sinistra, riga per riga
+        (0..nr).flat_map(|i| (0..nc).map(move |j| (i, j))).map(|(i, j)| r(x0 + j as f64 * (cw + g), y0 + (nr - 1 - i) as f64 * (ch + g), cw, ch)).collect()
+    };
+    let (w1, h1) = ((w - g) * 0.6, (h - g) * 0.6);
+    let (w2, h2) = (w - g - w1, h - g - h1);
+    let (hh, ww) = ((h - g) / 2.0, (w - g) / 2.0);
+    match (kind, opt) {
+        ("1", _) => vec![bb],
+        ("2", "O") => grid(2, 1),
+        ("2", _) => grid(1, 2),
+        ("3", "D") => vec![r(x0 + w2 + g, y0, w1, h), r(x0, y0 + hh + g, w2, hh), r(x0, y0, w2, hh)],
+        ("3", "O") => vec![r(x0, y0 + h2 + g, w, h1), r(x0, y0, ww, h2), r(x0 + ww + g, y0, ww, h2)],
+        ("3", "T") => vec![r(x0, y0, w, h1), r(x0, y0 + h1 + g, ww, h2), r(x0 + ww + g, y0 + h1 + g, ww, h2)],
+        ("3", _) => vec![r(x0, y0, w1, h), r(x0 + w1 + g, y0 + hh + g, w2, hh), r(x0 + w1 + g, y0, w2, hh)],
+        ("G", _) => grid(rows.clamp(1, 20), cols.clamp(1, 20)),
+        _ => grid(2, 2),
     }
 }

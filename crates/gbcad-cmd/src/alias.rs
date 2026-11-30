@@ -89,6 +89,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("block", "Crea blocco", &["B", "BL", "BLOCK", "BLOCCO"]),
     ("insert", "Inserisci blocco", &["I", "INS", "INSERT", "INSERISCI"]),
     ("mview", "Finestra di layout", &["MV", "VP", "MVIEW", "VPORT", "FINESTRA"]),
+    ("vpclip", "Ritaglia finestra di layout (sagomata)", &["VPCLIP", "RITAGLIAFINESTRA", "RF"]),
     // modifica
     ("erase", "Cancella", &["E", "ERASE", "CANCELLA", "DEL"]),
     ("move", "Sposta", &["M", "MOVE", "SPOSTA"]),
@@ -365,6 +366,9 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("manual", "Apre il manuale", &["MANUALE", "MANUAL"]),
     ("video", "Apre il video di esempio", &["VIDEO", "DIMOSTRAZIONE"]),
     ("doclinks", "Collegamenti a manuale e video", &["COLLEGAMENTI", "LINK"]),
+    ("theme", "Tema colori chiaro/scuro dell'interfaccia", &["COLORTHEME", "TEMA", "TEMACOLORI"]),
+    ("pagesetup", "Imposta pagina: foglio del layout (formati salvati)", &["PAGESETUP", "IMPOSTAPAGINA", "IMPOSTAPAG"]),
+    ("drawingrecovery", "Gestione recupero disegni (salvataggi automatici)", &["DRAWINGRECOVERY", "RECUPERODISEGNI", "DRM"]),
     ("odaponte", "Converte DWG/DXF in un'altra versione con ODA File Converter", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
     ("fileforget", "Scollega il disegno dal suo file (Salva chiederà dove)", &["SCOLLEGA"]),
     ("wipeoutframe", "Bordo delle maschere sì/no", &["WIPEOUTFRAME", "BORDOMASCHERA"]),

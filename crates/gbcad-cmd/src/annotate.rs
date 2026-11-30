@@ -590,8 +590,8 @@ struct HatchEdit {
 
 impl HatchEdit {
     fn ask_opt(&self, st: &mut State) {
-        st.ask(Want::Value, "Opzione [Motivo/Scala/Angolo/Pieno/Sfumatura] <Motivo>:");
-        st.kw(&[("M", "Motivo"), ("S", "Scala"), ("A", "Angolo"), ("P", "Pieno"), ("F", "sFumatura")]);
+        st.ask(Want::Value, "Opzione [Motivo/Scala/Angolo/Pieno/Sfumatura/ASsociativo] <Motivo>:");
+        st.kw(&[("M", "Motivo"), ("S", "Scala"), ("A", "Angolo"), ("P", "Pieno"), ("F", "sFumatura"), ("AS", "ASsociativo")]);
     }
 }
 
@@ -626,6 +626,22 @@ impl Command for HatchEdit {
                     "S" => st.ask(Want::Value, "Nuova scala:"),
                     "A" => st.ask(Want::Value, "Nuovo angolo:"),
                     "P" | "F" => return self.apply(st, &k, 0.0, ""),
+                    "AS" => {
+                        let id = self.id.unwrap_or(0);
+                        st.checkpoint("Associatività del tratteggio");
+                        if st.doc.hatch_assoc.remove(&id).is_some() {
+                            st.msg("Il tratteggio non è più associativo.");
+                        } else {
+                            match hatch_sources(st, id) {
+                                Some(a) => {
+                                    st.doc.hatch_assoc.insert(id, a);
+                                    st.msg("Il tratteggio ora è associativo: segue il contorno.");
+                                }
+                                None => st.msg("Nessun contorno trovato attorno al tratteggio."),
+                            }
+                        }
+                        return Flow::Done;
+                    }
                     _ => st.ask(Want::Text, "Nome del motivo (ANSI31, AR-CONC, …):"),
                 }
                 self.what = Some(k);
@@ -647,6 +663,47 @@ impl Command for HatchEdit {
         }
         Flow::Continue
     }
+}
+
+/// Gli oggetti che fanno da contorno a un tratteggio esistente (per renderlo associativo).
+pub fn hatch_sources(st: &State, id: EntityId) -> Option<gbcad_core::assoc::HatchAssoc> {
+    let Some(Geom::Hatch { loops, .. }) = st.doc.get(id).map(|e| &e.geom) else { return None };
+    // contorni che coincidono con un oggetto chiuso: associatività per oggetti
+    let mut objs = Vec::new();
+    for l in loops {
+        let poly = hatch::loop_polys(std::slice::from_ref(l), 0.01);
+        let a0 = hatch::hatch_area(std::slice::from_ref(l)).abs();
+        let hit = st.doc.ents().iter().filter(|e| e.id != id).find(|e| {
+            hatch::closed_loop(&e.geom).map(|c| (hatch::hatch_area(std::slice::from_ref(&c)).abs() - a0).abs() <= a0 * 1e-3 + 1e-9 && poly.first().map(|p| p.iter().all(|q| gbcad_core::tess::tessellate(&e.geom, 0.01).iter().flat_map(|pl| pl.windows(2)).any(|w| seg_dist(*q, w[0], w[1]) < 1e-3 * (1.0 + a0.sqrt())))).unwrap_or(false)).unwrap_or(false)
+        });
+        match hit {
+            Some(e) => objs.push(e.id),
+            None => {
+                objs.clear();
+                break;
+            }
+        }
+    }
+    if !objs.is_empty() {
+        return Some(gbcad_core::assoc::HatchAssoc::new(&st.doc, objs, false));
+    }
+    // altrimenti per punto interno, con i segmenti che formano i suoi contorni
+    let (segs, own, tol) = crate::annot::boundary_segments_owned(st);
+    let polys = hatch::loop_polys(loops, tol);
+    let seed = gbcad_core::assoc::interior_point(&polys)?;
+    let lp = hatch::find_boundary(&segs, seed, tol)?;
+    let src = gbcad_core::assoc::sources_of(&lp, &segs, &own, tol);
+    (!src.is_empty()).then(|| gbcad_core::assoc::HatchAssoc::new(&st.doc, src, true))
+}
+
+fn seg_dist(p: P2, a: P2, b: P2) -> f64 {
+    let d = b - a;
+    let l2 = d.dot(d);
+    if l2 < 1e-24 {
+        return p.dist(a);
+    }
+    let t = ((p - a).dot(d) / l2).clamp(0.0, 1.0);
+    p.dist(a + d * t)
 }
 
 impl HatchEdit {

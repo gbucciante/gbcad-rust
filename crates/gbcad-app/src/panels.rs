@@ -210,6 +210,7 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
         ui.separator();
         let mut g = ents[0].geom.clone();
         let g0 = g.clone();
+        let hassoc = eng.st.doc.hatch_assoc.contains_key(&ents[0].id);
         egui::Grid::new("geom").num_columns(2).show(ui, |ui| {
             let num = |ui: &mut egui::Ui, label: &str, v: &mut f64| {
                 ui.label(label);
@@ -284,6 +285,9 @@ pub fn properties(ui: &mut egui::Ui, eng: &mut Engine) {
                     }
                     ui.label("Area");
                     ui.label(format!("{:.4}", gbcad_core::hatch::hatch_area(loops)));
+                    ui.end_row();
+                    ui.label("Associativo");
+                    ui.label(if hassoc { "Sì" } else { "No" }).on_hover_text("Cambia con MODIFTRATT (HATCHEDIT) → ASsociativo");
                     ui.end_row();
                 }
                 Geom::Solid3d { mesh } => {

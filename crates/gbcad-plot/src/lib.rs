@@ -23,7 +23,8 @@ pub enum Prim {
     /// testo: inizio della linea di base, altezza, rotazione, fattore di larghezza
     Text { p: P2, height: f64, rot: f64, wf: f64, text: String, rgb: [u8; 3] },
     /// inizio e fine di un ritaglio rettangolare (finestre dei layout)
-    ClipBegin { min: P2, max: P2 },
+    /// ritaglio rettangolare, o sul poligono `poly` se non è vuoto (finestre sagomate)
+    ClipBegin { min: P2, max: P2, poly: Vec<P2> },
     ClipEnd,
 }
 
@@ -207,7 +208,8 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     }
                     let k = h / view_h;
                     let m = Affine::translate(*c).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-*view_c));
-                    prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0) });
+                    let shape = doc.vp_clip_pts(e);
+                    prims.push(Prim::ClipBegin { min: *c - p2(w / 2.0, h / 2.0), max: *c + p2(w / 2.0, h / 2.0), poly: shape.clone().unwrap_or_default() });
                     // PSLTSCALE = 1: i tratteggi delle linee hanno la stessa lunghezza sul foglio
                     let frozen = doc.vp_frozen.get(&e.id);
                     doc.anno_vp.set(Some(view_h / h));
@@ -223,7 +225,14 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     let lay = doc.entity_layer(e);
                     if lay.map(|l| l.plot && l.visible()).unwrap_or(true) {
                         let (a, b) = (*c - p2(w / 2.0, h / 2.0), *c + p2(w / 2.0, h / 2.0));
-                        prims.push(Prim::Stroke { pts: vec![a, p2(b.x, a.y), b, p2(a.x, b.y), a], rgb: plot_rgb(doc, e, s), width: if s.lineweights { doc.lineweight_mm(e) } else { 0.18 } });
+                        let pts = match shape {
+                            Some(mut p) => {
+                                p.push(p[0]);
+                                p
+                            }
+                            None => vec![a, p2(b.x, a.y), b, p2(a.x, b.y), a],
+                        };
+                        prims.push(Prim::Stroke { pts, rgb: plot_rgb(doc, e, s), width: if s.lineweights { doc.lineweight_mm(e) } else { 0.18 } });
                     }
                 } else {
                     add_entity(&mut prims, doc, e, &id, s, 1.0);

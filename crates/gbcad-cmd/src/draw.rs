@@ -27,6 +27,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "block" => Box::new(BlockCmd::default()),
         "insert" => Box::new(InsertCmd::default()),
         "mview" => Box::new(MviewCmd::default()),
+        "vpclip" => Box::new(VpClipCmd::default()),
         _ => return None,
     })
 }
@@ -1320,9 +1321,64 @@ impl InsertCmd {
 
 /* ---------------- FINESTRA DI LAYOUT ---------------- */
 
+/// Contorno chiuso di un oggetto, come poligono (per le finestre sagomate).
+pub fn closed_outline(g: &Geom) -> Option<Vec<P2>> {
+    let lp = gbcad_core::hatch::closed_loop(g)?;
+    let bb = gbcad_core::hatch::loops_bbox(&gbcad_core::hatch::loop_polys(std::slice::from_ref(&lp), 0.0));
+    let tol = ((bb.width() + bb.height()) * 1e-3).max(1e-6);
+    let mut p = gbcad_core::hatch::loop_polys(std::slice::from_ref(&lp), tol).into_iter().next()?;
+    if p.len() > 1 && p[0].dist(*p.last().unwrap()) < 1e-9 {
+        p.pop();
+    }
+    (p.len() >= 3).then_some(p)
+}
+
+/// Nuova finestra di layout nel riquadro dato, con tutto il modello visibile.
+fn new_viewport(st: &mut State, bb: BBox) -> EntityId {
+    let ext = st.doc.extents(Space::Model);
+    let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * bb.height() / bb.width()) * 1.05) };
+    st.add(Geom::Viewport { c: bb.center(), w: bb.width(), h: bb.height(), view_c: vc, view_h: vh.max(1e-6), on: true })
+}
+
+/// Sagoma una finestra: il riquadro si adatta al contorno, la scala della vista resta la stessa.
+pub fn clip_viewport(st: &mut State, id: EntityId, pts: &[P2]) {
+    let bb = pts.iter().fold(BBox::EMPTY, |mut b, p| {
+        b.add(*p);
+        b
+    });
+    if bb.width() < 1e-9 || bb.height() < 1e-9 {
+        return;
+    }
+    if let Some(Geom::Viewport { c, w, h, view_c, view_h, .. }) = st.doc.get_mut(id).map(|e| &mut e.geom) {
+        let k = *h / view_h.max(1e-12);
+        let nc = bb.center();
+        *view_c = *view_c + (nc - *c) * (1.0 / k);
+        *view_h = bb.height() / k;
+        *c = nc;
+        *w = bb.width();
+        *h = bb.height();
+    }
+    st.doc.set_vp_clip(id, Some(pts));
+}
+
+/* ---------------- FINESTRA DI LAYOUT ---------------- */
+
 #[derive(Default)]
 struct MviewCmd {
     a: Option<P2>,
+    /// 1 = scelta dell'oggetto, 2 = punti del poligono
+    mode: u8,
+    poly: Vec<P2>,
+}
+
+impl MviewCmd {
+    fn ask_poly(&self, st: &mut State) {
+        let base = self.poly.last().copied();
+        st.ask_pt(if self.poly.len() < 3 { "Specificare punto successivo:" } else { "Specificare punto successivo o [Chiudi] <Chiudi>:" }, base);
+        if self.poly.len() >= 3 {
+            st.kw(&[("C", "Chiudi")]);
+        }
+    }
 }
 
 impl Command for MviewCmd {
@@ -1334,25 +1390,164 @@ impl Command for MviewCmd {
             st.msg("Il comando funziona nei layout: passare alla scheda Layout1.");
             return Flow::Done;
         }
-        st.ask_pt("Specificare angolo della finestra:", None);
+        st.ask_pt("Specificare angolo della finestra o [Oggetto/Poligonale]:", None);
+        st.kw(&[("O", "Oggetto"), ("P", "Poligonale")]);
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
-        match (self.a, inp) {
-            (None, Input::Point(p)) => {
+        match (self.mode, self.a, inp) {
+            (0, None, Input::Keyword(k)) if k == "O" => {
+                self.mode = 1;
+                st.ask(Want::Entity, "Selezionare l'oggetto da trasformare in finestra (polilinea chiusa, cerchio, ellisse, spline):");
+                Flow::Continue
+            }
+            (0, None, Input::Keyword(k)) if k == "P" => {
+                self.mode = 2;
+                st.ask_pt("Specificare punto iniziale:", None);
+                Flow::Continue
+            }
+            (1, _, Input::Pick(id, _)) => {
+                let Some(pts) = st.doc.get(id).and_then(|e| closed_outline(&e.geom)) else {
+                    st.msg("Serve un oggetto chiuso.");
+                    return Flow::Continue;
+                };
+                st.checkpoint("Finestra da oggetto");
+                let bb = pts.iter().fold(BBox::EMPTY, |mut b, p| {
+        b.add(*p);
+        b
+    });
+                let vp = new_viewport(st, bb);
+                st.doc.remove(&[id]);
+                st.doc.set_vp_clip(vp, Some(&pts));
+                st.msg("Finestra sagomata creata.");
+                Flow::Done
+            }
+            (2, _, Input::Point(p)) => {
+                self.poly.push(p);
+                self.ask_poly(st);
+                Flow::Continue
+            }
+            (2, _, Input::Keyword(_) | Input::Enter) if self.poly.len() >= 3 => {
+                st.checkpoint("Finestra poligonale");
+                let bb = self.poly.iter().fold(BBox::EMPTY, |mut b, p| {
+        b.add(*p);
+        b
+    });
+                let vp = new_viewport(st, bb);
+                st.doc.set_vp_clip(vp, Some(&self.poly));
+                st.msg("Finestra poligonale creata.");
+                Flow::Done
+            }
+            (0, None, Input::Point(p)) => {
                 self.a = Some(p);
                 st.ask_pt("Specificare angolo opposto:", Some(p));
                 Flow::Continue
             }
-            (Some(a), Input::Point(b)) => {
+            (0, Some(a), Input::Point(b)) => {
                 let bb = BBox::from_pts(a, b);
                 if bb.width() < 1e-6 || bb.height() < 1e-6 {
                     return Flow::Continue;
                 }
-                let ext = st.doc.extents(Space::Model);
-                let (vc, vh) = if ext.is_empty() { (P2::ZERO, 100.0) } else { (ext.center(), ext.height().max(ext.width() * bb.height() / bb.width()) * 1.05) };
                 st.checkpoint("Finestra");
-                st.add(Geom::Viewport { c: bb.center(), w: bb.width(), h: bb.height(), view_c: vc, view_h: vh.max(1e-6), on: true });
+                new_viewport(st, bb);
+                Flow::Done
+            }
+            (_, _, Input::Enter) => Flow::Done,
+            _ => Flow::Continue,
+        }
+    }
+    fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
+        if self.mode == 2 && !self.poly.is_empty() {
+            let mut v: Vec<Vertex> = self.poly.iter().chain(std::iter::once(&c)).map(|p| Vertex { p: *p, bulge: 0.0 }).collect();
+            v.dedup_by(|a, b| a.p.dist(b.p) < 1e-12);
+            return vec![Geom::Polyline { verts: v, closed: true, width: 0.0 }];
+        }
+        self.a.map(|a| vec![rect_geom(a, c)]).unwrap_or_default()
+    }
+}
+
+/* ---------------- RITAGLIA FINESTRA (VPCLIP) ---------------- */
+
+#[derive(Default)]
+struct VpClipCmd {
+    vp: Option<EntityId>,
+    poly: Vec<P2>,
+    polygonal: bool,
+}
+
+impl Command for VpClipCmd {
+    fn name(&self) -> &'static str {
+        "vpclip"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        if st.doc.space == Space::Model {
+            st.msg("Il comando funziona nei layout.");
+            return Flow::Done;
+        }
+        if let Some(&id) = st.sel.iter().find(|i| matches!(st.doc.get(**i).map(|e| &e.geom), Some(Geom::Viewport { .. }))) {
+            st.sel.clear();
+            return self.input(st, Input::Pick(id, P2::ZERO));
+        }
+        st.ask(Want::Entity, "Selezionare la finestra da ritagliare:");
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match (self.vp, inp) {
+            (None, Input::Pick(id, _)) => {
+                if !matches!(st.doc.get(id).map(|e| &e.geom), Some(Geom::Viewport { .. })) {
+                    st.msg("L'oggetto non è una finestra di layout.");
+                    return Flow::Continue;
+                }
+                self.vp = Some(id);
+                if st.doc.vp_clip.contains_key(&id) {
+                    st.ask(Want::Entity, "Selezionare oggetto di ritaglio o [Poligonale/Elimina] <Poligonale>:");
+                    st.kw(&[("P", "Poligonale"), ("E", "Elimina")]);
+                } else {
+                    st.ask(Want::Entity, "Selezionare oggetto di ritaglio o [Poligonale] <Poligonale>:");
+                    st.kw(&[("P", "Poligonale")]);
+                }
+                Flow::Continue
+            }
+            (Some(vp), Input::Keyword(k)) if k == "E" && !self.polygonal => {
+                st.checkpoint("Elimina ritaglio finestra");
+                st.doc.set_vp_clip(vp, None);
+                st.msg("Ritaglio eliminato: la finestra torna rettangolare.");
+                Flow::Done
+            }
+            (Some(_), Input::Keyword(k)) if k == "P" && !self.polygonal => {
+                self.polygonal = true;
+                st.ask_pt("Specificare punto iniziale:", None);
+                Flow::Continue
+            }
+            (Some(_), Input::Enter) if !self.polygonal => {
+                self.polygonal = true;
+                st.ask_pt("Specificare punto iniziale:", None);
+                Flow::Continue
+            }
+            (Some(vp), Input::Pick(id, _)) if !self.polygonal => {
+                let Some(pts) = st.doc.get(id).and_then(|e| closed_outline(&e.geom)) else {
+                    st.msg("Serve un oggetto chiuso (polilinea, cerchio, ellisse, spline).");
+                    return Flow::Continue;
+                };
+                st.checkpoint("Ritaglia finestra");
+                st.doc.remove(&[id]);
+                clip_viewport(st, vp, &pts);
+                st.msg("Finestra ritagliata sulla sagoma.");
+                Flow::Done
+            }
+            (Some(_), Input::Point(p)) if self.polygonal => {
+                self.poly.push(p);
+                st.ask_pt(if self.poly.len() < 3 { "Specificare punto successivo:" } else { "Specificare punto successivo o [Chiudi] <Chiudi>:" }, Some(p));
+                if self.poly.len() >= 3 {
+                    st.kw(&[("C", "Chiudi")]);
+                }
+                Flow::Continue
+            }
+            (Some(vp), Input::Keyword(_) | Input::Enter) if self.polygonal && self.poly.len() >= 3 => {
+                st.checkpoint("Ritaglia finestra");
+                let pts = self.poly.clone();
+                clip_viewport(st, vp, &pts);
+                st.msg("Finestra ritagliata sul poligono.");
                 Flow::Done
             }
             (_, Input::Enter) => Flow::Done,
@@ -1360,7 +1555,11 @@ impl Command for MviewCmd {
         }
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
-        self.a.map(|a| vec![rect_geom(a, c)]).unwrap_or_default()
+        if self.poly.is_empty() {
+            return vec![];
+        }
+        let v: Vec<Vertex> = self.poly.iter().chain(std::iter::once(&c)).map(|p| Vertex { p: *p, bulge: 0.0 }).collect();
+        vec![Geom::Polyline { verts: v, closed: true, width: 0.0 }]
     }
 }
 
