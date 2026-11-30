@@ -315,7 +315,10 @@ pub fn find_snap(doc: &Document, ents: &[Entity], cursor: P2, aperture: f64, mod
         }
         let mut sub = Vec::new();
         doc.flatten(e, &mut sub, 0);
+        // sottoposto PDF: le sue linee vettoriali valgono come linee (PDFOSNAP)
+        let pdf: Vec<Entity> = sub.iter().flat_map(|x| crate::underlay::world_lines(&x.geom, &probe)).map(Entity::new).collect();
         flat.extend(sub);
+        flat.extend(pdf);
     }
     for e in &flat {
         geom_points(&e.geom, modes, &mut hits);

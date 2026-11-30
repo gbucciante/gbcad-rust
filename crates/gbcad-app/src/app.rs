@@ -665,6 +665,11 @@ impl App {
             return t.clone();
         }
         let real = self.resolve(path);
+        // un PDF sottoposto: le sue linee (SVG accanto all'immagine) servono allo snap
+        let svg = real.with_extension("svg");
+        if svg.is_file() && gbcad_core::underlay::get(path).is_none() {
+            crate::pdfunder::load_vectors(&svg, Some(path));
+        }
         let tex = image::open(&real).ok().map(|img| {
             // le immagini molto grandi si riducono per la memoria video
             let img = if img.width().max(img.height()) > 4096 { img.thumbnail(4096, 4096) } else { img };
@@ -3598,6 +3603,10 @@ impl eframe::App for App {
                             self.pdf_dlg = None;
                             let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                             self.eng.st.msg(format!("PDF «{name}», pagina {page}: {:.1} x {:.1} mm. Indicare il punto di inserimento (angolo in basso a sinistra).", w, w * ph as f64 / pw.max(1) as f64));
+                            match crate::pdfunder::write_vectors(&path, page, &png) {
+                                Ok(n) => self.eng.st.msg(format!("Snap sul PDF attivo: {n} linee vettoriali.")),
+                                Err(e) => self.eng.st.msg(e),
+                            }
                             self.eng.attach_pdf(&png.to_string_lossy(), pw, ph, w);
                         }
                         Err(e) => dlg.err = Some(format!("Pagina non disegnata: {e}")),
