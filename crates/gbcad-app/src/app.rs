@@ -58,6 +58,8 @@ pub struct App {
     saved_modes: gbcad_cmd::Modes,
     options: Option<crate::options::OptionsUi>,
     /// menu del tasto destro aperto in questo punto dello schermo
+    /// il clic è cominciato con un menu aperto: serve solo a chiuderlo
+    press_in_menu: bool,
     rc_menu: Option<Pos2>,
     show_dimstyle: bool,
     show_textstyle: bool,
@@ -171,6 +173,7 @@ impl App {
             saved_modes: Default::default(),
             options: None,
             rc_menu: None,
+            press_in_menu: false,
             show_dimstyle: false,
             show_textstyle: false,
             ds_sel: String::new(),
@@ -2682,7 +2685,15 @@ impl App {
             // sopra il disegno solo se non c'è una finestra (comandi, proprietà, dialoghi) sopra il cursore:
             // lì resta la freccia di sistema e il mirino non si disegna sotto la finestra
             let canvas_layer = ui.layer_id();
-            let inside = hover.is_some_and(|h| rect.contains(h) && ctx.layer_id_at(h).is_none_or(|l| l == canvas_layer));
+            // con un menu aperto (barra dei menu, tendine della barra multifunzione, menu contestuale)
+            // sul disegno c'è la freccia, come in AutoCAD: il mirino non resta sotto il menu
+            // e il clic che chiude il menu non arriva al disegno
+            let popup_open = Self::menu_open(ctx);
+            if ctx.input(|i| i.pointer.any_pressed()) {
+                self.press_in_menu = popup_open;
+            }
+            let block_click = popup_open || self.press_in_menu;
+            let inside = !popup_open && hover.is_some_and(|h| rect.contains(h) && ctx.layer_id_at(h).is_none_or(|l| l == canvas_layer));
             let vp_now = self.vp_affine();
             let in_vp = match (&vp_now, hover) {
                 (Some((_, a, b)), Some(h)) => BBox::from_pts(*a, *b).contains(view.to_world(rect, h)),
@@ -2990,7 +3001,7 @@ impl App {
             // clic
             let (lwt, model) = (self.eng.st.modes.lwt, self.space() == Space::Model);
             let picked_at = |p: P2| gbcad_core::snap::pick(&self.eng.st.doc, &near_in(&self.dcache, &self.eng.st.doc, lwt, model, p, picktol), p, picktol);
-            if resp.clicked_by(PointerButton::Primary) {
+            if !block_click && resp.clicked_by(PointerButton::Primary) {
                 if let Some((gid, gi)) = self.grip.take() {
                     if let Some(e) = self.eng.st.doc.get(gid).cloned() {
                         self.eng.st.checkpoint("Modifica con i grip");
@@ -3067,7 +3078,7 @@ impl App {
                     }
                 }
             }
-            if resp.drag_started_by(PointerButton::Primary) && matches!(want, Want::Idle | Want::Selection) && self.box_start.is_none() && self.grip.is_none() {
+            if !block_click && resp.drag_started_by(PointerButton::Primary) && matches!(want, Want::Idle | Want::Selection) && self.box_start.is_none() && self.grip.is_none() {
                 if let Some(o) = ctx.input(|i| i.pointer.press_origin()) {
                     self.box_start = Some((to_world(o), o));
                 }
@@ -3080,7 +3091,7 @@ impl App {
                     }
                 }
             }
-            if resp.clicked_by(PointerButton::Secondary) {
+            if !block_click && resp.clicked_by(PointerButton::Secondary) {
                 if self.grip.is_some() {
                     self.grip = None;
                 } else {
@@ -3102,6 +3113,12 @@ impl App {
     }
 
     /// Menu di scelta rapida del tasto destro, come in AutoCAD.
+    /// C'è un menu aperto? Menu, tendine e menu contestuali stanno nel livello Foreground
+    /// (le finestre in Middle, i suggerimenti in Tooltip).
+    fn menu_open(ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground))
+    }
+
     fn rc_menu_ui(&mut self, ctx: &egui::Context) {
         let Some(at) = self.rc_menu else { return };
         let mut go: Option<&str> = None;
