@@ -87,6 +87,8 @@ pub struct App {
     /// il clic è cominciato con un menu aperto: serve solo a chiuderlo
     press_in_menu: bool,
     rc_menu: Option<Pos2>,
+    /// menu del grip di una polilinea (tasto destro sul grip): posizione, oggetto, grip
+    grip_menu: Option<(Pos2, EntityId, usize)>,
     show_dimstyle: bool,
     show_textstyle: bool,
     ds_sel: String,
@@ -213,6 +215,7 @@ impl App {
             saved_modes: Default::default(),
             options: None,
             rc_menu: None,
+            grip_menu: None,
             press_in_menu: false,
             show_dimstyle: false,
             show_textstyle: false,
@@ -3291,8 +3294,11 @@ impl App {
                 }
             }
             if !block_click && resp.clicked_by(PointerButton::Secondary) {
+                let pl_grip = grip_under.filter(|(id, _)| self.eng.is_idle() && matches!(self.eng.st.doc.get(*id).map(|e| &e.geom), Some(Geom::Polyline { .. })));
                 if self.grip.is_some() {
                     self.grip = None;
+                } else if let (Some((id, gi)), Some(h)) = (pl_grip, hover) {
+                    self.grip_menu = Some((h, id, gi));
                 } else {
                     use crate::prefs::RcAct;
                     let a = if !self.eng.is_idle() { self.prefs.rc_cmd } else if self.eng.st.sel.is_empty() { self.prefs.rc_none } else { self.prefs.rc_sel };
@@ -3316,6 +3322,85 @@ impl App {
     /// (le finestre in Middle, i suggerimenti in Tooltip).
     fn menu_open(ctx: &egui::Context) -> bool {
         ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground))
+    }
+
+    /// Menu del grip di una polilinea, come i grip multifunzione di AutoCAD.
+    fn grip_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some((at, id, gi)) = self.grip_menu else { return };
+        let Some(Geom::Polyline { verts, closed, .. }) = self.eng.st.doc.get(id).map(|e| e.geom.clone()) else {
+            self.grip_menu = None;
+            return;
+        };
+        let n = verts.len();
+        let segs = gbcad_core::grips::pline_segs(n, closed);
+        // grip di vertice o di metà segmento
+        let (vertex, seg) = if gi < n { (Some(gi), None) } else { (None, Some(gi - n)) };
+        let mut go: Option<&str> = None;
+        let area = egui::Area::new(egui::Id::new("grip_menu")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(170.0);
+                if ui.button(if vertex.is_some() { "Stira vertice" } else { "Stira" }).clicked() {
+                    go = Some("stretch");
+                }
+                if ui.add_enabled(segs > 0, egui::Button::new("Aggiungi vertice")).clicked() {
+                    go = Some("add");
+                }
+                if vertex.is_some() && ui.add_enabled(n > if closed { 3 } else { 2 }, egui::Button::new("Rimuovi vertice")).clicked() {
+                    go = Some("remove");
+                }
+                if let Some(j) = seg {
+                    if verts[j].bulge == 0.0 {
+                        if ui.button("Converti in arco").clicked() {
+                            go = Some("arc");
+                        }
+                    } else if ui.button("Converti in linea").clicked() {
+                        go = Some("line");
+                    }
+                }
+            });
+        });
+        let close = area.response.clicked_elsewhere() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let g = self.eng.st.doc.get(id).map(|e| e.geom.clone()).unwrap();
+        let set = |app: &mut App, label: &str, ng: Geom| {
+            app.eng.st.checkpoint(label);
+            if let Some(e) = app.eng.st.doc.get_mut(id) {
+                e.geom = ng;
+            }
+        };
+        match go {
+            Some("stretch") => {
+                self.grip = Some((id, gi));
+                self.eng.st.msg("** STIRA ** Specificare punto di stiramento (Esc per annullare):");
+            }
+            Some("add") => {
+                // dopo il vertice (o a metà del segmento): il nuovo vertice segue il puntatore
+                let after = vertex.map(|v| if v < segs { v } else { v - 1 }).or(seg).unwrap_or(0);
+                let m = gbcad_core::grips::seg_mid(&verts[after], verts[(after + 1) % n].p);
+                set(self, "Aggiungi vertice", gbcad_core::grips::pline_add_vertex(&g, after, m));
+                self.grip = Some((id, after + 1));
+                self.eng.st.msg("** AGGIUNGI VERTICE ** Specificare il nuovo vertice:");
+            }
+            Some("remove") => {
+                if let Some(ng) = vertex.and_then(|v| gbcad_core::grips::pline_remove_vertex(&g, v)) {
+                    set(self, "Rimuovi vertice", ng);
+                    self.eng.st.msg("Vertice rimosso.");
+                }
+            }
+            Some("arc") => {
+                let j = seg.unwrap_or(0);
+                set(self, "Converti in arco", gbcad_core::grips::pline_set_bulge(&g, j, 0.4));
+                // il grip a metà arco segue il puntatore
+                self.grip = Some((id, n + j));
+                self.eng.st.msg("** CONVERTI IN ARCO ** Specificare il punto medio dell'arco:");
+            }
+            Some("line") => {
+                set(self, "Converti in linea", gbcad_core::grips::pline_set_bulge(&g, seg.unwrap_or(0), 0.0));
+            }
+            _ => {}
+        }
+        if go.is_some() || close {
+            self.grip_menu = None;
+        }
     }
 
     fn rc_menu_ui(&mut self, ctx: &egui::Context) {
@@ -3527,6 +3612,7 @@ impl eframe::App for App {
         self.spell_window(ctx);
         self.options_window(ctx);
         self.rc_menu_ui(ctx);
+        self.grip_menu_ui(ctx);
         if self.eng.st.modes != self.saved_modes {
             self.save_prefs();
         }
