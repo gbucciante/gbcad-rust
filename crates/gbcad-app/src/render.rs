@@ -618,3 +618,55 @@ pub fn draw_dyn_grip(p: &Painter, c: Pos2, kind: char, col: Color32) {
         _ => tri(vec![c + vec2(-s, -s * 0.6), c + vec2(s, -s * 0.6), c + vec2(0.0, s * 0.8)]),
     }
 }
+
+/// Copre con il colore del foglio la parte del rettangolo `vr` fuori dal poligono (finestre di
+/// layout sagomate): egui ritaglia solo a rettangoli, così il contenuto resta dentro la sagoma.
+pub fn mask_outside(painter: &egui::Painter, vr: egui::Rect, poly: &[egui::Pos2], col: Color32) {
+    if poly.len() < 3 {
+        return;
+    }
+    let mut prev: Option<(Vec<(f32, f32)>, f32)> = None;
+    let flush = |iv: &[(f32, f32)], y0: f32, y1: f32| {
+        for (a, b) in iv {
+            if b - a > 0.0 {
+                painter.rect_filled(egui::Rect::from_min_max(egui::pos2(*a, y0), egui::pos2(*b, y1)), 0.0, col);
+            }
+        }
+    };
+    let (top, bottom) = (vr.top().floor(), vr.bottom().ceil());
+    let mut y = top;
+    while y < bottom {
+        let yc = y + 0.5;
+        let mut xs: Vec<f32> = Vec::new();
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            if (a.y > yc) != (b.y > yc) {
+                xs.push(a.x + (yc - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+        xs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        // intervalli fuori dal poligono, dentro il rettangolo
+        let mut out = Vec::new();
+        let mut x = vr.left();
+        for c in xs.chunks(2) {
+            if c.len() == 2 {
+                out.push((x, c[0].clamp(vr.left(), vr.right())));
+                x = c[1].clamp(vr.left(), vr.right());
+            }
+        }
+        out.push((x, vr.right()));
+        match &mut prev {
+            Some((iv, _)) if iv.iter().zip(out.iter()).all(|(p, q)| (p.0 - q.0).abs() < 0.5 && (p.1 - q.1).abs() < 0.5) && iv.len() == out.len() => {}
+            _ => {
+                if let Some((iv, y0)) = prev.take() {
+                    flush(&iv, y0, y);
+                }
+                prev = Some((out, y));
+            }
+        }
+        y += 1.0;
+    }
+    if let Some((iv, y0)) = prev {
+        flush(&iv, y0, bottom);
+    }
+}

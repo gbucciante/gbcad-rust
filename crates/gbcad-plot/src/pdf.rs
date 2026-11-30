@@ -82,7 +82,15 @@ pub fn write_pdf(sheet: &Sheet) -> Vec<u8> {
                 c.extend_from_slice(&winansi(text));
                 c.extend_from_slice(b") Tj ET\n");
             }
-            Prim::ClipBegin { min, max } => line(&mut c, format!("q {} {} {} {} re W n", n(min.x * PT), n(min.y * PT), n((max.x - min.x) * PT), n((max.y - min.y) * PT))),
+            Prim::ClipBegin { min, max, poly } if poly.is_empty() => line(&mut c, format!("q {} {} {} {} re W n", n(min.x * PT), n(min.y * PT), n((max.x - min.x) * PT), n((max.y - min.y) * PT))),
+            Prim::ClipBegin { poly, .. } => {
+                let mut s = String::from("q");
+                for (i, p) in poly.iter().enumerate() {
+                    s.push_str(&format!(" {} {} {}", n(p.x * PT), n(p.y * PT), if i == 0 { "m" } else { "l" }));
+                }
+                s.push_str(" h W n");
+                line(&mut c, s)
+            }
             Prim::ClipEnd => line(&mut c, "Q".into()),
         }
     }

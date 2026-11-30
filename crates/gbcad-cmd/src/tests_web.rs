@@ -85,3 +85,55 @@ fn associative_hatch_by_object_and_dxf_roundtrip() {
     type_all(&mut e, &["AS"]);
     assert_eq!(e.st.doc.hatch_assoc.get(&h).map(|a| a.by_point), Some(false));
 }
+
+#[test]
+fn shaped_viewports_from_object_and_polygon() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "1000,500", ""]);
+    e.st.doc.space = Space::Layout(0);
+    e.st.doc.layouts[0].entities.clear();
+    // un cerchio diventa una finestra sagomata
+    type_all(&mut e, &["C", "100,100", "50"]);
+    let c = e.st.doc.ents()[0].id;
+    type_all(&mut e, &["MVIEW", "O"]);
+    e.click(p2(150.0, 100.0), Some(c));
+    assert!(e.is_idle());
+    let vp = e.st.doc.ents().iter().find(|x| matches!(x.geom, Geom::Viewport { .. })).unwrap().clone();
+    assert!(e.st.doc.get(c).is_none(), "il cerchio diventa il contorno");
+    let pts = e.st.doc.vp_clip_pts(&vp).unwrap();
+    assert!(pts.len() > 16 && pts.iter().all(|p| (p.dist(p2(100.0, 100.0)) - 50.0).abs() < 0.5));
+    // poligonale, poi VPCLIP Elimina
+    type_all(&mut e, &["MVIEW", "P", "200,0", "300,0", "250,80", ""]);
+    let vp2 = e.st.doc.ents().last().unwrap().clone();
+    assert_eq!(e.st.doc.vp_clip_pts(&vp2).unwrap().len(), 3);
+    // il ritaglio segue lo spostamento della finestra
+    e.add_to_selection(&[vp2.id]);
+    type_all(&mut e, &["M", "0,0", "10,0"]);
+    let moved = e.st.doc.get(vp2.id).unwrap().clone();
+    assert!(e.st.doc.vp_clip_pts(&moved).unwrap()[0].approx_eq(p2(210.0, 0.0), 1e-9));
+    // stampa: ritaglio sul poligono e bordo sagomato
+    let sheet = gbcad_plot::plot(&e.st.doc, &gbcad_plot::PlotSettings { area: gbcad_plot::Area::Layout(0), ..Default::default() });
+    assert!(sheet.prims.iter().any(|p| matches!(p, gbcad_plot::Prim::ClipBegin { poly, .. } if poly.len() == 3)));
+    assert!(String::from_utf8_lossy(&gbcad_plot::write_pdf(&sheet)).contains(" h W n"));
+    // DXF: le sagome si conservano
+    let s = gbcad_dxf::write_dxf_2000(&e.st.doc);
+    let (d, _) = gbcad_dxf::read_dxf_bytes(s.as_bytes()).unwrap();
+    assert_eq!(d.vp_clip.len(), 2);
+    // VPCLIP → Elimina
+    type_all(&mut e, &["VPCLIP"]);
+    e.click(p2(250.0, 0.0), Some(vp2.id));
+    type_all(&mut e, &["E"]);
+    assert_eq!(e.st.doc.vp_clip.len(), 1);
+    // VPCLIP con un oggetto: la finestra rettangolare si adatta e mantiene la scala
+    type_all(&mut e, &["MVIEW", "400,0", "600,200"]);
+    let r = e.st.doc.ents().last().unwrap().clone();
+    let Geom::Viewport { h: h0, view_h: vh0, .. } = r.geom else { panic!() };
+    type_all(&mut e, &["REC", "450,50", "500,100"]);
+    let rec = e.st.doc.ents().last().unwrap().id;
+    type_all(&mut e, &["VPCLIP"]);
+    e.click(p2(400.0, 0.0), Some(r.id));
+    e.click(p2(450.0, 50.0), Some(rec));
+    let Geom::Viewport { c, w, h, view_h, .. } = e.st.doc.get(r.id).unwrap().geom.clone() else { panic!() };
+    assert!(c.approx_eq(p2(475.0, 75.0), 1e-9) && (w - 50.0).abs() < 1e-9);
+    assert!((h / view_h - h0 / vh0).abs() < 1e-12);
+}

@@ -2973,7 +2973,20 @@ impl App {
                             doc.anno_vp.set(None);
                         }
                         let active = self.mspace.map(|(_, id)| id == e.id).unwrap_or(false);
-                        painter.rect_stroke(vr, 0.0, if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) });
+                        let stroke = if active { Stroke::new(3.0_f32, Color32::from_rgb(40, 110, 220)) } else { Stroke::new(1.0_f32, Color32::from_gray(90)) };
+                        match doc.vp_clip_pts(e) {
+                            // finestra sagomata: fuori dalla sagoma torna il foglio
+                            Some(pts) => {
+                                let sp: Vec<Pos2> = pts.iter().map(|q| render::pos(&m, *q)).collect();
+                                if *on {
+                                    render::mask_outside(&painter.with_clip_rect(vr.expand(1.0).intersect(rect)), vr.expand(1.0), &sp, Color32::WHITE);
+                                }
+                                painter.add(egui::Shape::closed_line(sp, stroke));
+                            }
+                            None => {
+                                painter.rect_stroke(vr, 0.0, stroke);
+                            }
+                        }
                     }
                 }
             }

@@ -57,9 +57,14 @@ pub fn write_svg(sheet: &Sheet) -> String {
                     esc(text)
                 );
             }
-            Prim::ClipBegin { min, max } => {
+            Prim::ClipBegin { min, max, poly } => {
                 clip += 1;
-                let _ = writeln!(s, r#"<clipPath id="c{clip}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#c{clip})">"#, n(min.x), n(min.y), n(max.x - min.x), n(max.y - min.y));
+                if poly.is_empty() {
+                    let _ = writeln!(s, r#"<clipPath id="c{clip}"><rect x="{}" y="{}" width="{}" height="{}"/></clipPath><g clip-path="url(#c{clip})">"#, n(min.x), n(min.y), n(max.x - min.x), n(max.y - min.y));
+                } else {
+                    let pts: Vec<String> = poly.iter().map(|p| format!("{},{}", n(p.x), n(p.y))).collect();
+                    let _ = writeln!(s, r#"<clipPath id="c{clip}"><polygon points="{}"/></clipPath><g clip-path="url(#c{clip})">"#, pts.join(" "));
+                }
             }
             Prim::ClipEnd => s.push_str("</g>\n"),
         }

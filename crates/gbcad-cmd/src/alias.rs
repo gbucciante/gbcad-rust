@@ -89,6 +89,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("block", "Crea blocco", &["B", "BL", "BLOCK", "BLOCCO"]),
     ("insert", "Inserisci blocco", &["I", "INS", "INSERT", "INSERISCI"]),
     ("mview", "Finestra di layout", &["MV", "VP", "MVIEW", "VPORT", "FINESTRA"]),
+    ("vpclip", "Ritaglia finestra di layout (sagomata)", &["VPCLIP", "RITAGLIAFINESTRA", "RF"]),
     // modifica
     ("erase", "Cancella", &["E", "ERASE", "CANCELLA", "DEL"]),
     ("move", "Sposta", &["M", "MOVE", "SPOSTA"]),

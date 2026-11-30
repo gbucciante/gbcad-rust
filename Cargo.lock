@@ -1277,6 +1277,7 @@ dependencies = [
  "gbcad-core",
  "gbcad-dxf",
  "gbcad-lisp",
+ "gbcad-plot",
 ]
 
 [[package]]

@@ -402,7 +402,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_CON");
     body.p(70, 0);
-    for app in ["GBCAD_HAS", "GBCAD_ID"] {
+    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP"] {
         let h = body.h();
         rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
         body.p(2, app);
@@ -904,6 +904,16 @@ fn write_layout_ents(b: &mut W, ctx: &Ctx, l: &Layout, owner: &str, paper: bool)
     for e in &l.entities {
         if let Geom::Viewport { .. } = e.geom {
             write_viewport(b, e, owner, id, id as i32);
+            // finestra sagomata: il contorno nei dati estesi (punti relativi alla finestra)
+            if let Some(clip) = ctx.doc.vp_clip.get(&e.id).filter(|c| c.len() >= 3 && e.id != 0) {
+                b.p(1001, "GBCAD_VPCLIP");
+                b.p(1071, e.id);
+                for q in clip {
+                    b.f(1010, q.x);
+                    b.f(1020, q.y);
+                    b.f(1030, 0.0);
+                }
+            }
             id += 1;
         } else {
             write_entity(b, ctx, e, owner, paper);
