@@ -193,11 +193,13 @@ pub struct Vars {
     pub revcloud_arc: f64,
     /// WIPEOUTFRAME
     pub wipeout_frame: bool,
+    /// HPASSOC: i nuovi tratteggi seguono il contorno
+    pub hpassoc: bool,
 }
 
 impl Default for Vars {
     fn default() -> Self {
-        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), insert_scale: 1.0, insert_rot: 0.0, hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true }
+        Vars { offset_dist: None, fillet_r: 0.0, chamfer_d1: 0.0, chamfer_d2: 0.0, polygon_sides: 4, text_rot: 0.0, array_rows: 3, array_cols: 4, array_dy: 10.0, array_dx: 10.0, array_n: 6, insert_name: String::new(), insert_scale: 1.0, insert_rot: 0.0, hatch_pattern: "ANSI31".into(), hatch_scale: 1.0, hatch_angle: 0.0, elev: 0.0, show_constraints: true, group_sel: true, grad: Gradient { name: "LINEAR".into(), c2: None, angle: 0.0, centered: true, tint: 0.6 }, revcloud_arc: 0.0, wipeout_frame: true, hpassoc: true }
     }
 }
 
@@ -277,6 +279,8 @@ pub struct State {
     pub file_name: Option<String>,
     /// REDIRMODE: tipi di percorso che REDIR cambia
     pub redir_mode: String,
+    /// revisione del documento all'ultimo ricalcolo dei tratteggi associativi
+    pub assoc_rev: u64,
     /// VPMAX: area del modello vista dalla finestra da ingrandire
     pub vpmax_box: Option<BBox>,
 }
@@ -384,6 +388,7 @@ impl Engine {
                 layiso_prev: None,
                 file_name: None,
                 redir_mode: "STYLES,XREFS,IMAGES".into(),
+                assoc_rev: 0,
                 vpmax_box: None,
             },
             active: None,
@@ -478,8 +483,20 @@ impl Engine {
         self.active = Some(c);
     }
 
+    /// Ricalcola i tratteggi associativi se il disegno è cambiato (da chiamare a comando finito).
+    pub fn sync_assoc(&mut self) {
+        if self.active.is_some() || self.st.doc.rev.0 == self.st.assoc_rev {
+            return;
+        }
+        for m in gbcad_core::assoc::sync_hatches(&mut self.st.doc) {
+            self.st.msg(m);
+        }
+        self.st.assoc_rev = self.st.doc.rev.0;
+    }
+
     fn finish(&mut self) {
         self.active = None;
+        self.sync_assoc();
         self.st.prompt = Prompt::idle();
         self.st.snap_override = None;
         if let Some(next) = self.st.chain.take() {
@@ -781,6 +798,7 @@ impl Engine {
                 self.st.checkpoint("Cancella");
                 let n = self.st.doc.remove(&ids);
                 self.st.msg(format!("{n} oggetti cancellati."));
+                self.sync_assoc();
             }
         }
     }
@@ -792,3 +810,5 @@ mod tests;
 mod tests_cadplus;
 #[cfg(test)]
 mod tests_express;
+#[cfg(test)]
+mod tests_web;

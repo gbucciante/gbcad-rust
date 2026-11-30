@@ -234,6 +234,8 @@ pub struct Document {
     pub rev: Rev,
     /// Oggetti nascosti per ora (NASCONDIOGGETTI, ISOLAOGGETTI): non si salvano nel file.
     pub hidden: std::collections::BTreeSet<EntityId>,
+    /// Tratteggi associativi (id del tratteggio → oggetti del contorno).
+    pub hatch_assoc: BTreeMap<EntityId, crate::assoc::HatchAssoc>,
     next_id: EntityId,
 }
 
@@ -290,6 +292,7 @@ impl Document {
             tile_active: 0,
             rev: Rev::fresh(),
             hidden: Default::default(),
+            hatch_assoc: Default::default(),
             next_id: 1,
         }
     }

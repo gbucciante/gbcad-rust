@@ -402,6 +402,12 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_CON");
     body.p(70, 0);
+    for app in ["GBCAD_HAS", "GBCAD_ID"] {
+        let h = body.h();
+        rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
+        body.p(2, app);
+        body.p(70, 0);
+    }
     body.p(0, "ENDTAB");
 
     // DIMSTYLE
@@ -1008,6 +1014,20 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
             }
             b.p(1002, "}");
         }
+    }
+    let has_con = e.id != 0 && cons.iter().any(|c| c.refs().any(|r| r.ent == e.id));
+    // tratteggi associativi: il tratteggio porta il suo numero, il modo e gli oggetti del contorno
+    if let (Some(a), Geom::Hatch { .. }) = (ctx.doc.hatch_assoc.get(&e.id), &e.geom) {
+        b.p(1001, "GBCAD_HAS");
+        b.p(1071, e.id);
+        b.p(1070, a.by_point as i32);
+        for s in &a.src {
+            b.p(1071, *s);
+        }
+    } else if e.id != 0 && !has_con && ctx.doc.hatch_assoc.values().any(|a| a.src.contains(&e.id)) {
+        // un oggetto di contorno: porta il suo numero
+        b.p(1001, "GBCAD_ID");
+        b.p(1071, e.id);
     }
 }
 

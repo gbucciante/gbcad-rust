@@ -3476,6 +3476,8 @@ impl eframe::App for App {
             });
         }
         self.canvas_ui(ctx);
+        // tratteggi associativi: si ricalcolano dopo modifiche con i grip o nelle proprietà
+        self.eng.sync_assoc();
         panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
         panels::help_window(ctx, &mut self.show_help, &mut self.eng);
         self.links_window(ctx);

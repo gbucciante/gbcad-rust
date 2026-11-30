@@ -4,6 +4,7 @@
 //! dal JavaScript originale, senza dipendenze dall'interfaccia.
 
 pub mod annot;
+pub mod assoc;
 pub mod color;
 pub mod dim;
 pub mod dynblock;

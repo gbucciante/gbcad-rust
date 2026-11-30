@@ -18,6 +18,9 @@ pub struct ReadReport {
     pub cons: Vec<gbcad_core::constraint::Constraint>,
     #[doc(hidden)]
     pub con_ids: Vec<(usize, EntityId)>,
+    /// tratteggi associativi letti: (tratteggio, per punto, oggetti del contorno), numeri del file
+    #[doc(hidden)]
+    pub hassoc: Vec<(EntityId, bool, Vec<EntityId>)>,
 }
 
 struct Pairs {
@@ -158,7 +161,24 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
     }
     // gli oggetti vincolati: dal numero che avevano nel file al nuovo numero
     let model_pos: std::collections::HashMap<usize, usize> = doc.model.iter().enumerate().map(|(i, e)| (e.id as usize, i)).filter(|(k, _)| *k != 0).collect();
+    let any_pos: std::collections::HashMap<EntityId, (Option<usize>, usize)> = doc.model.iter().enumerate().map(|(i, e)| (e.id, (None, i))).chain(doc.layouts.iter().enumerate().flat_map(|(l, lay)| lay.entities.iter().enumerate().map(move |(i, e)| (e.id, (Some(l), i))))).filter(|(k, _)| *k != 0).collect();
     doc.renumber();
+    for (h, by_point, src) in std::mem::take(&mut rep.hassoc) {
+        let new_id = |old: &EntityId| any_pos.get(old).map(|(l, i)| match l {
+            None => doc.model[*i].id,
+            Some(l) => doc.layouts[*l].entities[*i].id,
+        });
+        let (Some(nh), Some(ns)) = (new_id(&h), src.iter().map(new_id).collect::<Option<Vec<EntityId>>>()) else { continue };
+        let space = any_pos[&h].0;
+        let saved = doc.space;
+        doc.space = match space {
+            None => Space::Model,
+            Some(l) => Space::Layout(l),
+        };
+        let a = gbcad_core::assoc::HatchAssoc::new(&doc, ns, by_point);
+        doc.space = saved;
+        doc.hatch_assoc.insert(nh, a);
+    }
     if !rep.cons.is_empty() {
         let map: std::collections::HashMap<EntityId, EntityId> = model_pos.iter().map(|(old, i)| (*old as EntityId, doc.model[*i].id)).collect();
         for mut c in std::mem::take(&mut rep.cons) {
@@ -510,6 +530,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
         let props = props_of(&r);
         let n_before = out.len();
         read_constraints(&r, rep, n_before);
+        read_assoc(&r, rep, n_before);
         let mut push = |g: Geom, pr: Props| out.push((Entity::with_props(g, pr), paper));
         match t.as_str() {
             "LINE" => {
@@ -1146,6 +1167,23 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
             Some(Geom::Table { p, cols: sizes[..nc].to_vec(), rows: sizes[nc..nc + nr].to_vec(), cells: cells.into_iter().map(|c| decode_dxf_text(&c)).collect(), height, style })
         }
         _ => None,
+    }
+}
+
+/// Tratteggi associativi: GBCAD_HAS sul tratteggio, GBCAD_ID sugli oggetti del contorno.
+fn read_assoc(r: &Rec, rep: &mut ReadReport, index: usize) {
+    for app in ["GBCAD_HAS", "GBCAD_ID"] {
+        let Some(start) = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == app) else { continue };
+        let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).map(|(c, v)| (*c, v.trim())).collect();
+        let ids: Vec<EntityId> = xd.iter().filter(|x| x.0 == 1071).filter_map(|x| x.1.parse().ok()).collect();
+        let Some(&own) = ids.first() else { continue };
+        if !rep.con_ids.iter().any(|(i, _)| *i == index) {
+            rep.con_ids.push((index, own));
+        }
+        if app == "GBCAD_HAS" && ids.len() > 1 {
+            let by_point = xd.iter().find(|x| x.0 == 1070).map(|x| x.1 == "1").unwrap_or(false);
+            rep.hassoc.push((own, by_point, ids[1..].to_vec()));
+        }
     }
 }
 
