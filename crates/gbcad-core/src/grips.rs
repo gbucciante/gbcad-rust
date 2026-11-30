@@ -46,7 +46,9 @@ pub fn grips(g: &Geom) -> Vec<P2> {
         Geom::Solid { pts } => pts.to_vec(),
         Geom::Dim { p1, p2, dim_pt, .. } => vec![*p1, *p2, *dim_pt],
         Geom::Viewport { c, .. } => vec![*c],
-        Geom::AttDef { p, .. } | Geom::Image { p, .. } => vec![*p],
+        Geom::AttDef { p, .. } => vec![*p],
+        // i quattro angoli: il primo sposta, gli altri ridimensionano a proporzioni bloccate
+        Geom::Image { p, w, h, rot, .. } => image_corners(*p, *w, *h, *rot).to_vec(),
         Geom::Surface { .. } | Geom::Solid3d { .. } => vec![],
         Geom::Leader { pts, legs, .. } => pts.iter().chain(legs.iter().flatten()).copied().collect(),
         Geom::Wipeout { pts, .. } => pts.clone(),
@@ -60,6 +62,14 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
     let Some(&old) = gp.get(i) else { return g.clone() };
     let translate = |g: &Geom| g.transformed(&Affine::translate(np - old));
     match g {
+        Geom::Image { path, p, w, h, rot } if i > 0 => {
+            // ancorato all'angolo opposto; la scala segue la diagonale (proporzioni bloccate)
+            let c = image_corners(*p, *w, *h, *rot);
+            let a = c[(i + 2) % 4];
+            let d = c[i] - a;
+            let s = ((np - a).dot(d) / d.dot(d).max(1e-24)).max(1e-6);
+            Geom::Image { path: path.clone(), p: a + (c[0] - a) * s, w: w * s, h: h * s, rot: *rot }
+        }
         Geom::Line { a, b } => match i {
             0 => Geom::Line { a: np, b: *b },
             1 => Geom::Line { a: *a, b: np },
@@ -196,6 +206,13 @@ pub fn move_grip(g: &Geom, i: usize, np: P2) -> Geom {
     }
 }
 
+/// Gli angoli di un'immagine: inserimento, poi in senso antiorario.
+pub fn image_corners(p: P2, w: f64, h: f64, rot: f64) -> [P2; 4] {
+    let u = P2::polar(1.0, rot);
+    let v = P2::new(-u.y, u.x);
+    [p, p + u * w, p + u * w + v * h, p + v * h]
+}
+
 /// Numero di segmenti di una polilinea di `n` vertici.
 pub fn pline_segs(n: usize, closed: bool) -> usize {
     if n < 2 {
@@ -311,5 +328,22 @@ mod pline_tests {
         let m = seg_mid(&verts[0], verts[1].p);
         let Geom::Polyline { verts, .. } = pline_add_vertex(&s, 0, m) else { panic!() };
         assert!((verts[0].bulge - (std::f64::consts::FRAC_PI_8).tan()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn image_corner_grip_keeps_ratio() {
+        let g = Geom::Image { path: "a.png".into(), p: p2(0.0, 0.0), w: 40.0, h: 20.0, rot: 0.0 };
+        assert_eq!(grips(&g).len(), 4);
+        // angolo in alto a destra trascinato lontano: doppio, ancorato a (0,0)
+        let Geom::Image { p, w, h, .. } = move_grip(&g, 2, p2(80.0, 41.0)) else { panic!() };
+        assert!(p.approx_eq(p2(0.0, 0.0), 1e-9));
+        assert!((w / h - 2.0).abs() < 1e-12 && (w - 80.4).abs() < 1e-9, "{w}");
+        // angolo in basso a destra: ancorato in alto a sinistra (0,20)
+        let Geom::Image { p, w, h, .. } = move_grip(&g, 1, p2(20.0, 10.0)) else { panic!() };
+        assert!((w - 20.0).abs() < 1e-9 && (h - 10.0).abs() < 1e-9);
+        assert!(p.approx_eq(p2(0.0, 10.0), 1e-9));
+        // il primo angolo sposta
+        let Geom::Image { p, w, .. } = move_grip(&g, 0, p2(5.0, 5.0)) else { panic!() };
+        assert!(p.approx_eq(p2(5.0, 5.0), 1e-9) && w == 40.0);
     }
 }
