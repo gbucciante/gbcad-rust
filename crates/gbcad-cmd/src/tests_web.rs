@@ -137,3 +137,27 @@ fn shaped_viewports_from_object_and_polygon() {
     assert!(c.approx_eq(p2(475.0, 75.0), 1e-9) && (w - 50.0).abs() < 1e-9);
     assert!((h / view_h - h0 / vh0).abs() < 1e-12);
 }
+
+#[test]
+fn finmul_layouts() {
+    let bb = BBox::from_pts(p2(0.0, 0.0), p2(100.0, 50.0));
+    let r = express::finmul_rects("3", "S", 1, 1, 2.0, bb);
+    assert_eq!(r.len(), 3);
+    assert!((r[0].width() - 58.8).abs() < 1e-9 && (r[0].height() - 50.0).abs() < 1e-9);
+    assert!((r[1].min.x - 60.8).abs() < 1e-9 && (r[1].height() - 24.0).abs() < 1e-9);
+    let g = express::finmul_rects("G", "", 2, 3, 0.0, bb);
+    assert_eq!(g.len(), 6);
+    assert!(g[0].min.approx_eq(p2(0.0, 25.0), 1e-9));
+    // nel layout, adattate al foglio (420 × 297 meno 10 mm)
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,100", ""]);
+    e.st.doc.space = Space::Layout(0);
+    e.st.doc.layouts[0].entities.clear();
+    type_all(&mut e, &["FINMUL", "3", "O", "5", "A"]);
+    let vps: Vec<&Entity> = e.st.doc.ents().iter().filter(|x| matches!(x.geom, Geom::Viewport { .. })).collect();
+    assert_eq!(vps.len(), 3);
+    let Geom::Viewport { w, .. } = vps[0].geom else { panic!() };
+    assert!((w - 400.0).abs() < 1e-9);
+    type_all(&mut e, &["FINMUL", "G", "3", "4", "", "F", "0,0", "120,90"]);
+    assert_eq!(e.st.doc.ents().iter().filter(|x| matches!(x.geom, Geom::Viewport { .. })).count(), 15);
+}
