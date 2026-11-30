@@ -129,7 +129,7 @@ fn path_segs(d: &str, m: &Mat, out: &mut Vec<(P2, P2)>) {
     let (mut p, mut start) = (P2::ZERO, P2::ZERO);
     let mut cmd = 'M';
     let mut i = 0;
-    let mut line = |a: P2, b: P2, out: &mut Vec<(P2, P2)>| {
+    let line = |a: P2, b: P2, out: &mut Vec<(P2, P2)>| {
         let (a, b) = (apply(m, a.x, a.y), apply(m, b.x, b.y));
         if a.dist(b) > 1e-9 {
             out.push((a, b));
@@ -152,7 +152,7 @@ fn path_segs(d: &str, m: &Mat, out: &mut Vec<(P2, P2)>) {
         }
         let rel = cmd.is_ascii_lowercase();
         let base = if rel { p } else { P2::ZERO };
-        let mut pt = |i: &mut usize| -> Option<P2> { Some(P2::new(num(i)?, num(i)?)) };
+        let pt = |i: &mut usize| -> Option<P2> { Some(P2::new(num(i)?, num(i)?)) };
         match cmd.to_ascii_uppercase() {
             'M' => {
                 let Some(q) = pt(&mut i) else { break };

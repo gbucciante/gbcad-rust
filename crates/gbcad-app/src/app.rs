@@ -136,6 +136,7 @@ pub struct App {
     autosave: crate::recover::Autosave,
     recover_list: Vec<crate::recover::Entry>,
     show_recover: bool,
+    page_setup: Option<crate::plotdlg::PageSetup>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -250,6 +251,7 @@ impl App {
             autosave: Default::default(),
             recover_list: crate::recover::orphans(),
             show_recover: false,
+            page_setup: None,
         };
         app.show_recover = !app.recover_list.is_empty();
         app.eng.st.user_aliases = crate::settings::load_aliases();
@@ -988,6 +990,10 @@ impl App {
                 }
                 "topbar" => self.hide_qat = !self.hide_qat,
                 "doclinks" => self.show_links = true,
+                "pagesetup" => match self.eng.st.doc.space {
+                    Space::Layout(i) => self.page_setup = Some(crate::plotdlg::PageSetup::new(&self.eng.st.doc, i)),
+                    Space::Model => self.eng.st.msg("IMPOSTAPAGINA: passare a un layout per sceglierne il foglio."),
+                },
                 "recover" => {
                     self.recover_list = crate::recover::orphans();
                     self.show_recover = true;
@@ -3585,6 +3591,23 @@ impl eframe::App for App {
         panels::help_window(ctx, &mut self.show_help, &mut self.eng);
         self.links_window(ctx);
         self.recover_window(ctx);
+        if let Some(ps) = &mut self.page_setup {
+            match ps.show(ctx, &self.eng.st.doc) {
+                Some(Some((w, h))) => {
+                    let li = ps.layout;
+                    self.page_setup = None;
+                    self.eng.st.checkpoint("Imposta pagina");
+                    if let Some(l) = self.eng.st.doc.layouts.get_mut(li) {
+                        l.paper_w = w;
+                        l.paper_h = h;
+                    }
+                    self.eng.st.msg(format!("Foglio del layout: {w:.0} x {h:.0} mm."));
+                    self.fit_pending = true;
+                }
+                Some(None) => self.page_setup = None,
+                None => {}
+            }
+        }
         if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
             self.eng.st.msg(m);
         }

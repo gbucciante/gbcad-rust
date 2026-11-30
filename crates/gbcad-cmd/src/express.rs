@@ -659,6 +659,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "manual" => form("manual", vec![], |st, _| st.panel_request = Some("manual")),
         "video" => form("video", vec![], |st, _| st.panel_request = Some("video")),
         "doclinks" => form("doclinks", vec![], |st, _| st.panel_request = Some("doclinks")),
+        "pagesetup" => form("pagesetup", vec![], |st, _| st.panel_request = Some("pagesetup")),
         "drawingrecovery" => form("drawingrecovery", vec![], |st, _| st.panel_request = Some("recover")),
         "fileforget" => form("fileforget", vec![], |st, _| st.panel_request = Some("fileforget")),
         "odaponte" => form(
