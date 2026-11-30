@@ -12,6 +12,7 @@ pub mod spellchk;
 mod solidplus;
 mod annotate;
 mod civil;
+pub mod express;
 mod gc;
 mod xref;
 pub mod draw;
@@ -129,6 +130,10 @@ pub enum FileRequest {
     DimImport,
     /// INSERISCIPDF: scegliere un PDF, la pagina, e passare l'immagine a `Engine::attach_pdf`
     PdfAttach,
+    /// REVERT: riaprire il file corrente senza salvare
+    Revert,
+    /// BLOCKTOXREF: scegliere il DXF da collegare e passarlo a `express::block_to_xref`
+    XrefPick,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -266,6 +271,14 @@ pub struct State {
     pub par_dir: std::cell::Cell<Option<P2>>,
     /// alias personali (come acad.pgp): ALIAS → comando o alias
     pub user_aliases: Vec<(String, String)>,
+    /// stato dei livelli prima dell'ultimo LAYISO (per LAYUNISO)
+    pub layiso_prev: Option<LayerState>,
+    /// percorso del disegno corrente (DWGNAME/DWGPREFIX), impostato dall'interfaccia
+    pub file_name: Option<String>,
+    /// REDIRMODE: tipi di percorso che REDIR cambia
+    pub redir_mode: String,
+    /// VPMAX: area del modello vista dalla finestra da ingrandire
+    pub vpmax_box: Option<BBox>,
 }
 
 impl State {
@@ -368,6 +381,10 @@ impl Engine {
                 space_request: None,
                 par_dir: std::cell::Cell::new(None),
                 user_aliases: Vec::new(),
+                layiso_prev: None,
+                file_name: None,
+                redir_mode: "STYLES,XREFS,IMAGES".into(),
+                vpmax_box: None,
             },
             active: None,
             last_cmd: None,
@@ -440,7 +457,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -773,3 +790,5 @@ impl Engine {
 mod tests;
 #[cfg(test)]
 mod tests_cadplus;
+#[cfg(test)]
+mod tests_express;

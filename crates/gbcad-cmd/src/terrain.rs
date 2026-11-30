@@ -1112,7 +1112,7 @@ pub fn text_file_done(st: &mut State, text: &str) {
     match cmd {
         "ctcoord" => draw_coords(st, &args[0], &args[1], &joined),
         "ctstation" => station_items(st, &args, &joined),
-        _ => {}
+        _ => crate::express::text_file(st, cmd, &args, &joined),
     }
 }
 
