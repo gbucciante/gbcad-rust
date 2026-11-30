@@ -553,11 +553,12 @@ impl Command for LayPick {
                 }
             }
             "layiso" => {
+                st.layiso_prev = Some(LayerState::capture("*LAYISO", &st.doc));
                 for l in &mut st.doc.layers {
                     l.on = layers.iter().any(|n| n.eq_ignore_ascii_case(&l.name));
                 }
                 st.doc.current_layer = layers[0].clone();
-                st.msg("Livelli isolati (LAYON per riaccenderli).");
+                st.msg("Livelli isolati (LAYUNISO per tornare a prima, LAYON per riaccenderli tutti).");
             }
             _ => {}
         }

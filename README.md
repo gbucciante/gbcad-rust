@@ -166,6 +166,20 @@ ORTOGRAFIA, ATTEXT, BREAKLINE e MLEADEREDIT.
 ![Cubo delle viste](docs/schermata-cubo-viste.png)
 ![Controllo ortografia](docs/schermata-ortografia.png)
 
+Express Tools (scheda **Express Tools** e menu **Express**, come in AutoCAD): oltre a TXTEXP, TXT2MTXT,
+ARCTEXT, TCASE, TORIENT, TEXTFIT, BURST, NCOPY, BCOUNT, BLOCKREPLACE, OVERKILL, EXTRIM, BREAKLINE e ai
+comandi LAY*, ci sono FLATTEN, MPEDIT, MSTRETCH, EXOFFSET, BTRIM, BEXTEND, MOCORO, CDORDER, SUPERHATCH
+(blocco o wipeout), TCOUNT, TFRAMES, TEXTMASK/TEXTUNMASK, RTEXT (file o espressione DIESEL), LAYUNISO,
+COPYTOLAYER, GETSEL, EXCHPROP, BSCALE, GATTE, ATTOUT/ATTIN, BLOCKTOXREF, XLIST, REVERT, SAVEALL, CLOSEALL,
+QQUIT, REDIR/REDIRMODE, VPSYNC, RTUCS, QLATTACH/QLATTACHSET/QLDETACHSET, MKLTYPE, MKSHAPE, EXPLAN.
+Le barre **Express** e **CadTools** (topografia e strade, come nella versione web) e il menu **CadTools**
+si accendono dalla barra dei menu. Dalla versione web: AGGIORNAQUOTE, FINESTREMULTIPLE, FINESTRAMAX/VPMIN,
+VISTAG, MOSTRAVINCOLI, WIPEOUTFRAME, BARREFUORI e NASTROFUORI (barre o barra multifunzione in una finestra
+a parte, per il secondo schermo), PULSANTI, MANUALE, VIDEO, COLLEGAMENTI, CONVERTIVERSIONE (con ODA File
+Converter), SCOLLEGA, INVERTIPL.
+
+![Express Tools](docs/schermata-express-tools.png)
+
 Il piano completo del porting, la mappa delle funzioni e cosa integrare dalle librerie
 Rust esistenti sono in [docs/PIANO.md](docs/PIANO.md).
 

@@ -96,6 +96,8 @@ pub fn defaults() -> Vec<Toolbar> {
         tb("Blocchi", Dock::Top, false, "block,insert,bedit,bmanager,blib,|,attdef,attedit,|,bcount,burst"),
         tb("Riferimenti", Dock::Top, false, "xref,image,pdfattach"),
         tb("Vincoli geometrici", Dock::Float, false, "gccoincident,gccollinear,gcconcentric,gcfix,gcparallel,gcperpendicular,gchorizontal,gcvertical,gctangent,gcsymmetric,gcequal,|,autoconstrain,constraintbar,delconstraint"),
+        tb("Express", Dock::Top, false, "xlist,ncopy,btrim,bextend,burst,gatte,|,textfit,textmask,txtexp,arctext,tcount,|,layiso,layuniso,copytolayer,laywalk,|,mstretch,mocoro,extrim,exoffset,flatten,overkill,superhatch,breakline"),
+        tb("CadTools", Dock::Float, false, "tin,surflist,surftri,surfbordo,contours,surfquota,surfpend,surfdrap,volumes,surfsez,|,zquota,zvert,zliv,ztxt,zann,zfrec,zpend,profile,|,ctgrid,ctcoord,ctstablk,ctstatxt,ctstaz,|,lengths,multioffset,reverse,densify,ctdedup,simplify,bestfit,|,scarpata,ctchev,ctzebra,ctbike,|,layoffothers,layoff,laymove,layreport,|,csvtxt,csvpt,csvpl,csvha,csvblk,|,textchars,alignleft,textonline,ctannpt,inout,veh"),
         tb("Rilievo", Dock::Float, false, "importpoints,tin,contours,volumes,profile,|,zquota,ctstaz,veh,scarpata"),
         tb("Vista 3D", Dock::Top, false, "3dorbit,vs_shade,vs_wire,plan"),
         tb("Modellazione", Dock::Top, false, "box,wedge,cylinder,cone,sphere,torus,pyramid,|,extrude,revolve,|,union,subtract,intersect,|,slice,section,filletedge,chamferedge,|,movez,rotate3d,massprop,stlout"),
@@ -574,6 +576,12 @@ mod tests {
         for b in defaults() {
             for c in b.cmds.iter().filter(|c| *c != "|" && !c.starts_with('@')) {
                 assert!(gbcad_cmd::alias::lookup(c).is_some() || ["props", "zoomwin", "zoomext", "vs_shade", "vs_wire", "contours", "tin", "help", "image", "xref"].contains(&c.as_str()), "{c}");
+            }
+        }
+        // e ogni voce dei menu Express e CadTools
+        for (_, groups) in crate::app::EXPRESS_MENU.iter().chain(crate::app::CADTOOLS_MENU) {
+            for (l, c) in *groups {
+                assert!(gbcad_cmd::alias::lookup(c).is_some() || ["contours", "tin"].contains(c), "{l}: {c}");
             }
         }
     }

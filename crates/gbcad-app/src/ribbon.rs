@@ -48,7 +48,7 @@ impl Tab {
             Tab::Manage => "Gestisci",
             Tab::Output => "Output",
             Tab::Survey => "Rilievo",
-            Tab::Express => "Strumenti",
+            Tab::Express => "Express Tools",
             Tab::BlockEditor => "Editor di blocchi",
         }
     }
@@ -1223,6 +1223,208 @@ pub fn icon(p: &Painter, r: Rect, id: &str) {
             for (y, l) in [(0.25_f32, 0.7_f32), (0.45, 0.5), (0.65, 0.75), (0.85, 0.4)] {
                 ln((0.22, y), (0.22 + l, y), G);
             }
+        }
+        // Express Tools
+        "flatten" => {
+            poly(&[(0.2, 0.15), (0.8, 0.15), (0.65, 0.4), (0.05, 0.4)], G);
+            arrow((0.45, 0.45), (0.45, 0.7), Y);
+            poly(&[(0.1, 0.75), (0.9, 0.75), (0.9, 0.9), (0.1, 0.9)], W);
+        }
+        "mpedit" => {
+            pl(&[(0.1, 0.35), (0.35, 0.15), (0.6, 0.35), (0.85, 0.15)], W);
+            pl(&[(0.1, 0.8), (0.35, 0.6), (0.6, 0.8), (0.85, 0.6)], W);
+            for (x, y) in [(0.35, 0.15), (0.6, 0.35), (0.35, 0.6), (0.6, 0.8)] {
+                grip(x, y, B);
+            }
+        }
+        "mstretch" => {
+            poly(&[(0.1, 0.3), (0.55, 0.3), (0.55, 0.75), (0.1, 0.75)], W);
+            p.rect_stroke(Rect::from_min_max(q(0.45, 0.2), q(0.7, 0.45)), 0.0, Stroke::new(w, B));
+            p.rect_stroke(Rect::from_min_max(q(0.45, 0.6), q(0.7, 0.85)), 0.0, Stroke::new(w, B));
+            arrow((0.6, 0.52), (0.92, 0.52), Y);
+        }
+        "exoffset" => {
+            arc(0.5, 0.95, 0.35, 0.3, 2.84, W);
+            arc(0.5, 0.95, 0.6, 0.35, 2.79, Y);
+            p.text(q(0.82, 0.2), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(s * 0.4), Y);
+        }
+        "btrim" | "bextend" => {
+            poly(&[(0.5, 0.1), (0.85, 0.1), (0.85, 0.9), (0.5, 0.9)], W);
+            ln((0.62, 0.1), (0.62, 0.9), Y);
+            if id == "btrim" {
+                ln((0.1, 0.5), (0.62, 0.5), G);
+                ln((0.62, 0.5), (0.95, 0.5), R);
+            } else {
+                ln((0.1, 0.5), (0.35, 0.5), G);
+                arrow((0.35, 0.5), (0.6, 0.5), Y);
+            }
+        }
+        "mocoro" => {
+            poly(&[(0.15, 0.55), (0.45, 0.55), (0.45, 0.85), (0.15, 0.85)], W);
+            arc(0.5, 0.5, 0.35, 0.2, 2.8, Y);
+            arrow((0.8, 0.38), (0.84, 0.48), Y);
+            poly(&[(0.55, 0.15), (0.85, 0.15), (0.85, 0.45), (0.55, 0.45)], G);
+        }
+        "cdorder" => {
+            p.rect_filled(Rect::from_min_max(q(0.1, 0.1), q(0.6, 0.6)), 0.0, R);
+            p.rect_filled(Rect::from_min_max(q(0.25, 0.25), q(0.75, 0.75)), 0.0, Color32::from_rgb(80, 190, 90));
+            p.rect_filled(Rect::from_min_max(q(0.4, 0.4), q(0.9, 0.9)), 0.0, B);
+        }
+        "superhatch" => {
+            circ(0.5, 0.5, 0.4, W);
+            for (x, y) in [(0.32, 0.32), (0.55, 0.32), (0.32, 0.55), (0.55, 0.55)] {
+                p.rect_stroke(Rect::from_min_max(q(x, y), q(x + 0.16, y + 0.16)), 0.0, Stroke::new(w, Y));
+            }
+        }
+        "tcount" => {
+            for (i, y) in [0.25_f32, 0.5, 0.75].iter().enumerate() {
+                p.text(q(0.2, *y), egui::Align2::CENTER_CENTER, format!("{}", i + 1), egui::FontId::proportional(s * 0.26), Y);
+                ln((0.35, *y), (0.85, *y), G);
+            }
+        }
+        "tframes" | "textmask" | "textunmask" => {
+            let c = if id == "textunmask" { G } else { W };
+            if id != "tframes" {
+                p.rect_filled(Rect::from_min_max(q(0.08, 0.3), q(0.92, 0.7)), 0.0, Color32::from_rgb(33, 40, 48));
+            }
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.3), q(0.92, 0.7)), 0.0, Stroke::new(w, if id == "tframes" { Y } else { B }));
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "Abc", egui::FontId::proportional(s * 0.3), c);
+            if id == "textunmask" {
+                ln((0.1, 0.9), (0.9, 0.1), R);
+            }
+        }
+        "rtext" => {
+            p.text(q(0.5, 0.45), egui::Align2::CENTER_CENTER, "$( )", egui::FontId::monospace(s * 0.3), Y);
+            ln((0.15, 0.78), (0.85, 0.78), G);
+        }
+        "layuniso" | "copytolayer" => {
+            for (k, y) in [0.25_f32, 0.45, 0.65].iter().enumerate() {
+                poly(&[(0.1, *y), (0.55, *y - 0.1), (0.9, *y), (0.45, *y + 0.1)], if k == 1 { Y } else { G });
+            }
+            if id == "copytolayer" {
+                p.text(q(0.8, 0.85), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(s * 0.4), Y);
+            } else {
+                arc(0.5, 0.85, 0.12, 0.0, 5.5, B);
+            }
+        }
+        "getsel" => {
+            poly(&[(0.12, 0.15), (0.88, 0.15), (0.58, 0.5), (0.58, 0.85), (0.42, 0.78), (0.42, 0.5)], G);
+            p.text(q(0.78, 0.78), egui::Align2::CENTER_CENTER, "T", egui::FontId::proportional(s * 0.35), Y);
+        }
+        "exchprop" => {
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.1), q(0.85, 0.9)), 1.0, Stroke::new(w, W));
+            for y in [0.3_f32, 0.5, 0.7] {
+                ln((0.25, y), (0.45, y), G);
+                ln((0.55, y), (0.75, y), Y);
+            }
+        }
+        "bscale" => {
+            poly(&[(0.1, 0.6), (0.4, 0.6), (0.4, 0.9), (0.1, 0.9)], G);
+            poly(&[(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)], W);
+            arrow((0.4, 0.6), (0.82, 0.18), Y);
+        }
+        "gatte" | "attout" | "attin" => {
+            poly(&[(0.1, 0.15), (0.6, 0.15), (0.6, 0.6), (0.1, 0.6)], W);
+            p.text(q(0.35, 0.38), egui::Align2::CENTER_CENTER, "A", egui::FontId::proportional(s * 0.3), Y);
+            match id {
+                "attout" => arrow((0.55, 0.75), (0.92, 0.75), Y),
+                "attin" => arrow((0.92, 0.75), (0.55, 0.75), Y),
+                _ => {
+                    poly(&[(0.4, 0.45), (0.9, 0.45), (0.9, 0.9), (0.4, 0.9)], G);
+                }
+            }
+        }
+        "blocktoxref" => {
+            poly(&[(0.08, 0.2), (0.42, 0.2), (0.42, 0.55), (0.08, 0.55)], W);
+            arrow((0.45, 0.4), (0.62, 0.55), Y);
+            p.rect_stroke(Rect::from_min_max(q(0.58, 0.5), q(0.92, 0.88)), 0.0, Stroke::new(w, B));
+            ln((0.62, 0.84), (0.88, 0.54), B);
+        }
+        "xlist" => {
+            poly(&[(0.08, 0.1), (0.62, 0.1), (0.62, 0.6), (0.08, 0.6)], W);
+            circ(0.32, 0.35, 0.14, Y);
+            for y in [0.72_f32, 0.82, 0.92] {
+                ln((0.45, y), (0.92, y), G);
+            }
+        }
+        "revert" | "saveall" | "closeall" | "qquit" => {
+            p.rect_stroke(Rect::from_min_max(q(0.15, 0.12), q(0.85, 0.88)), 1.0, Stroke::new(w, W));
+            p.rect_filled(Rect::from_min_max(q(0.3, 0.12), q(0.7, 0.35)), 0.0, G);
+            match id {
+                "revert" => {
+                    arc(0.5, 0.62, 0.18, 0.5, 5.5, Y);
+                }
+                "saveall" => {
+                    p.rect_stroke(Rect::from_min_max(q(0.05, 0.02), q(0.75, 0.78)), 1.0, Stroke::new(w, G));
+                }
+                _ => {
+                    ln((0.35, 0.5), (0.65, 0.8), R);
+                    ln((0.65, 0.5), (0.35, 0.8), R);
+                }
+            }
+        }
+        "redir" | "redirmode" => {
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.2), q(0.42, 0.5)), 1.0, Stroke::new(w, G));
+            p.rect_stroke(Rect::from_min_max(q(0.58, 0.5), q(0.92, 0.8)), 1.0, Stroke::new(w, Y));
+            arrow((0.3, 0.55), (0.55, 0.68), B);
+        }
+        "vpsync" | "finmul" | "vpmax" | "vpmin" => {
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.15), q(0.92, 0.85)), 0.0, Stroke::new(w, W));
+            match id {
+                "vpsync" => {
+                    ln((0.5, 0.15), (0.5, 0.85), W);
+                    ln((0.12, 0.5), (0.88, 0.5), Y);
+                }
+                "finmul" => {
+                    ln((0.5, 0.15), (0.5, 0.85), W);
+                    ln((0.08, 0.5), (0.92, 0.5), W);
+                }
+                "vpmax" => {
+                    arrow((0.5, 0.5), (0.85, 0.22), Y);
+                    arrow((0.5, 0.5), (0.15, 0.78), Y);
+                }
+                _ => {
+                    arrow((0.85, 0.22), (0.58, 0.44), Y);
+                    arrow((0.15, 0.78), (0.42, 0.56), Y);
+                }
+            }
+        }
+        "rtucs" | "explan" => {
+            arrow((0.2, 0.8), (0.2, 0.2), Color32::from_rgb(80, 190, 90));
+            arrow((0.2, 0.8), (0.85, 0.8), R);
+            if id == "rtucs" {
+                arc(0.2, 0.8, 0.45, 0.2, 1.3, Y);
+            } else {
+                p.rect_stroke(Rect::from_min_max(q(0.4, 0.3), q(0.8, 0.65)), 0.0, Stroke::new(w, Y));
+            }
+        }
+        "qlattach" | "qlattachset" | "qldetachset" => {
+            arrow((0.6, 0.35), (0.15, 0.85), W);
+            ln((0.6, 0.35), (0.72, 0.35), W);
+            p.text(q(0.85, 0.33), egui::Align2::CENTER_CENTER, "A", egui::FontId::proportional(s * 0.3), Y);
+            if id == "qldetachset" {
+                ln((0.5, 0.65), (0.7, 0.85), R);
+            }
+        }
+        "mkltype" => {
+            for (a, b) in [(0.08_f32, 0.35_f32), (0.5, 0.68)] {
+                ln((a, 0.5), (b, 0.5), W);
+            }
+            p.circle_filled(q(0.42, 0.5), s * 0.04, W);
+            p.circle_filled(q(0.8, 0.5), s * 0.04, W);
+            ln((0.08, 0.75), (0.92, 0.75), Y);
+        }
+        "mkshape" => {
+            poly(&[(0.5, 0.1), (0.9, 0.5), (0.5, 0.9), (0.1, 0.5)], W);
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "shp", egui::FontId::proportional(s * 0.22), Y);
+        }
+        "dimupdate" => {
+            arrow((0.15, 0.4), (0.85, 0.4), Color32::from_rgb(80, 190, 90));
+            arrow((0.85, 0.4), (0.15, 0.4), Color32::from_rgb(80, 190, 90));
+            arc(0.5, 0.72, 0.15, 0.5, 5.5, Y);
+        }
+        "breakline" => {
+            pl(&[(0.05, 0.5), (0.4, 0.5), (0.47, 0.25), (0.53, 0.75), (0.6, 0.5), (0.95, 0.5)], W);
         }
         _ => {
             p.rect_stroke(Rect::from_min_max(q(0.2, 0.2), q(0.8, 0.8)), 2.0, Stroke::new(w, G));
