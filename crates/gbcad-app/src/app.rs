@@ -3228,11 +3228,24 @@ impl App {
                 } else {
                     let painter = ui.painter_at(rect);
                     let (scroll, shift, mid) = ctx.input(|i| (i.raw_scroll_delta.y, i.modifiers.shift, i.pointer.middle_down()));
+                    let want = self.eng.want();
                     let d = resp.drag_delta();
-                    if resp.dragged() && (shift || mid) {
-                        o.pan_by(d.x, d.y, rect);
-                    } else if resp.dragged() {
-                        o.orbit_by(d.x, d.y);
+                    // come in AutoCAD: rotella premuta = pan, Maiusc + rotella premuta = orbita;
+                    // il tasto sinistro trascinato fa orbitare, tranne quando un comando chiede di selezionare
+                    // (allora disegna la finestra di selezione)
+                    let boxing = self.box_start.is_some();
+                    if resp.dragged_by(PointerButton::Middle) {
+                        if shift {
+                            o.orbit_by(d.x, d.y);
+                        } else {
+                            o.pan_by(d.x, d.y, rect);
+                        }
+                    } else if resp.dragged_by(PointerButton::Primary) && !boxing {
+                        if shift || mid {
+                            o.pan_by(d.x, d.y, rect);
+                        } else {
+                            o.orbit_by(d.x, d.y);
+                        }
                     }
                     if resp.hovered() && scroll != 0.0 {
                         o.zoom_by(scroll / 50.0);
@@ -3244,7 +3257,8 @@ impl App {
                     // cubo delle viste: un clic su una faccia o su un angolo cambia la vista
                     let lay = ui.layer_id();
                     let hov = ctx.input(|i| i.pointer.hover_pos()).filter(|h| ctx.layer_id_at(*h).is_none_or(|l| l == lay));
-                    match crate::view3d::viewcube(&painter, rect, &o, hov) {
+                    let on_cube = self.work_in_3d(ctx, &resp, &painter, rect, &o, hov, want, lay);
+                    match crate::view3d::viewcube(&painter, rect, &o, if on_cube { hov } else { None }) {
                         Some(crate::view3d::CubeHit::View(yaw, pitch)) if resp.clicked() => {
                             o.yaw = yaw;
                             o.pitch = pitch;
@@ -3257,7 +3271,7 @@ impl App {
                         Some(_) => ctx.request_repaint(),
                         None => {}
                     }
-                    if resp.dragged() || scroll != 0.0 {
+                    if resp.dragged() || scroll != 0.0 || hov.is_some() {
                         ctx.request_repaint();
                     }
                     self.orbit = Some(o);
@@ -3738,11 +3752,162 @@ impl App {
         });
     }
 
+    /// Lavoro nella vista 3D, come nelle viste 3D di AutoCAD: il mirino segue il piano XY,
+    /// i clic danno punti (con lo snap sui vertici e sugli estremi) e scelgono gli oggetti,
+    /// la finestra di selezione funziona anche qui. Torna vero se il cursore è sul cubo delle viste.
+    #[allow(clippy::too_many_arguments)]
+    fn work_in_3d(&mut self, ctx: &egui::Context, resp: &egui::Response, painter: &egui::Painter, rect: Rect, o: &crate::view3d::Orbit, hov: Option<Pos2>, want: Want, lay: egui::LayerId) -> bool {
+        let _ = lay;
+        let popup_open = Self::menu_open(ctx);
+        if ctx.input(|i| i.pointer.any_pressed()) {
+            self.press_in_menu = popup_open;
+        }
+        let block_click = popup_open || self.press_in_menu;
+        // il cubo delle viste in alto a destra ha la precedenza
+        let cube = Rect::from_center_size(rect.right_top() + egui::vec2(-72.0, 72.0), egui::vec2(150.0, 150.0));
+        let Some(h) = hov.filter(|h| rect.contains(*h) && !popup_open) else { return false };
+        if cube.contains(h) && self.box_start.is_none() {
+            return true;
+        }
+        let shift = ctx.input(|i| i.modifiers.shift);
+        let picktol = (self.prefs.pickbox as f32 / 2.0).max(3.0);
+        let doc = &self.eng.st.doc;
+        let accent = Color32::from_rgb(90, 160, 255);
+        // oggetti selezionati
+        for id in &self.eng.st.sel {
+            if let Some(e) = doc.get(*id) {
+                crate::view3d::highlight(painter, rect, doc, o, e, Stroke::new(2.0_f32, accent));
+            }
+        }
+        // punto sotto il cursore: snap sui vertici, altrimenti il piano XY
+        let wants_point = matches!(want, Want::Point | Want::Value);
+        let mut snap_sp = None;
+        let mut eff = None;
+        if wants_point && self.eng.st.modes.osnap {
+            if let Some((q, sp)) = crate::view3d::snap(doc, o, rect, h, 10.0) {
+                eff = Some(q);
+                snap_sp = Some(sp);
+            }
+        }
+        if eff.is_none() {
+            eff = o.ground(h, rect).map(|q| if wants_point { self.eng.constrained(q) } else { q });
+        }
+        if let Some(q) = eff {
+            self.cursor_world = q;
+            self.eng.st.cursor = q;
+        }
+        let selecting = matches!(want, Want::Idle | Want::Selection | Want::Entity);
+        let hover_id = if selecting && self.box_start.is_none() { crate::view3d::pick(doc, o, rect, h, picktol) } else { None };
+        if let Some(e) = hover_id.and_then(|id| doc.get(id)) {
+            crate::view3d::highlight(painter, rect, doc, o, e, Stroke::new(3.0_f32, Color32::from_rgba_unmultiplied(150, 200, 255, 170)));
+        }
+        // anteprima del comando (elastico) sul piano XY
+        if let Some(q) = eff {
+            for g in self.eng.preview(q) {
+                crate::view3d::draw_flat(painter, rect, o, &g, Stroke::new(1.0_f32, Color32::from_rgb(230, 230, 230)));
+            }
+        }
+        // mirino 3D: i due bracci seguono gli assi X (rosso) e Y (verde) del piano, come in AutoCAD
+        ctx.set_cursor_icon(CursorIcon::None);
+        let at = snap_sp.or_else(|| eff.and_then(|q| o.project([q.x, q.y, 0.0], rect).map(|s| s.0))).unwrap_or(h);
+        if want != Want::Selection && want != Want::Entity {
+            let arm = 40.0 + 0.04 * rect.width();
+            if let Some((_, ax, ay)) = eff.and_then(|q| o.axes_at(q, rect)) {
+                painter.line_segment([at - ax * arm, at + ax * arm], Stroke::new(1.0_f32, Color32::from_rgb(230, 90, 90)));
+                painter.line_segment([at - ay * arm, at + ay * arm], Stroke::new(1.0_f32, Color32::from_rgb(110, 210, 110)));
+            } else {
+                painter.line_segment([at - egui::vec2(arm, 0.0), at + egui::vec2(arm, 0.0)], Stroke::new(1.0_f32, Color32::from_gray(220)));
+                painter.line_segment([at - egui::vec2(0.0, arm), at + egui::vec2(0.0, arm)], Stroke::new(1.0_f32, Color32::from_gray(220)));
+            }
+        }
+        if !wants_point {
+            let b = Rect::from_center_size(h, egui::vec2(picktol * 2.0, picktol * 2.0));
+            painter.rect_stroke(b, 0.0, Stroke::new(1.0_f32, Color32::from_gray(230)));
+        }
+        if let Some(sp) = snap_sp {
+            painter.rect_stroke(Rect::from_center_size(sp, egui::vec2(11.0, 11.0)), 0.0, Stroke::new(2.0_f32, Color32::from_rgb(255, 200, 40)));
+        }
+        if let Some(q) = eff.filter(|_| wants_point) {
+            painter.text(h + egui::vec2(18.0, 18.0), egui::Align2::LEFT_TOP, format!("{:.4}, {:.4}", q.x, q.y), egui::FontId::proportional(12.0), Color32::from_gray(225));
+        }
+        // finestra di selezione: blu da sinistra a destra (finestra), verde da destra a sinistra (interseca)
+        if let Some((_, sp)) = self.box_start {
+            let r = Rect::from_two_pos(sp, h);
+            let crossing = h.x < sp.x;
+            let (fill, edge) = if crossing { (Color32::from_rgba_unmultiplied(60, 160, 60, 50), Color32::from_rgb(90, 200, 90)) } else { (Color32::from_rgba_unmultiplied(60, 100, 200, 50), Color32::from_rgb(90, 140, 255)) };
+            painter.rect_filled(r, 0.0, fill);
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0_f32, edge));
+        }
+        let finish_box = |s: &mut Self, sp: Pos2, cur: Pos2| {
+            let ids = crate::view3d::select_box(&s.eng.st.doc, o, rect, Rect::from_two_pos(sp, cur), cur.x < sp.x);
+            if s.eng.want() == Want::Selection {
+                s.eng.st.msg(format!("{} trovati", ids.len()));
+            }
+            s.eng.add_to_selection(&ids);
+        };
+        if !block_click && resp.drag_started_by(PointerButton::Primary) && want == Want::Selection && self.box_start.is_none() && !shift {
+            if let Some(po) = ctx.input(|i| i.pointer.press_origin()) {
+                self.box_start = Some((eff.unwrap_or(P2::ZERO), po));
+            }
+        }
+        if resp.drag_stopped_by(PointerButton::Primary) {
+            if let Some((_, sp)) = self.box_start.take() {
+                if (h - sp).length() > 4.0 {
+                    finish_box(self, sp, h);
+                }
+            }
+        }
+        if !block_click && resp.clicked_by(PointerButton::Primary) {
+            match want {
+                Want::Point | Want::Value => {
+                    if let Some(q) = eff {
+                        self.eng.click(q, None);
+                    }
+                }
+                Want::Entity => self.eng.click(eff.unwrap_or(P2::ZERO), hover_id),
+                Want::Idle | Want::Selection => {
+                    if let Some((_, sp)) = self.box_start.take() {
+                        finish_box(self, sp, h);
+                    } else if let Some(id) = hover_id {
+                        if shift {
+                            self.eng.remove_from_selection(&[id]);
+                        } else {
+                            self.eng.add_to_selection(&[id]);
+                        }
+                    } else if want == Want::Selection {
+                        self.box_start = Some((eff.unwrap_or(P2::ZERO), h));
+                    } else if !shift {
+                        // clic nel vuoto senza comando: si deseleziona, come in AutoCAD
+                        self.eng.st.sel.clear();
+                    }
+                }
+                Want::Text => {}
+            }
+        }
+        // tasto destro: come nel disegno 2D (Invio durante un comando, secondo le Opzioni)
+        if !block_click && resp.clicked_by(PointerButton::Secondary) && !self.eng.is_idle() {
+            use crate::prefs::RcAct;
+            match self.prefs.rc_cmd {
+                RcAct::Esc => {
+                    self.box_start = None;
+                    self.eng.cancel();
+                }
+                RcAct::Nothing => {}
+                RcAct::Menu => self.rc_menu = Some(h),
+                _ => self.eng.enter(),
+            }
+        }
+        false
+    }
+
     /// Menu di scelta rapida del tasto destro, come in AutoCAD.
     /// C'è un menu aperto? Menu, tendine e menu contestuali stanno nel livello Foreground
     /// (le finestre in Middle, i suggerimenti in Tooltip).
     fn menu_open(ctx: &egui::Context) -> bool {
-        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground))
+        // il bordo per ridimensionare la riga di comando è un'area sempre visibile in primo piano:
+        // non è un menu, altrimenti il disegno non riceverebbe mai i clic
+        let bordo = egui::Id::new("cmdline_bordo");
+        ctx.memory(|m| m.areas().visible_layer_ids().iter().any(|l| l.order == egui::Order::Foreground && l.id != bordo))
     }
 
     /// Menu del grip di una polilinea, come i grip multifunzione di AutoCAD.

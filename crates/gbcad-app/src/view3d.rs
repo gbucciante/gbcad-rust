@@ -123,6 +123,39 @@ impl Orbit {
         let k = (FOV / 2.0).tan() * self.dist / half;
         self.target = add(self.target, add(mul(r, -dx as f64 * k), mul(u, dy as f64 * k)));
     }
+    /// Punto del piano XY (Z = 0) sotto il cursore, come in AutoCAD quando si specifica un punto
+    /// in una vista 3D senza snap: il raggio dall'occhio passa per il cursore e incontra il piano.
+    pub fn ground(&self, s: Pos2, rect: Rect) -> Option<P2> {
+        let (r, u, f) = self.basis();
+        let half = rect.height().min(rect.width()) as f64 / 2.0;
+        let c = rect.center();
+        let t = (FOV / 2.0).tan();
+        let (sx, sy) = ((s.x - c.x) as f64 / half * t, -(s.y - c.y) as f64 / half * t);
+        // nello spazio scalato (quote esagerate attorno al bersaglio) il piano Z = 0 sta qui
+        let zp = self.target[2] - self.target[2] * self.zscale;
+        let (o, d) = if self.persp {
+            (self.eye(), add(f, add(mul(r, sx), mul(u, sy))))
+        } else {
+            (add(self.eye(), add(mul(r, sx * self.dist), mul(u, sy * self.dist))), f)
+        };
+        if d[2].abs() < 1e-9 {
+            return None;
+        }
+        let k = (zp - o[2]) / d[2];
+        if k <= 0.0 {
+            return None;
+        }
+        let q = add(o, mul(d, k));
+        Some(P2::new(q[0], q[1]))
+    }
+    /// Direzioni sullo schermo degli assi X e Y passanti per un punto del piano (per il mirino 3D).
+    pub fn axes_at(&self, q: P2, rect: Rect) -> Option<(Pos2, egui::Vec2, egui::Vec2)> {
+        let (s0, _) = self.project([q.x, q.y, 0.0], rect)?;
+        let d = self.dist * 0.05;
+        let (sx, _) = self.project([q.x + d, q.y, 0.0], rect)?;
+        let (sy, _) = self.project([q.x, q.y + d, 0.0], rect)?;
+        Some((s0, (sx - s0).normalized(), (sy - s0).normalized()))
+    }
     pub fn zoom_by(&mut self, steps: f32) {
         self.dist = (self.dist * 0.9f64.powf(steps as f64)).max(1e-3);
     }
@@ -489,7 +522,7 @@ pub fn draw(p: &Painter, rect: Rect, doc: &Document, o: &Orbit) {
     // controlli della finestra come in AutoCAD: [-][Personalizzata][Ombreggiato]
     let label = format!("[-][{}][{}]", if o.persp { "Prospettiva" } else { "Parallela" }, if o.shaded { "Ombreggiato" } else { "Filo di ferro" });
     p.text(rect.left_top() + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, label, FontId::proportional(13.0), Color32::from_gray(210));
-    p.text(rect.right_bottom() + egui::vec2(-10.0, -6.0), egui::Align2::RIGHT_BOTTOM, "Trascinare: orbita · Maiusc/rotella premuta: pan · rotella: zoom · Esc o PIANTA: torna in 2D", FontId::proportional(12.0), Color32::from_gray(160));
+    p.text(rect.right_bottom() + egui::vec2(-10.0, -6.0), egui::Align2::RIGHT_BOTTOM, "Trascinare: orbita · rotella premuta: pan · Maiusc+rotella premuta: orbita · rotella: zoom · PIANTA o Esc senza comandi: torna in 2D", FontId::proportional(12.0), Color32::from_gray(160));
 }
 
 /* ---------------- cubo delle viste (ViewCube) ---------------- */
@@ -621,5 +654,253 @@ mod tests {
         // l'asse Z va verso l'alto sullo schermo
         let (up, _) = o.project(add(o.target, [0.0, 0.0, 10.0]), rect).unwrap();
         assert!(up.y < c.y);
+    }
+}
+
+/* ---------------- lavorare nella vista 3D: punti, snap e selezione ---------------- */
+
+fn seg_px(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let l2 = ab.length_sq();
+    let t = if l2 < 1e-6 { 0.0 } else { ((p - a).dot(ab) / l2).clamp(0.0, 1.0) };
+    p.distance(a + ab * t)
+}
+
+fn in_tri(p: Pos2, t: [Pos2; 3]) -> Option<[f32; 3]> {
+    let (a, b, c) = (t[0], t[1], t[2]);
+    let d = (b.y - c.y) * (a.x - c.x) + (c.x - b.x) * (a.y - c.y);
+    if d.abs() < 1e-6 {
+        return None;
+    }
+    let l1 = ((b.y - c.y) * (p.x - c.x) + (c.x - b.x) * (p.y - c.y)) / d;
+    let l2 = ((c.y - a.y) * (p.x - c.x) + (a.x - c.x) * (p.y - c.y)) / d;
+    let l3 = 1.0 - l1 - l2;
+    (l1 >= 0.0 && l2 >= 0.0 && l3 >= 0.0).then_some([l1, l2, l3])
+}
+
+/// Contorno sullo schermo di un oggetto del modello: segmenti e triangoli proiettati con la profondità.
+fn outline(doc: &Document, e: &Entity, o: &Orbit, rect: Rect, segs: &mut Vec<((Pos2, f64), (Pos2, f64))>, tris: &mut Vec<[(Pos2, f64); 3]>) {
+    let mut flat = Vec::new();
+    doc.flatten(e, &mut flat, 0);
+    for f in &flat {
+        match &f.geom {
+            Geom::Solid3d { mesh } => {
+                for face in &mesh.faces {
+                    let pts: Vec<Option<(Pos2, f64)>> = face.iter().map(|&i| o.project(mesh.pts[i as usize], rect)).collect();
+                    for k in 1..pts.len().saturating_sub(1) {
+                        if let (Some(a), Some(b), Some(c)) = (pts[0], pts[k], pts[k + 1]) {
+                            tris.push([a, b, c]);
+                        }
+                    }
+                    for k in 0..pts.len() {
+                        if let (Some(a), Some(b)) = (pts[k], pts[(k + 1) % pts.len()]) {
+                            segs.push((a, b));
+                        }
+                    }
+                }
+            }
+            Geom::Surface { pts, tris: t, .. } => {
+                for tr in t {
+                    if let (Some(a), Some(b), Some(c)) = (o.project(pts[tr[0] as usize], rect), o.project(pts[tr[1] as usize], rect), o.project(pts[tr[2] as usize], rect)) {
+                        tris.push([a, b, c]);
+                    }
+                }
+            }
+            Geom::Point { p: q, z } => {
+                if let Some(a) = o.project([q.x, q.y, *z], rect) {
+                    segs.push((a, a));
+                }
+            }
+            g => {
+                for pl in tess::tessellate(g, (o.dist * 0.002).max(1e-6)) {
+                    let s: Vec<Option<(Pos2, f64)>> = pl.iter().map(|q| o.project([q.x, q.y, 0.0], rect)).collect();
+                    for w in s.windows(2) {
+                        if let (Some(a), Some(b)) = (w[0], w[1]) {
+                            segs.push((a, b));
+                        }
+                    }
+                    if pl.len() == 1 {
+                        if let Some(a) = s[0] {
+                            segs.push((a, a));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Oggetto sotto il cursore nella vista 3D: il più vicino all'osservatore tra quelli
+/// di cui il cursore tocca un bordo (entro `tol` pixel) o una faccia.
+pub fn pick(doc: &Document, o: &Orbit, rect: Rect, s: Pos2, tol: f32) -> Option<EntityId> {
+    let mut best: Option<(f64, EntityId)> = None;
+    for e in &doc.model {
+        if !doc.is_visible(e) {
+            continue;
+        }
+        let (mut segs, mut tris) = (Vec::new(), Vec::new());
+        outline(doc, e, o, rect, &mut segs, &mut tris);
+        let mut depth = f64::INFINITY;
+        for (a, b) in &segs {
+            if seg_px(s, a.0, b.0) <= tol {
+                // i bordi vincono a parità di profondità con le facce
+                depth = depth.min((a.1 + b.1) / 2.0 - o.dist * 0.01);
+            }
+        }
+        for t in &tris {
+            if let Some(l) = in_tri(s, [t[0].0, t[1].0, t[2].0]) {
+                depth = depth.min(t[0].1 * l[0] as f64 + t[1].1 * l[1] as f64 + t[2].1 * l[2] as f64);
+            }
+        }
+        if depth.is_finite() && best.is_none_or(|(d, _)| depth < d) {
+            best = Some((depth, e.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Selezione con finestra nella vista 3D: `crossing` (da destra a sinistra) prende anche
+/// gli oggetti attraversati, altrimenti solo quelli tutti dentro.
+pub fn select_box(doc: &Document, o: &Orbit, rect: Rect, r: Rect, crossing: bool) -> Vec<EntityId> {
+    let mut out = Vec::new();
+    for e in &doc.model {
+        if !doc.is_visible(e) {
+            continue;
+        }
+        let (mut segs, mut tris) = (Vec::new(), Vec::new());
+        outline(doc, e, o, rect, &mut segs, &mut tris);
+        let pts: Vec<Pos2> = segs.iter().flat_map(|(a, b)| [a.0, b.0]).chain(tris.iter().flat_map(|t| t.map(|q| q.0))).collect();
+        if pts.is_empty() {
+            continue;
+        }
+        let ok = if crossing {
+            pts.iter().any(|p| r.contains(*p)) || segs.iter().any(|(a, b)| {
+                let bb = Rect::from_two_pos(a.0, b.0);
+                bb.intersects(r) && seg_px(r.center(), a.0, b.0) <= r.width().max(r.height())
+            })
+        } else {
+            pts.iter().all(|p| r.contains(*p))
+        };
+        if ok {
+            out.push(e.id);
+        }
+    }
+    out
+}
+
+/// Snap ad oggetto nella vista 3D: estremi, vertici e punti notevoli degli oggetti 2D e
+/// vertici dei solidi vicini al cursore. Il punto torna sul piano XY (i comandi lavorano in pianta).
+pub fn snap(doc: &Document, o: &Orbit, rect: Rect, s: Pos2, tol: f32) -> Option<(P2, Pos2)> {
+    let mut best: Option<(f32, P2, Pos2)> = None;
+    let try_pt = |q: V3, best: &mut Option<(f32, P2, Pos2)>| {
+        if let Some((sp, _)) = o.project(q, rect) {
+            let d = sp.distance(s);
+            if d <= tol && best.is_none_or(|(bd, _, _)| d < bd) {
+                *best = Some((d, P2::new(q[0], q[1]), sp));
+            }
+        }
+    };
+    for e in &doc.model {
+        if !doc.is_visible(e) {
+            continue;
+        }
+        let mut flat = Vec::new();
+        doc.flatten(e, &mut flat, 0);
+        for f in &flat {
+            match &f.geom {
+                Geom::Solid3d { mesh } => {
+                    for q in &mesh.pts {
+                        try_pt(*q, &mut best);
+                    }
+                }
+                Geom::Surface { pts, .. } => {
+                    if pts.len() <= 5000 {
+                        for q in pts {
+                            try_pt(*q, &mut best);
+                        }
+                    }
+                }
+                Geom::Point { p: q, z } => try_pt([q.x, q.y, *z], &mut best),
+                g => {
+                    for q in doc.grips(g) {
+                        try_pt([q.x, q.y, 0.0], &mut best);
+                    }
+                }
+            }
+        }
+    }
+    best.map(|(_, p, sp)| (p, sp))
+}
+
+/// Anteprima dei comandi (gli elastici) disegnata sul piano XY della vista 3D.
+pub fn draw_flat(p: &Painter, rect: Rect, o: &Orbit, g: &Geom, stroke: Stroke) {
+    for pl in tess::tessellate(g, (o.dist * 0.002).max(1e-6)) {
+        let s: Vec<Option<(Pos2, f64)>> = pl.iter().map(|q| o.project([q.x, q.y, 0.0], rect)).collect();
+        for w in s.windows(2) {
+            if let (Some(a), Some(b)) = (w[0], w[1]) {
+                p.line_segment([a.0, b.0], stroke);
+            }
+        }
+    }
+}
+
+/// Un oggetto evidenziato nella vista 3D (selezionato o sotto il cursore).
+pub fn highlight(p: &Painter, rect: Rect, doc: &Document, o: &Orbit, e: &Entity, stroke: Stroke) {
+    let (mut segs, mut tris) = (Vec::new(), Vec::new());
+    outline(doc, e, o, rect, &mut segs, &mut tris);
+    let solid = matches!(e.geom, Geom::Solid3d { .. });
+    if solid {
+        // per i solidi bastano gli spigoli vivi
+        if let Geom::Solid3d { mesh } = &e.geom {
+            for ((a, b), _) in mesh.display_edges_faces(None) {
+                if let (Some(sa), Some(sb)) = (o.project(mesh.pts[a as usize], rect), o.project(mesh.pts[b as usize], rect)) {
+                    p.line_segment([sa.0, sb.0], stroke);
+                }
+            }
+        }
+        return;
+    }
+    for (a, b) in segs {
+        p.line_segment([a.0, b.0], stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests_lavoro3d {
+    use super::*;
+
+    /// Il punto del piano XY sotto il cursore è quello che, proiettato, torna sotto il cursore.
+    #[test]
+    fn ground_inverte_project() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 60.0), egui::vec2(1200.0, 700.0));
+        for persp in [true, false] {
+            for zscale in [1.0, 3.0] {
+                let o = Orbit { yaw: -2.1, pitch: 0.6, dist: 400.0, target: [50.0, 20.0, 15.0], persp, shaded: true, zscale };
+                for q in [P2::new(0.0, 0.0), P2::new(100.0, 50.0), P2::new(-30.0, 80.0)] {
+                    let (s, _) = o.project([q.x, q.y, 0.0], rect).unwrap();
+                    let g = o.ground(s, rect).unwrap();
+                    assert!((g.x - q.x).abs() < 1e-3 && (g.y - q.y).abs() < 1e-3, "{persp} {zscale}: {q:?} -> {g:?}");
+                }
+            }
+        }
+    }
+
+    /// Un clic sopra un solido lo sceglie; un clic nel vuoto no.
+    #[test]
+    fn pick_solido() {
+        let mut doc = Document::default();
+        let mut e = Entity::new(Geom::Solid3d { mesh: solid::make_box([0.0, 0.0, 0.0], [100.0, 50.0, 30.0]) });
+        e.id = doc.alloc_id();
+        let id = e.id;
+        doc.model.push(e);
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 800.0));
+        let o = Orbit::fit(&doc);
+        let (c, _) = o.project([50.0, 25.0, 30.0], rect).unwrap();
+        assert_eq!(pick(&doc, &o, rect, c, 4.0), Some(id));
+        assert_eq!(pick(&doc, &o, rect, rect.left_top() + egui::vec2(5.0, 5.0), 4.0), None);
+        // lo snap trova il vertice in alto
+        let (v, _) = o.project([100.0, 0.0, 30.0], rect).unwrap();
+        let (q, _) = snap(&doc, &o, rect, v + egui::vec2(3.0, 2.0), 10.0).unwrap();
+        assert_eq!((q.x, q.y), (100.0, 0.0));
     }
 }
