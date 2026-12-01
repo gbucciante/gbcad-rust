@@ -161,3 +161,89 @@ fn finmul_layouts() {
     type_all(&mut e, &["FINMUL", "G", "3", "4", "", "F", "0,0", "120,90"]);
     assert_eq!(e.st.doc.ents().iter().filter(|x| matches!(x.geom, Geom::Viewport { .. })).count(), 15);
 }
+
+/* ---- SERIEPERCORSO (ARRAYPATH) e ZOOM FINESTRA ---- */
+
+fn centers(e: &Engine) -> Vec<P2> {
+    let mut v: Vec<P2> = e.st.doc.model.iter().filter_map(|x| if let Geom::Circle { c, .. } = x.geom { Some(c) } else { None }).collect();
+    v.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+    v
+}
+
+#[test]
+fn arraypath_divide_along_line() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    let path = e.st.doc.model[0].id;
+    type_all(&mut e, &["C", "0,0", "2"]);
+    let c = e.st.doc.model.last().unwrap().id;
+    e.st.sel = vec![c];
+    e.submit("ARRAYPATH");
+    e.click(p2(50.0, 0.0), Some(path));
+    type_all(&mut e, &["M", "D", "E", "5", ""]);
+    let cs = centers(&e);
+    assert_eq!(cs.len(), 5, "{:?}", e.st.log);
+    for (i, p) in cs.iter().enumerate() {
+        assert!((p.x - 25.0 * i as f64).abs() < 1e-6 && p.y.abs() < 1e-6, "{p:?}");
+    }
+    // un solo ANNULLA toglie la serie e rimette l'originale
+    e.submit("U");
+    assert_eq!(centers(&e).len(), 1);
+}
+
+#[test]
+fn arraypath_measure_fills_path_and_aligns_on_arc() {
+    let mut e = eng();
+    // arco di raggio 50 da 0° a 180°: lunghezza 157,08
+    type_all(&mut e, &["A", "C", "0,0", "50,0", "-50,0"]);
+    let path = e.st.doc.model[0].id;
+    assert!(matches!(e.st.doc.model[0].geom, Geom::Arc { .. }), "{:?}", e.st.doc.model[0].geom);
+    // una linea radiale corta all'inizio del percorso
+    type_all(&mut e, &["L", "50,0", "60,0", ""]);
+    let l = e.st.doc.model.last().unwrap().id;
+    e.st.sel = vec![l];
+    e.submit("SERIEPERCORSO");
+    e.click(p2(0.0, 50.0), Some(path));
+    // passo 10 lungo l'arco: elementi a 0, 10, … 150 → 16
+    type_all(&mut e, &["E", "10", "", ""]);
+    let lines: Vec<(P2, P2)> = e.st.doc.model.iter().filter_map(|x| if let Geom::Line { a, b } = x.geom { Some((a, b)) } else { None }).collect();
+    assert_eq!(lines.len(), 16, "{:?}", e.st.log);
+    // allineate: ognuna resta radiale, col primo estremo sul cerchio di raggio 50
+    for (a, b) in &lines {
+        assert!((a.len() - 50.0).abs() < 0.05, "{a:?}");
+        assert!((b.len() - 60.0).abs() < 0.05, "{b:?}");
+    }
+}
+
+#[test]
+fn arraypath_from_array_keyword_and_no_align() {
+    let mut e = eng();
+    type_all(&mut e, &["PL", "0,0", "50,0", "50,50", ""]);
+    let path = e.st.doc.model[0].id;
+    type_all(&mut e, &["L", "0,0", "5,0", ""]);
+    let l = e.st.doc.model.last().unwrap().id;
+    e.st.sel = vec![l];
+    type_all(&mut e, &["AR", "PE"]);
+    e.click(p2(25.0, 0.0), Some(path));
+    type_all(&mut e, &["A", "N", "M", "D", "E", "3", ""]);
+    let lines: Vec<(P2, P2)> = e.st.doc.model.iter().filter_map(|x| if let Geom::Line { a, b } = x.geom { Some((a, b)) } else { None }).collect();
+    assert_eq!(lines.len(), 3);
+    // non allineate: tutte orizzontali; gli elementi a 0, 50 (spigolo) e 100 (fine)
+    for (a, b) in &lines {
+        assert!((b.y - a.y).abs() < 1e-6 && (b.x - a.x - 5.0).abs() < 1e-6);
+    }
+    let mut starts: Vec<P2> = lines.iter().map(|l| l.0).collect();
+    starts.sort_by(|a, b| (a.x + a.y).partial_cmp(&(b.x + b.y)).unwrap());
+    assert!(starts[1].dist(p2(50.0, 0.0)) < 1e-6 && starts[2].dist(p2(50.0, 50.0)) < 1e-6, "{starts:?}");
+}
+
+#[test]
+fn zoom_window_aliases() {
+    for a in ["ZW", "ZF", "ZOOMFINESTRA"] {
+        let mut e = eng();
+        e.submit(a);
+        assert!(e.st.prompt.text.contains("primo angolo"), "{a}: {}", e.st.prompt.text);
+        type_all(&mut e, &["0,0", "10,10"]);
+        assert!(matches!(e.st.view_request, Some(ViewRequest::Window(_))));
+    }
+}
