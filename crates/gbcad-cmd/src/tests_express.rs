@@ -368,7 +368,7 @@ fn comandi_della_versione_web_e_file() {
         e.submit(c);
         assert_eq!(e.st.file_request.take(), Some(r), "{c}");
     }
-    for (c, p) in [("BARREFUORI", "barsout"), ("NASTROFUORI", "ribbout"), ("PULSANTI", "topbar"), ("MANUALE", "manual"), ("VIDEO", "video"), ("COLLEGAMENTI", "doclinks"), ("SCOLLEGA", "fileforget"), ("EXPRESSTOOLS", "express"), ("MOSTRAVINCOLI", "")] {
+    for (c, p) in [("BARREFUORI", "barsout"), ("NASTROFUORI", "ribbout"), ("PROPRIETAFUORI", "propsout"), ("LIVELLIFUORI", "layersout"), ("RIGACOMANDOFUORI", "cmdout"), ("RIGACOMANDOMOBILE", "cmdfloat"), ("COMMANDLINE", "commandline"), ("DUEMONITOR", "twomonitors"), ("PULSANTI", "topbar"), ("MANUALE", "manual"), ("VIDEO", "video"), ("COLLEGAMENTI", "doclinks"), ("SCOLLEGA", "fileforget"), ("EXPRESSTOOLS", "express"), ("MOSTRAVINCOLI", "")] {
         e.st.panel_request = None;
         e.submit(c);
         if !p.is_empty() {
