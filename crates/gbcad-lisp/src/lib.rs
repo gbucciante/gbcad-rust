@@ -146,6 +146,8 @@ pub enum Req {
     TblNext(String, bool),
     Handent(String),
     Alert(String),
+    /// Richieste di altri linguaggi (VBA): nome dell'operazione e argomenti.
+    Ext(String, Vec<DV>),
 }
 
 /// Risposta dell'ospite: un valore oppure un errore (es. "Funzione annullata").

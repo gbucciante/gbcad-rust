@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/gbcad-core", "crates/gbcad-dxf", "crates/gbcad-cmd", "crates/gbcad-plot", "crates/gbcad-lisp", "crates/gbcad-app", "crates/gbcad-dwg"]
+members = ["crates/gbcad-vba", "crates/gbcad-core", "crates/gbcad-dxf", "crates/gbcad-cmd", "crates/gbcad-plot", "crates/gbcad-lisp", "crates/gbcad-app", "crates/gbcad-dwg"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,6 +16,7 @@ gbcad-cmd = { path = "crates/gbcad-cmd" }
 gbcad-plot = { path = "crates/gbcad-plot" }
 gbcad-lisp = { path = "crates/gbcad-lisp" }
 gbcad-dwg = { path = "crates/gbcad-dwg" }
+gbcad-vba = { path = "crates/gbcad-vba" }
 
 [profile.dev.package."*"]
 opt-level = 2

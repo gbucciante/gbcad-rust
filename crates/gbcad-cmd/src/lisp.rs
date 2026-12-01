@@ -19,19 +19,23 @@ use gbcad_lisp::{show, InKind, Interp, Req, Resp, DV};
 use crate::lispdxf::{ent_to_list, filter_ok, list_to_entity};
 use crate::{Command, Engine, Flow, Input, State, Want};
 
-enum ToLisp {
+pub(crate) enum ToLisp {
     Eval(String, bool),
     Call(String),
     Resp(Resp),
+    /// VBA: carica un modulo (nome, codice)
+    Load(String, String),
+    /// VBA: toglie un modulo
+    Unload(String),
 }
 
-enum FromLisp {
+pub(crate) enum FromLisp {
     Print(String),
     Req(Req),
     Done(Result<String, String>, Vec<String>),
 }
 
-struct ChanHost {
+pub(crate) struct ChanHost {
     tx: Sender<FromLisp>,
     rx: Rc<Receiver<ToLisp>>,
     abort: Arc<AtomicBool>,
@@ -60,15 +64,17 @@ impl gbcad_lisp::Host for ChanHost {
 
 /// La sessione LISP del disegno: le funzioni definite restano fino alla chiusura.
 pub struct Session {
-    tx: Sender<ToLisp>,
+    /// sessione VBA invece che LISP (stesso protocollo con il motore)
+    pub vba: bool,
+    pub(crate) tx: Sender<ToLisp>,
     rx: Receiver<FromLisp>,
     abort: Arc<AtomicBool>,
     pub commands: Vec<String>,
-    busy: bool,
+    pub(crate) busy: bool,
     line: String,
     vars: HashMap<String, DV>,
-    pause_rest: Option<Vec<DV>>,
-    touched: bool,
+    pub(crate) pause_rest: Option<Vec<DV>>,
+    pub(crate) touched: bool,
     prev_ss: Vec<EntityId>,
     /// File caricati (nome, testo), per ricaricarli.
     pub loaded: Vec<(String, String)>,
@@ -76,22 +82,31 @@ pub struct Session {
 
 impl Session {
     fn new() -> Session {
+        Self::spawn(false)
+    }
+
+    /// Avvia l'interprete (LISP o VBA) sul suo thread.
+    pub(crate) fn spawn(vba: bool) -> Session {
         let (tx, rx_w) = channel::<ToLisp>();
         let (tx_w, rx) = channel::<FromLisp>();
         let abort = Arc::new(AtomicBool::new(false));
         let ab = abort.clone();
         std::thread::Builder::new()
-            .name("gb-lisp".into())
+            .name(if vba { "gb-vba".into() } else { "gb-lisp".into() })
             .stack_size(64 << 20)
             .spawn(move || {
                 let rx_w = Rc::new(rx_w);
                 let host = ChanHost { tx: tx_w.clone(), rx: rx_w.clone(), abort: ab.clone() };
+                if vba {
+                    crate::vba::worker(Box::new(host), rx_w, tx_w, ab);
+                    return;
+                }
                 let mut it = Interp::new(Box::new(host));
                 while let Ok(m) = rx_w.recv() {
                     let res = match m {
                         ToLisp::Eval(src, echo) => it.eval_str(&src).map(|v| if echo { show(&v, true) } else { String::new() }),
                         ToLisp::Call(name) => it.call_function(&name, vec![]).map(|v| show(&v, true)),
-                        ToLisp::Resp(_) => continue,
+                        ToLisp::Resp(_) | ToLisp::Load(..) | ToLisp::Unload(_) => continue,
                     };
                     ab.store(false, Ordering::SeqCst);
                     let res = res.map_err(|e| if e.exit { String::new() } else { e.msg });
@@ -101,7 +116,7 @@ impl Session {
                 }
             })
             .expect("thread LISP");
-        Session { tx, rx, abort, commands: vec![], busy: false, line: String::new(), vars: HashMap::new(), pause_rest: None, touched: false, prev_ss: vec![], loaded: vec![] }
+        Session { vba, tx, rx, abort, commands: vec![], busy: false, line: String::new(), vars: HashMap::new(), pause_rest: None, touched: false, prev_ss: vec![], loaded: vec![] }
     }
 
     fn print(&mut self, s: &str, log: &mut Vec<String>) {
@@ -124,7 +139,7 @@ impl Session {
 }
 
 /// Il comando che aspetta l'input chiesto da GETPOINT, GETINT, SSGET…
-struct LispWait {
+pub(crate) struct LispWait {
     kind: Wait,
     prompt: String,
     base: Option<P2>,
@@ -420,6 +435,10 @@ impl Engine {
     }
 
     fn lisp_start(&mut self, m: ToLisp) {
+        if self.vba.as_ref().is_some_and(|s| s.busy) {
+            self.st.msg("Una macro VBA è in esecuzione.");
+            return;
+        }
         let s = self.lisp_sess();
         if s.busy {
             self.st.msg("Un programma LISP è già in esecuzione.");
@@ -435,10 +454,20 @@ impl Engine {
         self.lisp_pump();
     }
 
+    /// La sessione che sta eseguendo un programma: VBA se è occupata, altrimenti LISP.
+    pub(crate) fn running(&mut self) -> &mut Option<Session> {
+        if self.vba.as_ref().is_some_and(|s| s.busy || s.pause_rest.is_some()) {
+            &mut self.vba
+        } else {
+            &mut self.lisp
+        }
+    }
+
     pub(crate) fn lisp_resume(&mut self, r: Resp) {
-        let Some(s) = self.lisp.as_mut() else { return };
+        let slot = self.running();
+        let Some(s) = slot.as_mut() else { return };
         if s.tx.send(ToLisp::Resp(r)).is_err() {
-            self.lisp = None;
+            *slot = None;
             return;
         }
         self.lisp_pump();
@@ -451,14 +480,14 @@ impl Engine {
             self.lisp_resume(r);
             return;
         }
-        let paused = self.lisp.as_ref().is_some_and(|s| s.pause_rest.is_some());
+        let paused = self.running().as_ref().is_some_and(|s| s.pause_rest.is_some());
         if paused && self.active.as_ref().map(|c| c.name()) != Some("lisp") {
-            let mut s = self.lisp.take().unwrap();
+            let mut s = self.running().take().unwrap();
             let rest = s.pause_rest.take().unwrap();
             let left = self.lisp_feed(&mut s, rest);
             let done = left.is_none();
             s.pause_rest = left;
-            self.lisp = Some(s);
+            self.put_session(s);
             if done {
                 self.lisp_resume(Ok(DV::Nil));
             }
@@ -468,12 +497,13 @@ impl Engine {
     /// Esc durante un programma LISP.
     pub(crate) fn lisp_cancel(&mut self) -> bool {
         let waiting = self.active.as_ref().map(|c| c.name()) == Some("lisp");
-        let paused = self.lisp.as_ref().is_some_and(|s| s.pause_rest.is_some());
+        let paused = self.running().as_ref().is_some_and(|s| s.pause_rest.is_some());
         if !waiting && !paused {
             return false;
         }
         self.active = None;
-        if let Some(s) = self.lisp.as_mut() {
+        self.st.msgbox = None;
+        if let Some(s) = self.running().as_mut() {
             s.pause_rest = None;
         }
         self.st.msg("*Annulla*");
@@ -482,8 +512,16 @@ impl Engine {
         true
     }
 
-    fn lisp_pump(&mut self) {
-        let Some(mut s) = self.lisp.take() else { return };
+    pub(crate) fn put_session(&mut self, s: Session) {
+        if s.vba {
+            self.vba = Some(s);
+        } else {
+            self.lisp = Some(s);
+        }
+    }
+
+    pub(crate) fn lisp_pump(&mut self) {
+        let Some(mut s) = self.running().take() else { return };
         let mut waited = 0;
         loop {
             match s.rx.recv_timeout(Duration::from_millis(500)) {
@@ -493,10 +531,19 @@ impl Engine {
                     s.commands = cmds;
                     s.busy = false;
                     s.pause_rest = None;
-                    if let Ok(v) = res {
-                        if !v.is_empty() {
-                            self.st.msg(v);
+                    match res {
+                        Ok(v) => {
+                            if !v.is_empty() {
+                                self.st.msg(v);
+                            }
                         }
+                        Err(e) if s.vba && !e.is_empty() => {
+                            for l in e.lines() {
+                                self.st.msg(l.to_string());
+                            }
+                            self.st.alert = Some(e);
+                        }
+                        Err(_) => {}
                     }
                     break;
                 }
@@ -515,28 +562,28 @@ impl Engine {
                     if waited == 20 {
                         // dieci secondi senza risposta: probabilmente un ciclo infinito
                         s.abort.store(true, Ordering::SeqCst);
-                        self.st.msg("Il programma LISP non risponde: interrotto.");
+                        self.st.msg(if s.vba { "La macro VBA non risponde: interrotta." } else { "Il programma LISP non risponde: interrotto." });
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
-                    self.st.msg("Interprete LISP terminato.");
+                    self.st.msg(if s.vba { "Interprete VBA terminato." } else { "Interprete LISP terminato." });
                     self.st.prompt = crate::Prompt::idle();
                     return;
                 }
             }
         }
-        self.lisp = Some(s);
+        self.put_session(s);
     }
 
-    fn lisp_touch(&mut self, s: &mut Session) {
+    pub(crate) fn lisp_touch(&mut self, s: &mut Session) {
         if !s.touched {
             s.touched = true;
-            self.st.checkpoint("LISP");
+            self.st.checkpoint(if s.vba { "VBA" } else { "LISP" });
         }
         self.st.modified = true;
     }
 
-    fn wait_for(&mut self, w: LispWait) {
+    pub(crate) fn wait_for(&mut self, w: LispWait) {
         if self.active.is_some() {
             self.cancel_quiet();
         }
@@ -690,6 +737,7 @@ impl Engine {
                 s.vars.insert(key, DV::Int(idx as i64 + 1));
                 Some(Ok(names.get(idx).map(|n| table_entry(&self.st.doc, &t, n)).unwrap_or(DV::Nil)))
             }
+            Req::Ext(op, args) => self.ext_handle(s, &op, args),
             Req::Alert(t) => {
                 self.st.msg(format!("** {t} **"));
                 self.st.alert = Some(t);

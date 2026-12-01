@@ -115,6 +115,7 @@ automatici e scrive il tempo medio (`GBCAD_BENCH_ZOOM=8` parte da uno zoom più 
 | `gbcad-dxf` | lettura DXF ASCII R10…2018+ (anche layout, stili, tratteggi, quote Z); scrittura DXF 2000 con handle e OBJECTS, oppure R12; file `.dim` degli stili di quota | `parseDXF`, `writeR12`, `writeR2000`, `dimFileRead/Write` |
 | `gbcad-cmd` | motore della riga di comando: prompt, parole chiave, coordinate `@x,y` `@d<a` nell'UCS corrente, circa 250 comandi con alias italiani e inglesi (e alias personali), collegamento al LISP | `ALIAS`, `runInput`, `startCmd`, `lispHost` |
 | `gbcad-lisp` | interprete AutoLISP (porting di GB-LISP), su un thread suo | lo script `lisp` (`GBLisp`) |
+| `gbcad-vba` | interprete VBA con il modello a oggetti di AutoCAD, lettura dei progetti `.dvb` | (nuovo) |
 | `gbcad-plot` | stampa: layout o estensioni del modello in PDF vettoriale e SVG, spessori, tabelle stili di stampa CTB/STB/PCP | `plotLayout`, `exportPDF`, `exportSVG`, `ctbParse` |
 | `gbcad-app` | interfaccia egui/eframe: barra multifunzione, barra di accesso rapido, canvas, riga di comando, tavolozze Livelli e Proprietà, finestre DIMSTILE/STILE/Stampa/Console LISP, schede Modello/Layout, barra di stato | il resto dello script `ui` |
 
@@ -124,6 +125,13 @@ Il motore dei comandi non dipende dalla finestra: ogni comando si prova "digitan
 AutoLISP: `APPLOAD` (o trascinare un `.lsp` sulla finestra) carica un programma; i comandi
 `(defun c:NOME …)` si lanciano scrivendo NOME; sulla riga di comando si può scrivere
 direttamente `(espressione)` o `!variabile`; `VLIDE` apre la console. Esempio in `docs/demo.lsp`.
+
+Visual Basic (VBA): menu **Strumenti > Macro** o scheda **Gestisci**. `VBALOAD` carica un modulo `.bas`/`.cls`
+o un progetto `.dvb` di AutoCAD (si leggono i moduli di codice e ThisDrawing; UserForm e moduli di classe no);
+`VBARUN` (Alt+F8) apre la finestra Macro, `-VBARUN` esegue una macro per nome, `VBAIDE` (Alt+F11) apre
+l'editor con la finestra Immediata, `VBAMAN` la gestione dei progetti, `VBASTMT` esegue un'istruzione.
+Le macro usano il modello a oggetti di AutoCAD (ThisDrawing, ModelSpace.AddLine/AddCircle…, Utility.GetPoint,
+Layers, SelectionSets, SendCommand) e si annullano con un solo ANNULLA. Esempio in `docs/demo.bas`.
 
 Terreno: IMPORTAPUNTI (o PUNTO con `x,y,z`), poi SUPERFICIE, CURVELIVELLO, VOLUMI, QUOTASUP, PROFILO,
 e 3DORBITA per vederlo in 3D (scheda **Rilievo**). Vincoli geometrici dalla scheda **Parametrico**

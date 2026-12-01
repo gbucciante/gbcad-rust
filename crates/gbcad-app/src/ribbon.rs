@@ -625,6 +625,13 @@ fn icon_raw(p: &Painter, r: Rect, id: &str) {
         "lisp" | "appload" | "vlide" => {
             p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "( )", egui::FontId::monospace(s * 0.5), Y);
         }
+        "vbarun" | "vbaide" | "vbaman" | "vbaload" => {
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 2.0, Stroke::new(w, B));
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "VB", egui::FontId::proportional(s * 0.4), Y);
+            if id == "vbarun" {
+                p.add(egui::Shape::convex_polygon(vec![q(0.62, 0.62), q(0.92, 0.77), q(0.62, 0.92)], Color32::from_rgb(80, 220, 80), Stroke::NONE));
+            }
+        }
         "ucs" => {
             arrow((0.2, 0.8), (0.2, 0.15), GR);
             arrow((0.2, 0.8), (0.85, 0.8), R);
