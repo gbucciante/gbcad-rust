@@ -1356,6 +1356,7 @@ impl App {
                         ("Specchio", "mirror"),
                         ("Offset", "offset"),
                         ("Serie", "array"),
+                        ("Serie lungo un percorso", "arraypath"),
                         ("Sposta", "move"),
                         ("Ruota", "rotate"),
                         ("Scala", "scale"),
@@ -2146,7 +2147,7 @@ impl App {
     fn ribbon_go(&mut self, c: &str) {
         match c {
             "props" => self.show_props = !self.show_props,
-            "zoomwin" => self.run("zoom"),
+            "zoomwin" => self.run("zoomwin"),
             "pdf" => self.run("exportpdf"),
             "xref" => self.run("xattach"),
             "image" => self.run("imageattach"),

@@ -104,6 +104,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("chamfer", "Cima", &["CHA", "CHAMFER", "CIMA", "CIMATURA"]),
     ("explode", "Esplodi", &["X", "EXPLODE", "ESPLODI"]),
     ("array", "Serie", &["AR", "ARRAY", "SERIE"]),
+    ("arraypath", "Serie lungo un percorso", &["ARRAYPATH", "SERIEPERCORSO", "SERIEP"]),
     ("break", "Spezza", &["BR", "BREAK", "SPEZZA"]),
     ("matchprop", "Copia proprietà", &["MA", "MATCHPROP", "COPIAPROPRIETA"]),
     // interrogazione
@@ -127,6 +128,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("lweight", "Spessore di linea corrente", &["LW", "LWEIGHT", "SPESSORE"]),
     // vista
     ("zoom", "Zoom", &["Z", "ZOOM"]),
+    ("zoomwin", "Zoom finestra", &["ZW", "ZF", "ZOOMFINESTRA", "ZOOMWINDOW"]),
     ("zoomext", "Zoom estensione", &["ZE", "ZOOMESTENSIONE"]),
     ("pan", "Pan", &["P", "PAN"]),
     ("regen", "Rigenera", &["RE", "REGEN", "RIGENERA"]),

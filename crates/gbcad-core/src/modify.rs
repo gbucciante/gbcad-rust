@@ -549,6 +549,94 @@ pub fn array_polar(g: &Geom, center: P2, count: usize, fill: f64, rotate_items: 
         .collect()
 }
 
+/* ---------- SERIE LUNGO UN PERCORSO ---------- */
+
+/// Percorso di una serie: punti fitti lungo la curva e lunghezze cumulate.
+pub struct PathCurve {
+    pub pts: Vec<P2>,
+    pub cum: Vec<f64>,
+    pub closed: bool,
+}
+
+impl PathCurve {
+    /// Linee, archi, cerchi, ellissi, polilinee e spline possono fare da percorso.
+    pub fn new(g: &Geom) -> Option<Self> {
+        let closed = match g {
+            Geom::Line { .. } | Geom::Arc { .. } | Geom::Ellipse { .. } => false,
+            Geom::Circle { .. } => true,
+            Geom::Polyline { closed, .. } | Geom::Spline { closed, .. } => *closed,
+            _ => return None,
+        };
+        let mut bb = BBox::EMPTY;
+        for p in crate::tess::tessellate(g, 0.01).into_iter().flatten() {
+            bb.add(p);
+        }
+        let size = (bb.max.x - bb.min.x).max(bb.max.y - bb.min.y).max(1e-9);
+        let mut pts: Vec<P2> = crate::tess::tessellate(g, size / 4000.0).into_iter().next()?;
+        pts.dedup_by(|a, b| a.dist(*b) < 1e-12);
+        if closed && pts.len() > 1 && pts[0].dist(*pts.last().unwrap()) > 1e-9 {
+            pts.push(pts[0]);
+        }
+        if pts.len() < 2 {
+            return None;
+        }
+        let mut cum = vec![0.0];
+        for w in pts.windows(2) {
+            cum.push(cum.last().unwrap() + w[0].dist(w[1]));
+        }
+        (*cum.last().unwrap() > 1e-12).then_some(PathCurve { pts, cum, closed })
+    }
+    pub fn length(&self) -> f64 {
+        *self.cum.last().unwrap()
+    }
+    /// Punto e direzione della tangente (radianti) alla distanza `d` dall'inizio.
+    pub fn frame(&self, d: f64) -> (P2, f64) {
+        let d = d.clamp(0.0, self.length());
+        let i = match self.cum.binary_search_by(|c| c.partial_cmp(&d).unwrap()) {
+            Ok(i) => i.min(self.pts.len() - 2),
+            Err(i) => (i.max(1) - 1).min(self.pts.len() - 2),
+        };
+        let (a, b) = (self.pts[i], self.pts[i + 1]);
+        let seg = self.cum[i + 1] - self.cum[i];
+        let t = if seg > 0.0 { (d - self.cum[i]) / seg } else { 0.0 };
+        (a + (b - a) * t, a.angle_to(b))
+    }
+    /// Distanze degli elementi: `n` elementi distribuiti su tutto il percorso (Dividi).
+    pub fn divide(&self, n: usize) -> Vec<f64> {
+        let n = n.max(1);
+        let l = self.length();
+        let step = if self.closed { l / n as f64 } else if n > 1 { l / (n - 1) as f64 } else { 0.0 };
+        (0..n).map(|i| step * i as f64).collect()
+    }
+    /// Distanze degli elementi a passo fisso (Misura); `n` = None riempie tutto il percorso.
+    pub fn measure(&self, step: f64, n: Option<usize>) -> Vec<f64> {
+        let l = self.length();
+        if step <= 0.0 {
+            return vec![0.0];
+        }
+        let fit = ((l + 1e-9) / step).floor() as usize + 1;
+        let fit = if self.closed && (fit - 1) as f64 * step >= l - 1e-9 { fit - 1 } else { fit };
+        (0..n.unwrap_or(fit).min(fit).max(1)).map(|i| step * i as f64).collect()
+    }
+}
+
+/// Serie lungo un percorso: una copia per ogni distanza, con il punto base portato sul percorso.
+/// Con `align` ogni copia ruota come la tangente rispetto all'inizio del percorso.
+pub fn array_path(g: &Geom, path: &PathCurve, base: P2, dists: &[f64], align: bool) -> Vec<Geom> {
+    let (_, a0) = path.frame(0.0);
+    dists
+        .iter()
+        .map(|&d| {
+            let (p, a) = path.frame(d);
+            let mut m = Affine::translate(p - base);
+            if align {
+                m = Affine::rotate_about(p, a - a0).then_pre(m);
+            }
+            g.transformed(&m)
+        })
+        .collect()
+}
+
 /* ---------- SPEZZA (fra due punti) ---------- */
 
 pub fn break_between(g: &Geom, p1: P2, p2: P2) -> Option<Vec<Geom>> {

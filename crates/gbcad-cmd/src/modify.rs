@@ -1,5 +1,5 @@
 //! Comandi di modifica: CANCELLA, SPOSTA, COPIA, RUOTA, SCALA, SPECCHIO, OFFSET, TAGLIA, ESTENDI,
-//! RACCORDO, CIMA, ESPLODI, SERIE, SPEZZA, COPIAPROPRIETA.
+//! RACCORDO, CIMA, ESPLODI, SERIE (anche lungo un percorso), SPEZZA, COPIAPROPRIETA.
 
 use crate::draw::fmt;
 use crate::*;
@@ -21,6 +21,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "chamfer" => Box::new(CornerCmd { chamfer: true, first: None, step: 0 }),
         "explode" => Box::new(ExplodeCmd),
         "array" => Box::new(ArrayCmd::default()),
+        "arraypath" => Box::new(ArrayPathCmd::default()),
         "break" => Box::new(BreakCmd::default()),
         "matchprop" => Box::new(MatchCmd { src: None }),
         "stretch" => Box::new(StretchCmd::default()),
@@ -623,6 +624,8 @@ impl Command for ExplodeCmd {
 #[derive(Default)]
 struct ArrayCmd {
     ids: Vec<EntityId>,
+    /// tipo Percorso: il resto lo fa SERIEPERCORSO
+    path: Option<ArrayPathCmd>,
     polar: bool,
     step: u8,
     center: P2,
@@ -632,7 +635,7 @@ impl ArrayCmd {
     fn after_sel(&mut self, st: &mut State) {
         self.step = 1;
         st.ask(Want::Value, "Digitare tipo di serie <Rettangolare>:");
-        st.kw(&[("R", "Rettangolare"), ("P", "Polare")]);
+        st.kw(&[("R", "Rettangolare"), ("PE", "Percorso"), ("P", "Polare")]);
     }
     fn copies(&self, st: &mut State, f: impl Fn(&Geom) -> Vec<Geom>) {
         st.checkpoint("Serie");
@@ -652,6 +655,9 @@ impl Command for ArrayCmd {
     fn name(&self) -> &'static str {
         "array"
     }
+    fn preview(&self, st: &State, c: P2) -> Vec<Geom> {
+        self.path_preview(st, c).unwrap_or_default()
+    }
     fn start(&mut self, st: &mut State) -> Flow {
         if let Some(ids) = begin_selection(st) {
             self.ids = ids;
@@ -660,6 +666,9 @@ impl Command for ArrayCmd {
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        if let Some(p) = &mut self.path {
+            return p.input(st, inp);
+        }
         match (self.step, inp) {
             (0, Input::Enter) => match end_selection(st) {
                 Some(ids) => {
@@ -668,6 +677,11 @@ impl Command for ArrayCmd {
                 }
                 None => return Flow::Done,
             },
+            (1, Input::Keyword(k)) if k == "PE" => {
+                let mut p = ArrayPathCmd { ids: self.ids.clone(), ..Default::default() };
+                p.ask_path(st);
+                self.path = Some(p);
+            }
             (1, Input::Keyword(k)) if k == "P" => {
                 self.polar = true;
                 self.step = 10;
@@ -743,6 +757,208 @@ impl Command for ArrayCmd {
             _ => {}
         }
         Flow::Continue
+    }
+}
+
+impl ArrayCmd {
+    fn path_preview(&self, st: &State, c: P2) -> Option<Vec<Geom>> {
+        self.path.as_ref().map(|p| p.preview(st, c))
+    }
+}
+
+/* ---------------- SERIE LUNGO UN PERCORSO ---------------- */
+
+/// SERIEPERCORSO (ARRAYPATH): copie distribuite lungo una linea, un arco, un cerchio, una
+/// polilinea, un'ellisse o una spline, come in AutoCAD. Gli oggetti di partenza diventano il primo
+/// elemento; il punto base (di solito l'inizio del percorso) va su ogni punto della serie.
+#[derive(Default)]
+struct ArrayPathCmd {
+    ids: Vec<EntityId>,
+    path: Option<EntityId>,
+    base: Option<P2>,
+    /// Metodo Dividi (true) o Misura (false, come AutoCAD)
+    divide: bool,
+    /// passo fra gli elementi (Misura)
+    step_d: f64,
+    /// numero di elementi; None = quanti ne stanno sul percorso (Misura)
+    count: Option<usize>,
+    no_align: bool,
+    step: u8,
+}
+
+impl ArrayPathCmd {
+    fn ask_path(&mut self, st: &mut State) {
+        self.step = 1;
+        st.sel.clear();
+        st.ask(Want::Entity, "Selezionare curva percorso:");
+    }
+    fn curve(&self, st: &State) -> Option<m::PathCurve> {
+        m::PathCurve::new(&st.doc.get(self.path?)?.geom)
+    }
+    fn dists(&self, pc: &m::PathCurve) -> Vec<f64> {
+        if self.divide {
+            pc.divide(self.count.unwrap_or(5))
+        } else {
+            pc.measure(self.step_d, self.count)
+        }
+    }
+    fn items(&self, st: &State) -> Vec<(EntityId, Vec<Geom>)> {
+        let Some(pc) = self.curve(st) else { return vec![] };
+        let base = self.base.unwrap_or(pc.pts[0]);
+        let d = self.dists(&pc);
+        self.ids.iter().filter_map(|id| st.doc.get(*id).map(|e| (*id, m::array_path(&e.geom, &pc, base, &d, !self.no_align)))).collect()
+    }
+    fn n_items(&self, st: &State) -> usize {
+        self.curve(st).map(|pc| self.dists(&pc).len()).unwrap_or(0)
+    }
+    fn ask_opts(&mut self, st: &mut State) {
+        self.step = 2;
+        let n = self.n_items(st);
+        st.msg(format!("Serie lungo il percorso: {n} elementi, metodo {}, {}.", if self.divide { "Dividi" } else { "Misura" }, if self.no_align { "non allineati" } else { "allineati al percorso" }));
+        st.ask(Want::Point, "Selezionare un'opzione per accettare la serie <esci>:");
+        st.kw(&[("M", "Metodo"), ("B", "punto Base"), ("E", "Elementi"), ("A", "Allinea elementi"), ("X", "esci")]);
+    }
+    fn ask_count(&mut self, st: &mut State) {
+        self.step = 7;
+        let n = self.n_items(st);
+        st.ask(Want::Value, &format!("Specificare numero di elementi <{n}>:"));
+        if !self.divide {
+            st.kw(&[("R", "Riempi l'intero percorso")]);
+        }
+    }
+    fn create(&self, st: &mut State) {
+        let items = self.items(st);
+        if items.is_empty() {
+            st.msg("Nessun elemento creato.");
+            return;
+        }
+        st.checkpoint("Serie lungo un percorso");
+        let mut n = 0;
+        for (id, geoms) in items {
+            let Some(e) = st.doc.get(id).cloned() else { continue };
+            st.doc.remove(&[id]);
+            n = geoms.len();
+            for g in geoms {
+                st.doc.add_with(g, e.props.clone());
+            }
+        }
+        st.msg(format!("Serie lungo il percorso: {n} elementi."));
+    }
+}
+
+impl Command for ArrayPathCmd {
+    fn name(&self) -> &'static str {
+        "arraypath"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        if let Some(ids) = begin_selection(st) {
+            self.ids = ids;
+            self.ask_path(st);
+        }
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match (self.step, inp) {
+            (0, Input::Enter) => match end_selection(st) {
+                Some(ids) => {
+                    self.ids = ids;
+                    self.ask_path(st);
+                }
+                None => return Flow::Done,
+            },
+            (1, Input::Pick(id, _)) => {
+                if self.ids.contains(&id) {
+                    st.msg("Il percorso non può essere uno degli oggetti della serie.");
+                    return Flow::Continue;
+                }
+                let Some(pc) = st.doc.get(id).and_then(|e| m::PathCurve::new(&e.geom)) else {
+                    st.msg("Il percorso deve essere una linea, un arco, un cerchio, una polilinea, un'ellisse o una spline.");
+                    return Flow::Continue;
+                };
+                self.path = Some(id);
+                // passo predefinito come AutoCAD: una volta e mezza la larghezza degli oggetti
+                let mut bb = BBox::EMPTY;
+                for g in st.geoms_of(&self.ids) {
+                    for p in gbcad_core::tess::tessellate(&g, 0.01).into_iter().flatten() {
+                        bb.add(p);
+                    }
+                }
+                let w = if bb.is_empty() { 0.0 } else { (bb.max.x - bb.min.x).max(bb.max.y - bb.min.y) };
+                self.step_d = if w > 1e-9 { 1.5 * w } else { pc.length() / 4.0 };
+                self.ask_opts(st);
+            }
+            (1, Input::Enter) => return Flow::Done,
+            (2, Input::Keyword(k)) => match k.as_str() {
+                "M" => {
+                    self.step = 3;
+                    st.ask(Want::Value, &format!("Immettere metodo per il percorso <{}>:", if self.divide { "Dividi" } else { "Misura" }));
+                    st.kw(&[("D", "Dividi"), ("M", "Misura")]);
+                }
+                "B" => {
+                    self.step = 4;
+                    st.ask_pt("Specificare punto base <inizio del percorso>:", None);
+                }
+                "E" => {
+                    if self.divide {
+                        self.ask_count(st);
+                    } else {
+                        self.step = 6;
+                        st.ask(Want::Value, &format!("Specificare distanza fra gli elementi lungo il percorso <{}>:", fmt(self.step_d)));
+                    }
+                }
+                "A" => {
+                    self.step = 5;
+                    st.ask(Want::Value, &format!("Allineare elementi al percorso? <{}>:", if self.no_align { "No" } else { "Sì" }));
+                    st.kw(&[("S", "Sì"), ("N", "No")]);
+                }
+                _ => {
+                    self.create(st);
+                    return Flow::Done;
+                }
+            },
+            (2, Input::Enter) => {
+                self.create(st);
+                return Flow::Done;
+            }
+            (3, Input::Keyword(k)) => {
+                self.divide = k == "D";
+                if self.divide && self.count.is_none() {
+                    self.count = Some(self.n_items(st).max(2));
+                }
+                self.ask_opts(st);
+            }
+            (4, Input::Point(p)) => {
+                self.base = Some(p);
+                self.ask_opts(st);
+            }
+            (5, Input::Keyword(k)) => {
+                self.no_align = k == "N";
+                self.ask_opts(st);
+            }
+            (6, Input::Value(x)) if x > 0.0 => {
+                self.step_d = x;
+                self.count = None;
+                self.ask_count(st);
+            }
+            (6, Input::Enter) => self.ask_count(st),
+            (7, Input::Value(x)) if x >= 1.0 => {
+                self.count = Some(x as usize);
+                self.ask_opts(st);
+            }
+            (7, Input::Keyword(_)) => {
+                self.count = None;
+                self.ask_opts(st);
+            }
+            (3..=7, Input::Enter) => self.ask_opts(st),
+            _ => {}
+        }
+        Flow::Continue
+    }
+    fn preview(&self, st: &State, _c: P2) -> Vec<Geom> {
+        if self.step < 2 {
+            return vec![];
+        }
+        self.items(st).into_iter().flat_map(|(_, g)| g.into_iter().skip(1)).collect()
     }
 }
 

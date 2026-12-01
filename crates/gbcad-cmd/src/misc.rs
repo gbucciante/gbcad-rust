@@ -11,7 +11,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "list" => Box::new(ListCmd),
         "id" => Box::new(IdCmd),
         "layercl" => Box::new(LayerCl { op: None }),
-        "zoom" => Box::new(ZoomCmd { a: None }),
+        "zoom" => Box::new(ZoomCmd { a: None, win: false }),
+        "zoomwin" => Box::new(ZoomCmd { a: None, win: true }),
         "vscurrent" => Box::new(VsCmd),
         "vports" => Box::new(VportsCmd { n: 0 }),
         "color" | "linetype" | "ltscale" | "lweight" => Box::new(PropCmd { which: name_static(name) }),
@@ -658,6 +659,8 @@ impl Command for PropCmd {
 
 struct ZoomCmd {
     a: Option<P2>,
+    /// ZOOM FINESTRA (ZW): si parte subito dal primo angolo
+    win: bool,
 }
 
 impl Command for ZoomCmd {
@@ -665,6 +668,10 @@ impl Command for ZoomCmd {
         "zoom"
     }
     fn start(&mut self, st: &mut State) -> Flow {
+        if self.win {
+            st.ask_pt("Specificare primo angolo:", None);
+            return Flow::Continue;
+        }
         st.ask_pt("Specificare angolo della finestra, fattore di scala (nX) o:", None);
         st.kw(&[("E", "Estensione"), ("P", "Precedente"), ("F", "Finestra")]);
         Flow::Continue
