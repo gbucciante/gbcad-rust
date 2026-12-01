@@ -16,6 +16,7 @@ mod ribbon;
 mod screens;
 mod settings;
 mod toolbars;
+mod vbaui;
 mod view3d;
 
 fn main() -> eframe::Result<()> {

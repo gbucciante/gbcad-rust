@@ -1,0 +1,9 @@
+[package]
+name = "gbcad-vba"
+description = "Interprete VBA (Visual Basic per Applicazioni) con il modello a oggetti di AutoCAD"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gbcad-lisp.workspace = true

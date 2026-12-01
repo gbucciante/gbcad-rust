@@ -1293,6 +1293,7 @@ dependencies = [
  "gbcad-dxf",
  "gbcad-lisp",
  "gbcad-plot",
+ "gbcad-vba",
 ]
 
 [[package]]
@@ -1330,6 +1331,13 @@ dependencies = [
  "gbcad-core",
  "gbcad-dxf",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "gbcad-vba"
+version = "0.1.0"
+dependencies = [
+ "gbcad-lisp",
 ]
 
 [[package]]

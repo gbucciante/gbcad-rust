@@ -25,6 +25,7 @@ pub mod files;
 pub mod uicmds;
 mod lisp;
 mod lispdxf;
+pub mod vba;
 mod misc;
 mod modify;
 mod region;
@@ -134,6 +135,8 @@ pub enum FileRequest {
     Revert,
     /// BLOCKTOXREF: scegliere il DXF da collegare e passarlo a `express::block_to_xref`
     XrefPick,
+    /// VBALOAD: scegliere un progetto VBA (.dvb, .bas) e passarlo a `Engine::vba_load_bytes`
+    VbaLoad,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -283,6 +286,10 @@ pub struct State {
     pub assoc_rev: u64,
     /// VPMAX: area del modello vista dalla finestra da ingrandire
     pub vpmax_box: Option<BBox>,
+    /// MsgBox di una macro VBA che aspetta la risposta (l'interfaccia mostra i pulsanti)
+    pub msgbox: Option<vba::MsgBox>,
+    /// comando VBA da eseguire a comando finito (-VBARUN, VBASTMT…)
+    pub vba_request: Option<vba::VbaRequest>,
 }
 
 impl State {
@@ -346,6 +353,12 @@ pub struct Engine {
     pub last_cmd: Option<&'static str>,
     lisp: Option<lisp::Session>,
     lisp_slot: std::rc::Rc<std::cell::RefCell<Option<gbcad_lisp::Resp>>>,
+    /// l'interprete VBA (si avvia al primo uso)
+    vba: Option<lisp::Session>,
+    /// progetti VBA caricati (VBALOAD, VBANEW, editor)
+    pub vba_projects: Vec<vba::VbaProject>,
+    /// righe stampate da Debug.Print (finestra Immediata dell'editor)
+    pub vba_log: Vec<String>,
 }
 
 impl Default for Engine {
@@ -390,11 +403,16 @@ impl Engine {
                 redir_mode: "STYLES,XREFS,IMAGES".into(),
                 assoc_rev: 0,
                 vpmax_box: None,
+                msgbox: None,
+                vba_request: None,
             },
             active: None,
             last_cmd: None,
             lisp: None,
             lisp_slot: Default::default(),
+            vba: None,
+            vba_projects: Vec::new(),
+            vba_log: Vec::new(),
         }
     }
 
@@ -462,7 +480,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -501,6 +519,9 @@ impl Engine {
         self.st.snap_override = None;
         if let Some(next) = self.st.chain.take() {
             self.run(next);
+        }
+        if let Some(r) = self.st.vba_request.take() {
+            self.vba_do(r);
         }
     }
 
@@ -812,3 +833,5 @@ mod tests_cadplus;
 mod tests_express;
 #[cfg(test)]
 mod tests_web;
+#[cfg(test)]
+mod tests_vba;

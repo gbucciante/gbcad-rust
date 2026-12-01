@@ -112,6 +112,8 @@ pub struct App {
     /// spazio modello attivo dentro una finestra di layout (layout, id della finestra)
     mspace: Option<(usize, EntityId)>,
     show_lisp: bool,
+    /// finestre VBA (Macro, Gestione VBA, Editor di Visual Basic)
+    vba: crate::vbaui::VbaUi,
     lisp_buf: String,
     /// texture delle immagini raster collegate, per percorso
     images: HashMap<String, Option<egui::TextureHandle>>,
@@ -238,6 +240,7 @@ impl App {
             alias_edit: None,
             mspace: None,
             show_lisp: false,
+            vba: Default::default(),
             lisp_buf: "(defun c:CIAO ()\n  (princ \"\\nCiao da GB-LISP!\")\n  (princ))\n".into(),
             images: HashMap::new(),
             orbit: None,
@@ -786,6 +789,7 @@ impl App {
                         self.load_lisp(&path);
                     }
                 }
+                FileRequest::VbaLoad => crate::vbaui::pick_and_load(&mut self.eng),
                 FileRequest::ImageAttach => {
                     if let Some(path) = rfd::FileDialog::new().add_filter("Immagini", &["png", "jpg", "jpeg", "bmp", "PNG", "JPG", "JPEG", "BMP"]).add_filter("Tutti i file", &["*"]).set_title("Seleziona file immagine").pick_file() {
                         match image::image_dimensions(&path) {
@@ -1026,7 +1030,9 @@ impl App {
                 "osnap" => self.show_osnap = true,
                 "options" => self.open_options(),
                 "help" => self.show_help = true,
-                _ => {}
+                p => {
+                    self.vba.panel(p, &mut self.eng);
+                }
             }
         }
     }
@@ -1124,6 +1130,9 @@ impl App {
         self.cmd_keys(ctx);
         let focus = ctx.memory(|m| m.focused());
         let ours = focus.is_none() || focus == Some(egui::Id::new(CMD_ID));
+        if let Some(c) = crate::vbaui::shortcuts(ctx) {
+            self.run(c);
+        }
         let (f2, f3, f7, f8, f9, f10, undo, redo, save, open, new, del, all) = ctx.input(|i| {
             let c = i.modifiers.command;
             (
@@ -1361,6 +1370,8 @@ impl App {
                             }
                         }
                     });
+                    // sotto AutoLISP, come in AutoCAD: Strumenti > Macro
+                    ui.menu_button("Macro", |ui| crate::vbaui::menu(ui, &mut go));
                     ui.separator();
                     ui.menu_button("Palette", |ui| {
                         ui.checkbox(&mut self.show_props, "Proprietà (Ctrl+1)");
@@ -2192,6 +2203,8 @@ impl App {
                             rb::panel(ui, "Applicazioni", |ui| {
                                 b(ui, "appload", "Carica\napplicazione", "Carica ed esegui un file LISP (APPLOAD)");
                                 b(ui, "vlide", "Console\nLISP", "Editor e console AutoLISP (VLIDE)");
+                                b(ui, "vbarun", "Esegui\nmacro VBA", "Esegui una macro VBA (VBARUN, Alt+F8)");
+                                b(ui, "vbaide", "Editor\nVisual Basic", "Editor di Visual Basic (VBAIDE, Alt+F11)");
                             });
                             rb::panel(ui, "Personalizzazione", |ui| {
                                 b(ui, "help", "Comandi", "Elenco dei comandi e degli alias (F2)");
@@ -4062,6 +4075,9 @@ impl eframe::App for App {
                 }
             }
         }
+        if let Some(c) = self.vba.windows(ctx, &mut self.eng) {
+            self.run(c);
+        }
         if let Some(t) = self.eng.st.alert.clone() {
             egui::Window::new("GB-CAD - Messaggio").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0)).show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -4080,6 +4096,7 @@ impl eframe::App for App {
             let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
             match ext.as_str() {
                 "lsp" => self.load_lisp(&p),
+                "dvb" | "bas" | "cls" => crate::vbaui::load_path(&mut self.eng, &p),
                 "dxf" | "dwg" => {
                     if !self.eng.st.modified {
                         self.load(p);
