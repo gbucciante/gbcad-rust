@@ -76,7 +76,6 @@ pub struct App {
     cursor_world: P2,
     snap_hit: Option<SnapHit>,
     last_title: String,
-    cmd_height: f32,
     tab: crate::ribbon::Tab,
     save_r12: bool,
     save_dwg: crate::dwg::DwgVer,
@@ -128,9 +127,10 @@ pub struct App {
     revert_ask: bool,
     /// VPMAX: layout a cui tornare con VPMIN
     vpmax_back: Option<Space>,
-    /// NASTROFUORI / BARREFUORI: barra multifunzione, barre e pannelli in finestre separate
-    ribbon_out: bool,
-    bars_out: bool,
+    /// due monitor: dove stanno riga di comando, palette, barre e barra multifunzione (screens.rs)
+    scr: crate::screens::Screens,
+    /// logo in alto a sinistra
+    logo: Option<egui::TextureHandle>,
     /// PULSANTI: barra di accesso rapido nascosta
     hide_qat: bool,
     /// COLLEGAMENTI: finestra dei collegamenti a manuale e video
@@ -142,6 +142,19 @@ pub struct App {
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
+/// Logo di GB-CAD in alto a sinistra (assets/gbcad-logo.svg disegnato a 52 px di altezza).
+const LOGO_PNG: &[u8] = include_bytes!("../assets/gbcad-logo.png");
+
+/// Icona delle finestre di GB-CAD (la stessa di gbcad.ico).
+pub fn icon() -> std::sync::Arc<egui::IconData> {
+    // sempre la stessa Arc: egui riconosce l'icona già data alle finestre e non la rimanda a ogni fotogramma
+    static ICON: std::sync::OnceLock<std::sync::Arc<egui::IconData>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| std::sync::Arc::new(eframe::icon_data::from_png_bytes(include_bytes!("../assets/gbcad-256.png")).unwrap_or_default())).clone()
+}
+
+/// Numero di versione mostrato accanto al nome (Cargo.toml del progetto).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+use crate::screens::{Place, OUT_BARS, OUT_CMD, OUT_LAYERS, OUT_PROPS, OUT_RIBBON};
 
 /// Vero se il testo è un'espressione LISP con parentesi (o virgolette) ancora aperte.
 fn lisp_unbalanced(s: &str) -> bool {
@@ -200,7 +213,6 @@ impl App {
             cursor_world: P2::ZERO,
             snap_hit: None,
             last_title: String::new(),
-            cmd_height: 112.0,
             tab: crate::ribbon::Tab::Home,
             save_r12: false,
             save_dwg: crate::settings::load_dwg_version(),
@@ -237,8 +249,8 @@ impl App {
             blk_lib: Default::default(),
             revert_ask: false,
             vpmax_back: None,
-            ribbon_out: false,
-            bars_out: false,
+            scr: crate::screens::Screens::load(),
+            logo: None,
             hide_qat: false,
             show_links: false,
             autosave: Default::default(),
@@ -580,7 +592,7 @@ impl App {
 
     fn title(&self) -> String {
         let name = self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into());
-        format!("GB-CAD — {}{}", name, if self.eng.st.modified { " *" } else { "" })
+        format!("GB-CAD {} — {}{}", VERSION, name, if self.eng.st.modified { " *" } else { "" })
     }
 
     /* ---------------- file ---------------- */
@@ -591,6 +603,7 @@ impl App {
                 let text = String::from_utf8(b.clone()).unwrap_or_else(|_| b.iter().map(|&c| c as char).collect());
                 let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 self.eng.lisp_load(&name, &text);
+                crate::settings::remember_lisp(path);
             }
             Err(e) => self.eng.st.msg(format!("Impossibile leggere {}: {e}", path.display())),
         }
@@ -977,14 +990,7 @@ impl App {
                         self.set_view(v);
                     }
                 }
-                "barsout" => {
-                    self.bars_out = !self.bars_out;
-                    self.eng.st.msg(if self.bars_out { "Barre e pannelli in una finestra separata (BARREFUORI di nuovo per riportarli)." } else { "Barre e pannelli di nuovo nella finestra principale." });
-                }
-                "ribbout" => {
-                    self.ribbon_out = !self.ribbon_out;
-                    self.eng.st.msg(if self.ribbon_out { "Barra multifunzione in una finestra separata (NASTROFUORI di nuovo per riportarla)." } else { "Barra multifunzione di nuovo nella finestra principale." });
-                }
+                "barsout" | "ribbout" | "propsout" | "layersout" | "cmdout" | "cmdfloat" | "commandline" | "commandlinehide" | "twomonitors" => self.screens_request(p),
                 "topbar" => self.hide_qat = !self.hide_qat,
                 "doclinks" => self.show_links = true,
                 "theme" => {
@@ -1038,7 +1044,8 @@ impl App {
 
     /* ---------------- tastiera ---------------- */
 
-    fn keys(&mut self, ctx: &egui::Context) {
+    /// Invio, barra spaziatrice, Esc, frecce e Tab della riga di comando (in qualunque finestra sia).
+    fn cmd_keys(&mut self, ctx: &egui::Context) {
         let cmd_id = egui::Id::new(CMD_ID);
         let focus = ctx.memory(|m| m.focused());
         let ours = focus.is_none() || focus == Some(cmd_id);
@@ -1099,6 +1106,30 @@ impl App {
                 self.cmd_input = first.to_string();
             }
         }
+    }
+
+    fn keys(&mut self, ctx: &egui::Context) {
+        // riga di comando nascosta o su un altro monitor: si scrive lo stesso dalla finestra del disegno
+        if self.scr.cmd_hidden || self.scr.cmd == Place::Outside {
+            let focus = ctx.memory(|m| m.focused());
+            if focus.is_none() || focus == Some(egui::Id::new(CMD_ID)) {
+                let want_text = self.eng.want() == Want::Text || lisp_unbalanced(&self.cmd_input);
+                ctx.input_mut(|i| {
+                    for e in &i.events {
+                        match e {
+                            egui::Event::Text(t) if t != " " || want_text => self.cmd_input.push_str(t),
+                            egui::Event::Key { key: Key::Backspace, pressed: true, .. } => {
+                                self.cmd_input.pop();
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            }
+        }
+        self.cmd_keys(ctx);
+        let focus = ctx.memory(|m| m.focused());
+        let ours = focus.is_none() || focus == Some(egui::Id::new(CMD_ID));
         if let Some(c) = crate::vbaui::shortcuts(ctx) {
             self.run(c);
         }
@@ -1155,6 +1186,9 @@ impl App {
         if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num1)) {
             self.show_props = !self.show_props;
         }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::Num9)) {
+            self.screens_request("commandline_toggle");
+        }
         if undo {
             self.eng.undo();
         }
@@ -1186,12 +1220,25 @@ impl App {
             egui::menu::bar(ui, |ui| {
                 let mut go: Option<&str> = None;
                 // pulsante dell'applicazione e barra di accesso rapido
-                let (r, resp) = ui.allocate_exact_size(egui::vec2(34.0, 22.0), Sense::click());
-                ui.painter().rect_filled(r, 3.0, if resp.hovered() { Color32::from_rgb(70, 130, 200) } else { Color32::from_rgb(40, 100, 170) });
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "GB", FontId::proportional(13.0), Color32::WHITE);
-                if resp.on_hover_text("GB-CAD").clicked() {
+                // il logo di GB-CAD (come il pulsante dell'applicazione di AutoCAD) e la versione in piccolo
+                let logo = self.logo.get_or_insert_with(|| {
+                    let img = image::load_from_memory(LOGO_PNG).map(|i| i.to_rgba8()).unwrap_or_default();
+                    let ci = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+                    ui.ctx().load_texture("gbcad_logo", ci, egui::TextureOptions::LINEAR)
+                });
+                let h = 18.0;
+                let sz = logo.size_vec2();
+                let w = h * sz.x / sz.y.max(1.0);
+                let (r, resp) = ui.allocate_exact_size(egui::vec2(w + 8.0, 22.0), Sense::click());
+                // sul tema scuro il logo viola sta su un fondo chiaro, così si legge
+                let fill = if !self.prefs.light { if resp.hovered() { Color32::from_gray(255) } else { Color32::from_gray(236) } } else if resp.hovered() { Color32::from_black_alpha(20) } else { Color32::TRANSPARENT };
+                ui.painter().rect_filled(r, 3.0, fill);
+                ui.painter().image(logo.id(), Rect::from_center_size(r.center(), egui::vec2(w, h)), Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                if resp.on_hover_text(format!("GB-CAD {VERSION}")).clicked() {
                     go = Some("open");
                 }
+                ui.add_space(-4.0);
+                ui.label(egui::RichText::new(format!("v{VERSION}")).size(9.0).color(crate::ribbon::weak_text()));
                 for id in if self.hide_qat { vec![] } else { self.qat.clone() } {
                     let tip = match id.as_str() {
                         "new" => "Nuovo (Ctrl+N)".to_string(),
@@ -1296,6 +1343,75 @@ impl App {
                     }
                 });
                 ui.menu_button("Strumenti", |ui| {
+                    // come in AutoCAD: Carica applicazione… e il sottomenu AutoLISP in cima al menu Strumenti
+                    if ui.button("Carica applicazione… (APPLOAD)").clicked() {
+                        go = Some("appload");
+                        ui.close_menu();
+                    }
+                    ui.menu_button("AutoLISP", |ui| {
+                        if ui.button("Carica applicazione…").on_hover_text("Sceglie un file .lsp e lo carica nel disegno (APPLOAD)").clicked() {
+                            go = Some("appload");
+                            ui.close_menu();
+                        }
+                        if ui.button("Editor Visual LISP (VLIDE)").on_hover_text("Console ed editor AutoLISP: si scrive o si apre un programma e lo si carica").clicked() {
+                            go = Some("vlide");
+                            ui.close_menu();
+                        }
+                        let recent = crate::settings::recent_lisp();
+                        if !recent.is_empty() {
+                            ui.separator();
+                            ui.label(egui::RichText::new("Caricati di recente").small().weak());
+                            for p in recent {
+                                let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                if ui.button(&name).on_hover_text(p.display().to_string()).clicked() {
+                                    self.load_lisp(&p);
+                                    ui.close_menu();
+                                }
+                            }
+                        }
+                    });
+                    // sotto AutoLISP, come in AutoCAD: Strumenti > Macro
+                    ui.menu_button("Macro", |ui| crate::vbaui::menu(ui, &mut go));
+                    ui.separator();
+                    ui.menu_button("Palette", |ui| {
+                        ui.checkbox(&mut self.show_props, "Proprietà (Ctrl+1)");
+                        ui.checkbox(&mut self.show_layers, "Gestione proprietà layer");
+                    });
+                    if ui.checkbox(&mut !self.scr.cmd_hidden.clone(), "Riga di comando (Ctrl+9)").clicked() {
+                        go = Some(if self.scr.cmd_hidden { "commandline" } else { "commandlinehide" });
+                        ui.close_menu();
+                    }
+                    ui.menu_button("Due monitor", |ui| {
+                        ui.label(egui::RichText::new("In una finestra separata, da trascinare sull'altro monitor:").small().weak());
+                        for (l, c, on) in [
+                            ("Barra multifunzione", "ribbout", self.scr.ribbon_out),
+                            ("Barre degli strumenti", "barsonly", self.scr.bars_out),
+                            ("Proprietà", "propsout", self.scr.props == Place::Outside),
+                            ("Gestione proprietà layer", "layersout", self.scr.layers == Place::Outside),
+                            ("Riga di comando", "cmdout", self.scr.cmd == Place::Outside),
+                        ] {
+                            if ui.checkbox(&mut on.clone(), l).clicked() {
+                                if c == "barsonly" {
+                                    self.scr.bars_out = !self.scr.bars_out;
+                                    if !self.scr.bars_out {
+                                        self.scr.closed(OUT_BARS);
+                                    }
+                                    self.scr.save();
+                                } else {
+                                    self.screens_request(c);
+                                }
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(if self.scr.any_outside() { "Riporta tutto nella finestra principale" } else { "Sposta tutto sull'altro monitor (DUEMONITOR)" }).clicked() {
+                            self.screens_request("twomonitors");
+                            ui.close_menu();
+                        }
+                        if ui.checkbox(&mut (self.scr.cmd == Place::Floating), "Riga di comando mobile (finestrella)").clicked() {
+                            self.screens_request("cmdfloat");
+                        }
+                    });
+                    ui.separator();
                     if ui.button("Opzioni…").clicked() {
                         go = Some("options");
                         ui.close_menu();
@@ -1327,8 +1443,6 @@ impl App {
                         go = Some("aliasedit");
                         ui.close_menu();
                     }
-                    ui.separator();
-                    ui.menu_button("Macro", |ui| crate::vbaui::menu(ui, &mut go));
                 });
                 ui.menu_button("Disegna", |ui| {
                     for (l, c) in [
@@ -2676,55 +2790,325 @@ impl App {
         }
     }
 
+    /// La riga di comando: agganciata in basso (ridimensionabile trascinando il bordo), mobile in una
+    /// finestrella sopra il disegno, oppure in una finestra separata da portare su un altro monitor.
     fn command_line(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("cmdline").resizable(false).exact_height(self.cmd_height).show(ctx, |ui| {
-            let hist_h = (self.cmd_height - 58.0).max(20.0);
+        if self.scr.cmd_hidden {
+            return;
+        }
+        match self.scr.cmd {
+            Place::Docked => {
+                let frame = egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin { left: 6.0, right: 6.0, top: 2.0, bottom: 3.0 });
+                let h = self.scr.cmd_height.clamp(30.0, (ctx.screen_rect().height() * 0.6).max(30.0));
+                let r = egui::TopBottomPanel::bottom("cmdline").frame(frame).resizable(false).exact_height(h).show(ctx, |ui| self.cmd_body(ui)).response.rect;
+                // il bordo superiore si trascina per avere più o meno righe di cronologia, come in AutoCAD
+                let edge = Rect::from_min_max(egui::pos2(r.left(), r.top() - 3.0), egui::pos2(r.right(), r.top() + 3.0));
+                let drag = egui::Area::new(egui::Id::new("cmdline_bordo")).order(egui::Order::Foreground).fixed_pos(edge.min).show(ctx, |ui| ui.allocate_response(edge.size(), Sense::drag())).inner;
+                if drag.hovered() || drag.dragged() {
+                    ctx.set_cursor_icon(CursorIcon::ResizeVertical);
+                }
+                if drag.dragged() {
+                    self.scr.cmd_height = (h - drag.drag_delta().y).clamp(30.0, 500.0);
+                }
+                if drag.drag_stopped() {
+                    self.scr.save();
+                }
+            }
+            Place::Floating => {
+                let mut open = true;
+                let r = ctx.screen_rect();
+                egui::Window::new(egui::RichText::new("Riga di comando").size(12.0))
+                    .id(egui::Id::new("cmdline_mobile"))
+                    .open(&mut open)
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_size(egui::vec2((r.width() * 0.6).max(420.0), 96.0))
+                    .default_pos(egui::pos2(r.width() * 0.2, r.bottom() - 190.0))
+                    .show(ctx, |ui| self.cmd_body(ui));
+                if !open {
+                    self.screens_request("commandlinehide");
+                }
+            }
+            Place::Outside => {
+                let c = ctx.clone();
+                let b = self.scr.builder(OUT_CMD);
+                c.show_viewport_immediate(egui::ViewportId::from_hash_of("gbcad_cmd_out"), b, |vctx, _| {
+                    // i tasti premuti in questa finestra (Invio, Esc, frecce, Tab) valgono per la riga di comando
+                    self.cmd_keys(vctx);
+                    egui::CentralPanel::default().frame(egui::Frame::central_panel(&vctx.style()).inner_margin(egui::Margin::symmetric(6.0, 3.0))).show(vctx, |ui| self.cmd_body(ui));
+                    self.scr.track(OUT_CMD, vctx);
+                    if vctx.input(|i| i.viewport().close_requested()) {
+                        self.screens_request("cmdout");
+                    }
+                });
+            }
+        }
+    }
+
+    /// Il contenuto della riga di comando: la cronologia occupa tutto lo spazio sopra il prompt, senza
+    /// righe vuote; i suggerimenti dei comandi compaiono in un elenco sopra il prompt, come in AutoCAD.
+    fn cmd_body(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        ui.spacing_mut().item_spacing.y = 1.0;
+        let line_h = 24.0;
+        let hist_h = (ui.available_height() - line_h).max(0.0);
+        if hist_h >= 12.0 {
             egui::ScrollArea::vertical().max_height(hist_h).min_scrolled_height(hist_h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
                 let start = self.eng.st.log.len().saturating_sub(300);
+                // poche righe: stanno in basso, attaccate al prompt, senza spazio vuoto in mezzo
+                let row = ui.fonts(|f| f.row_height(&FontId::monospace(12.5))) + ui.spacing().item_spacing.y;
+                ui.add_space((hist_h - row * (self.eng.st.log.len() - start) as f32 - 2.0).max(0.0));
                 for l in &self.eng.st.log[start..] {
                     ui.label(egui::RichText::new(l).monospace().size(12.5).color(crate::ribbon::weak_text()));
                 }
             });
-            ui.horizontal(|ui| {
-                let pr = self.eng.st.prompt.clone();
-                ui.label(egui::RichText::new(">").monospace().color(Color32::from_rgb(120, 170, 255)));
-                ui.label(egui::RichText::new(&pr.text).monospace().size(13.0));
-                let mut kw_click: Option<String> = None;
-                if !pr.keywords.is_empty() {
-                    ui.label("[");
-                    for (k, label) in &pr.keywords {
-                        if ui.add(egui::Label::new(egui::RichText::new(label).monospace().color(Color32::from_rgb(110, 170, 255))).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            kw_click = Some(k.clone());
-                        }
+        }
+        let line = ui.horizontal(|ui| {
+            // menu della riga di comando: dove metterla
+            let mut place: Option<&'static str> = None;
+            ui.menu_button(egui::RichText::new(">_").monospace().size(12.5).color(Color32::from_rgb(120, 170, 255)), |ui| {
+                for (l, c, on) in [
+                    ("Agganciata in basso", "dock", self.scr.cmd == Place::Docked),
+                    ("Mobile (finestrella)", "cmdfloat", self.scr.cmd == Place::Floating),
+                    ("In una finestra separata (altro monitor)", "cmdout", self.scr.cmd == Place::Outside),
+                ] {
+                    if ui.radio(on, l).clicked() {
+                        place = Some(c);
+                        ui.close_menu();
                     }
-                    ui.label("]");
                 }
-                let te = egui::TextEdit::singleline(&mut self.cmd_input).id(egui::Id::new(CMD_ID)).font(FontId::monospace(13.5)).desired_width(f32::INFINITY).hint_text(if self.eng.is_idle() { "Digitare un comando" } else { "" });
-                let r = ui.add(te);
-                if ctx.memory(|m| m.focused().is_none()) {
-                    r.request_focus();
+                ui.separator();
+                if ui.button("Nascondi riga di comando (Ctrl+9)").clicked() {
+                    place = Some("commandlinehide");
+                    ui.close_menu();
                 }
-                if let Some(k) = kw_click {
-                    self.eng.submit(&k);
+            })
+            .response
+            .on_hover_text("Personalizza: agganciata, mobile o su un altro monitor");
+            if let Some(p) = place {
+                if p == "dock" {
+                    self.set_cmd_place(Place::Docked);
+                } else {
+                    self.screens_request(p);
                 }
-            });
-            // completamento automatico come in AutoCAD
-            if self.eng.is_idle() && !self.cmd_input.trim().is_empty() {
-                let c = completions(&self.cmd_input);
-                if !c.is_empty() {
-                    ui.horizontal_wrapped(|ui| {
+            }
+            let pr = self.eng.st.prompt.clone();
+            ui.label(egui::RichText::new(&pr.text).monospace().size(13.0));
+            let mut kw_click: Option<String> = None;
+            if !pr.keywords.is_empty() {
+                ui.label("[");
+                for (k, label) in &pr.keywords {
+                    if ui.add(egui::Label::new(egui::RichText::new(label).monospace().color(Color32::from_rgb(110, 170, 255))).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        kw_click = Some(k.clone());
+                    }
+                }
+                ui.label("]");
+            }
+            let te = egui::TextEdit::singleline(&mut self.cmd_input).id(egui::Id::new(CMD_ID)).font(FontId::monospace(13.5)).desired_width(f32::INFINITY).hint_text(if self.eng.is_idle() { "Digitare un comando" } else { "" });
+            let r = ui.add(te);
+            if ctx.memory(|m| m.focused().is_none()) {
+                r.request_focus();
+            }
+            if let Some(k) = kw_click {
+                self.eng.submit(&k);
+            }
+        });
+        // completamento automatico come in AutoCAD: elenco sopra il prompt
+        if self.eng.is_idle() && !self.cmd_input.trim().is_empty() {
+            let c = completions(&self.cmd_input);
+            if !c.is_empty() {
+                let at = line.response.rect.left_top() + egui::vec2(22.0, -2.0);
+                egui::Area::new(egui::Id::new("cmd_completamento")).order(egui::Order::Foreground).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(at).show(&ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
                         for a in c.iter().take(10) {
                             let d = alias::lookup(a).map(alias::description).unwrap_or("");
-                            if ui.small_button(*a).on_hover_text(d).clicked() {
+                            let t = egui::RichText::new(format!("{a:<14} {d}")).monospace().size(12.0);
+                            if ui.add(egui::Button::new(t).frame(false)).clicked() {
                                 self.cmd_input.clear();
                                 self.cmd_hist.push(a.to_string());
                                 self.eng.submit(a);
                             }
                         }
                     });
+                });
+            }
+        }
+    }
+
+    fn set_cmd_place(&mut self, p: Place) {
+        if self.scr.cmd == Place::Outside && p != Place::Outside {
+            self.scr.closed(OUT_CMD);
+        }
+        self.scr.cmd = p;
+        self.scr.cmd_hidden = false;
+        self.scr.save();
+    }
+
+    /// Comandi e voci di menu che spostano riga di comando, palette e barre (anche su un altro monitor).
+    fn screens_request(&mut self, p: &str) {
+        let s = &mut self.scr;
+        let flip = |cur: Place, to: Place| if cur == to { Place::Docked } else { to };
+        let msg: String = match p {
+            "barsout" => {
+                // BARREFUORI: barre e palette insieme in finestre separate (come prima), di nuovo per riportarle
+                let out = !(s.bars_out || s.props == Place::Outside || s.layers == Place::Outside);
+                s.bars_out = out;
+                s.props = if out { Place::Outside } else { Place::Docked };
+                s.layers = s.props;
+                if out {
+                    self.show_props = true;
+                    self.show_layers = true;
+                }
+                if out { "Barre degli strumenti, Proprietà e Livelli in finestre separate: trascinale sull'altro monitor (BARREFUORI di nuovo per riportarle)." } else { "Barre e palette di nuovo nella finestra principale." }.into()
+            }
+            "ribbout" => {
+                s.ribbon_out = !s.ribbon_out;
+                if s.ribbon_out { "Barra multifunzione in una finestra separata (NASTROFUORI di nuovo per riportarla)." } else { "Barra multifunzione di nuovo nella finestra principale." }.into()
+            }
+            "propsout" => {
+                s.props = flip(s.props, Place::Outside);
+                self.show_props = true;
+                if s.props == Place::Outside { "Proprietà in una finestra separata: trascinala sull'altro monitor." } else { "Proprietà di nuovo nella finestra principale." }.into()
+            }
+            "layersout" => {
+                s.layers = flip(s.layers, Place::Outside);
+                self.show_layers = true;
+                if s.layers == Place::Outside { "Livelli in una finestra separata: trascinala sull'altro monitor." } else { "Livelli di nuovo nella finestra principale." }.into()
+            }
+            "cmdout" => {
+                s.cmd = flip(s.cmd, Place::Outside);
+                s.cmd_hidden = false;
+                if s.cmd == Place::Outside { "Riga di comando in una finestra separata: si può scrivere anche dalla finestra del disegno." } else { "Riga di comando di nuovo agganciata in basso." }.into()
+            }
+            "cmdfloat" => {
+                s.cmd = flip(s.cmd, Place::Floating);
+                s.cmd_hidden = false;
+                if s.cmd == Place::Floating { "Riga di comando mobile: trascinala dal titolo (RIGACOMANDOMOBILE di nuovo per agganciarla)." } else { "Riga di comando agganciata in basso." }.into()
+            }
+            "commandline" => {
+                s.cmd_hidden = false;
+                "Riga di comando visibile.".into()
+            }
+            "commandlinehide" => {
+                s.cmd_hidden = true;
+                "Riga di comando nascosta: si può scrivere lo stesso, Ctrl+9 o COMMANDLINE per riportarla.".into()
+            }
+            "commandline_toggle" => {
+                s.cmd_hidden = !s.cmd_hidden;
+                String::new()
+            }
+            "twomonitors" => {
+                let out = s.toggle_two_monitors();
+                if out {
+                    self.show_props = true;
+                    self.show_layers = true;
+                }
+                if out { "Due monitor: barre, Proprietà, Livelli e riga di comando in finestre separate. Trascinale sull'altro monitor: la posizione resta per le prossime volte. DUEMONITOR di nuovo per riportarle." } else { "Barre, palette e riga di comando di nuovo nella finestra principale." }.into()
+            }
+            _ => String::new(),
+        };
+        let s = &mut self.scr;
+        for (id, out) in [(OUT_CMD, s.cmd == Place::Outside), (OUT_PROPS, s.props == Place::Outside), (OUT_LAYERS, s.layers == Place::Outside), (OUT_BARS, s.bars_out), (OUT_RIBBON, s.ribbon_out)] {
+            if !out {
+                s.closed(id);
+            }
+        }
+        s.save();
+        if !msg.is_empty() {
+            self.eng.st.msg(msg);
+        }
+    }
+
+    /// Le palette Proprietà e Livelli: agganciate a destra, mobili sopra il disegno o in finestre separate.
+    fn palettes(&mut self, ctx: &egui::Context) {
+        if self.clean {
+            return;
+        }
+        let docked = |shown: bool, p: Place| shown && p == Place::Docked;
+        let (dp, dl) = (docked(self.show_props, self.scr.props), docked(self.show_layers, self.scr.layers));
+        if dp || dl {
+            egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    if dp {
+                        egui::CollapsingHeader::new("Proprietà").default_open(true).show(ui, |ui| {
+                            self.palette_place(ui, 0);
+                            panels::properties(ui, &mut self.eng)
+                        });
+                    }
+                    if dl {
+                        egui::CollapsingHeader::new("Gestione proprietà layer").default_open(true).show(ui, |ui| {
+                            self.palette_place(ui, 1);
+                            panels::layers(ui, &mut self.eng)
+                        });
+                    }
+                });
+            });
+        }
+        for k in 0..2 {
+            let (shown, place, id, name) = if k == 0 { (self.show_props, self.scr.props, OUT_PROPS, "Proprietà") } else { (self.show_layers, self.scr.layers, OUT_LAYERS, "Gestione proprietà layer") };
+            if !shown {
+                continue;
+            }
+            match place {
+                Place::Docked => {}
+                Place::Floating => {
+                    let mut open = true;
+                    let r = ctx.screen_rect();
+                    egui::Window::new(egui::RichText::new(name).size(12.0))
+                        .id(egui::Id::new(("palette_mobile", id)))
+                        .open(&mut open)
+                        .collapsible(true)
+                        .resizable(true)
+                        .default_size(egui::vec2(330.0, 480.0))
+                        .default_pos(egui::pos2(r.right() - 360.0 - 340.0 * k as f32, 190.0))
+                        .show(ctx, |ui| {
+                            self.palette_place(ui, k);
+                            egui::ScrollArea::vertical().show(ui, |ui| if k == 0 { panels::properties(ui, &mut self.eng) } else { panels::layers(ui, &mut self.eng) });
+                        });
+                    if !open {
+                        if k == 0 { self.show_props = false } else { self.show_layers = false }
+                    }
+                }
+                Place::Outside => {
+                    let c = ctx.clone();
+                    let b = self.scr.builder(id);
+                    c.show_viewport_immediate(egui::ViewportId::from_hash_of(("gbcad_out", id)), b, |vctx, _| {
+                        egui::CentralPanel::default().show(vctx, |ui| {
+                            self.palette_place(ui, k);
+                            egui::ScrollArea::vertical().show(ui, |ui| if k == 0 { panels::properties(ui, &mut self.eng) } else { panels::layers(ui, &mut self.eng) });
+                        });
+                        self.scr.track(id, vctx);
+                        if vctx.input(|i| i.viewport().close_requested()) {
+                            // chiudendo la finestra la palette torna nella finestra principale
+                            self.screens_request(if k == 0 { "propsout" } else { "layersout" });
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    /// Riga in cima a una palette: agganciata, mobile o su un altro monitor.
+    fn palette_place(&mut self, ui: &mut egui::Ui, k: usize) {
+        let cur = if k == 0 { self.scr.props } else { self.scr.layers };
+        let mut to = cur;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for (p, l, tip) in [(Place::Docked, "Agganciata", "A destra nella finestra principale"), (Place::Floating, "Mobile", "Finestrella sopra il disegno"), (Place::Outside, "Altro monitor", "Finestra separata da trascinare sull'altro monitor")] {
+                if ui.selectable_label(cur == p, egui::RichText::new(l).size(11.0)).on_hover_text(tip).clicked() {
+                    to = p;
                 }
             }
         });
+        if to != cur {
+            let id = if k == 0 { OUT_PROPS } else { OUT_LAYERS };
+            if cur == Place::Outside {
+                self.scr.closed(id);
+            }
+            if k == 0 { self.scr.props = to } else { self.scr.layers = to }
+            self.scr.save();
+        }
     }
 
     /* ---------------- area di disegno ---------------- */
@@ -3535,6 +3919,8 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // posizione delle finestre sugli altri monitor
+        self.scr.save();
         // uscita normale: la copia di sicurezza non serve più
         self.autosave.clear();
     }
@@ -3548,13 +3934,15 @@ impl eframe::App for App {
         self.keys(ctx);
         self.menu(ctx);
         if !self.clean && self.bars.ribbon_visible() {
-            if self.ribbon_out {
+            if self.scr.ribbon_out {
                 let c = ctx.clone();
-                c.show_viewport_immediate(egui::ViewportId::from_hash_of("gbcad_ribbon_out"), egui::ViewportBuilder::default().with_title("GB-CAD — Barra multifunzione").with_inner_size([1200.0, 150.0]), |vctx, _| {
+                let b = self.scr.builder(OUT_RIBBON);
+                c.show_viewport_immediate(egui::ViewportId::from_hash_of("gbcad_ribbon_out"), b, |vctx, _| {
                     self.toolbar(vctx);
                     egui::CentralPanel::default().show(vctx, |_| {});
+                    self.scr.track(OUT_RIBBON, vctx);
                     if vctx.input(|i| i.viewport().close_requested()) {
-                        self.ribbon_out = false;
+                        self.screens_request("ribbout");
                     }
                 });
             } else {
@@ -3564,20 +3952,29 @@ impl eframe::App for App {
         self.status_bar(ctx);
         self.tabs(ctx);
         self.command_line(ctx);
-        if self.bars_out && !self.clean {
+        if self.scr.bars_out && !self.clean {
             let c = ctx.clone();
-            c.show_viewport_immediate(egui::ViewportId::from_hash_of("gbcad_bars_out"), egui::ViewportBuilder::default().with_title("GB-CAD — Barre e pannelli").with_inner_size([420.0, 700.0]), |vctx, _| {
+            let b = self.scr.builder(OUT_BARS);
+            c.show_viewport_immediate(egui::ViewportId::from_hash_of("gbcad_bars_out"), b, |vctx, _| {
                 if let Some(c) = self.bars.show(vctx, &mut self.eng) {
                     self.ribbon_go(&c);
                 }
                 egui::CentralPanel::default().show(vctx, |ui| {
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        egui::CollapsingHeader::new("Proprietà").default_open(true).show(ui, |ui| panels::properties(ui, &mut self.eng));
-                        egui::CollapsingHeader::new("Gestione proprietà layer").default_open(true).show(ui, |ui| panels::layers(ui, &mut self.eng));
+                    // tasto destro: quali barre mostrare (come sul bordo delle barre di AutoCAD)
+                    ui.label(egui::RichText::new("Tasto destro qui per scegliere le barre degli strumenti.").small().weak());
+                    ui.interact(ui.max_rect(), egui::Id::new("barre_fuori_sfondo"), Sense::click()).context_menu(|ui| {
+                        let mut ch = false;
+                        self.bars.context(ui, None, &mut ch);
+                        if ch {
+                            self.bars.save(&mut self.eng);
+                        }
                     });
                 });
+                self.scr.track(OUT_BARS, vctx);
                 if vctx.input(|i| i.viewport().close_requested()) {
-                    self.bars_out = false;
+                    self.scr.bars_out = false;
+                    self.scr.closed(OUT_BARS);
+                    self.scr.save();
                 }
             });
         } else if !self.clean {
@@ -3585,18 +3982,7 @@ impl eframe::App for App {
                 self.ribbon_go(&c);
             }
         }
-        if (self.show_layers || self.show_props) && !self.clean && !self.bars_out {
-            egui::SidePanel::right("side").resizable(true).default_width(330.0).show(ctx, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    if self.show_props {
-                        egui::CollapsingHeader::new("Proprietà").default_open(true).show(ui, |ui| panels::properties(ui, &mut self.eng));
-                    }
-                    if self.show_layers {
-                        egui::CollapsingHeader::new("Gestione proprietà layer").default_open(true).show(ui, |ui| panels::layers(ui, &mut self.eng));
-                    }
-                });
-            });
-        }
+        self.palettes(ctx);
         self.canvas_ui(ctx);
         // tratteggi associativi: si ricalcolano dopo modifiche con i grip o nelle proprietà
         self.eng.sync_assoc();

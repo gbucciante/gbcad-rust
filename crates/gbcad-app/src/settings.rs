@@ -199,3 +199,17 @@ mod tests {
         assert_eq!(parse_pgp(&format_pgp(&l)), l);
     }
 }
+
+/// I file LISP caricati di recente (lisp-recenti.txt), il più recente per primo: menu Strumenti > AutoLISP.
+pub fn recent_lisp() -> Vec<PathBuf> {
+    read("lisp-recenti.txt").unwrap_or_default().lines().map(|l| l.trim()).filter(|l| !l.is_empty()).map(PathBuf::from).filter(|p| p.is_file()).take(8).collect()
+}
+
+pub fn remember_lisp(p: &std::path::Path) {
+    let p = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let mut list: Vec<PathBuf> = read("lisp-recenti.txt").unwrap_or_default().lines().map(|l| PathBuf::from(l.trim())).filter(|x| !x.as_os_str().is_empty() && *x != p).collect();
+    list.insert(0, p);
+    list.truncate(8);
+    let text: Vec<String> = list.iter().map(|x| x.display().to_string()).collect();
+    let _ = write("lisp-recenti.txt", &(text.join("\n") + "\n"));
+}

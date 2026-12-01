@@ -13,6 +13,7 @@ mod panels;
 mod plotdlg;
 mod render;
 mod ribbon;
+mod screens;
 mod settings;
 mod toolbars;
 mod vbaui;
@@ -26,7 +27,7 @@ fn main() -> eframe::Result<()> {
     }
     let file = args.get(1).cloned();
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_min_inner_size([800.0, 500.0]).with_title("GB-CAD"),
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size([1400.0, 860.0]).with_min_inner_size([800.0, 500.0]).with_title("GB-CAD").with_icon(app::icon()),
         ..Default::default()
     };
     eframe::run_native("GB-CAD", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, file)))))

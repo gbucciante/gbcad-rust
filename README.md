@@ -125,6 +125,16 @@ Il motore dei comandi non dipende dalla finestra: ogni comando si prova "digitan
 AutoLISP: `APPLOAD` (o trascinare un `.lsp` sulla finestra) carica un programma; i comandi
 `(defun c:NOME …)` si lanciano scrivendo NOME; sulla riga di comando si può scrivere
 direttamente `(espressione)` o `!variabile`; `VLIDE` apre la console. Esempio in `docs/demo.lsp`.
+Le stesse voci sono nel menu **Strumenti** (Carica applicazione…, AutoLISP > Editor Visual LISP, e
+gli ultimi file LISP caricati).
+
+Due monitor: riga di comando, palette Proprietà e Livelli, barre degli strumenti e barra multifunzione
+possono andare ognuna in una finestra separata da trascinare sull'altro schermo (menu Strumenti >
+Due monitor, oppure DUEMONITOR, PROPRIETAFUORI, LIVELLIFUORI, RIGACOMANDOFUORI, BARREFUORI, NASTROFUORI).
+Le palette hanno in cima *Agganciata / Mobile / Altro monitor*; la riga di comando ha lo stesso menu sotto
+`>_`, si ridimensiona trascinando il bordo superiore, diventa mobile con RIGACOMANDOMOBILE e si nasconde
+con Ctrl+9 (COMMANDLINE / COMMANDLINEHIDE). Con la riga di comando fuori o nascosta si scrive lo stesso
+dalla finestra del disegno. Posizioni e misure restano in `finestre.txt` nella cartella di configurazione.
 
 Visual Basic (VBA): menu **Strumenti > Macro** o scheda **Gestisci**. `VBALOAD` carica un modulo `.bas`/`.cls`
 o un progetto `.dvb` di AutoCAD (si leggono i moduli di codice e ThisDrawing; UserForm e moduli di classe no);
