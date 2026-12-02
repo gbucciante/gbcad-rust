@@ -56,7 +56,8 @@ impl W {
 
 /// Nome valido per una tabella (livelli, stili): via i caratteri vietati da AutoCAD.
 fn sym(s: &str) -> String {
-    let t: String = s.chars().map(|c| if "<>/\\\":;?*|=`".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();
+    // un asterisco iniziale resta: è dei nomi di sistema (*ADSK_SYSTEM_LIGHTS, *ADSK_CONSTRAINTS)
+    let t: String = s.chars().enumerate().map(|(i, c)| if (c == '*' && i > 0) || "<>/\\\":;?|=`".contains(c) || (c as u32) < 32 { '_' } else { c }).collect();
     let t = t.trim().to_string();
     if t.is_empty() {
         "0".into()
@@ -1569,11 +1570,13 @@ fn write_spline(b: &mut W, pr: &Props, owner: &str, paper: bool, degree: u32, ct
     } else if fit.len() >= 2 {
         // solo punti di passaggio: la stessa curva che si vede (interpolazione cubica come AutoCAD)
         let (c, k) = gbcad_core::tess::spline_fit_ctrl(fit, closed);
-        if c.len() < 4 {
+        let d = 3.min(c.len().saturating_sub(1)) as u32;
+        if c.len() < 2 || k.len() != c.len() + d as usize + 1 {
             let (c, k) = catmull_to_bezier(fit, closed);
             (3, c, k)
         } else {
-            (3, c, k)
+            // con 3 punti la curva è di grado 2, come la disegna GB-CAD
+            (d, c, k)
         }
     } else {
         return;

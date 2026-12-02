@@ -111,6 +111,21 @@ mod tests {
         let (d2, _) = gbcad_dxf::read_dxf_bytes(&std::fs::read(&c).unwrap()).unwrap();
         assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
         assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)));
+        // le correzioni a LibreDWG (scripts/libredwg-patch): altezza dei testi multilinea,
+        // rotazione e blocco delle quote ruotate
+        let mut doc = gbcad_core::Document::new();
+        doc.add(gbcad_core::Geom::MText { p: gbcad_core::P2::new(0.0, 0.0), height: 3.5, width: 40.0, rot: 0.0, value: "testo".into(), style: "Standard".into(), attach: 1 });
+        doc.add(gbcad_core::Geom::Dim { kind: gbcad_core::DimKind::Rotated(std::f64::consts::FRAC_PI_2), p1: gbcad_core::P2::new(0.0, 0.0), p2: gbcad_core::P2::new(0.0, 50.0), dim_pt: gbcad_core::P2::new(-10.0, 0.0), text: String::new(), height: 0.0, style: "Standard".into() });
+        std::fs::write(&a, gbcad_dxf::write_dxf_2000(&doc)).unwrap();
+        dxf_to_dwg_file(&a, &b, true).unwrap();
+        dwg_to_dxf_file(&b, &c, true).unwrap();
+        let text = String::from_utf8_lossy(&std::fs::read(&c).unwrap()).replace('\r', "");
+        let (d3, _) = gbcad_dxf::read_dxf(&text).unwrap();
+        assert!(d3.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::MText { height, width, .. } if (height - 3.5).abs() < 1e-9 && (width - 40.0).abs() < 1e-9)), "{:?}", d3.model);
+        assert!(d3.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Dim { kind: gbcad_core::DimKind::Rotated(r), .. } if (r - std::f64::consts::FRAC_PI_2).abs() < 1e-9)), "{:?}", d3.model);
+        let dim = text.split("\n  0\nDIMENSION\n").nth(1).expect("quota nel DXF");
+        let dim = &dim[..dim.find("\n  0\n").unwrap_or(dim.len())];
+        assert!(dim.contains("\n  2\n*D"), "la quota ha perso il suo blocco: {dim}");
         // file che non è un DWG: errore, non crash
         std::fs::write(&a, b"non sono un dwg").unwrap();
         assert!(dwg_to_dxf_file(&a, &c, true).is_err());

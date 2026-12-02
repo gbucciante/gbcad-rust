@@ -20,6 +20,10 @@ if [ ! -f "libredwg-$VER.tar.xz" ]; then
 fi
 rm -rf "libredwg-$VER" && tar xf "libredwg-$VER.tar.xz"
 cd "libredwg-$VER"
+# correzioni di GB-CAD alla LibreDWG (scripts/libredwg-patch/*.patch, stessa licenza GPL-3)
+for pf in "$ROOT"/scripts/libredwg-patch/*.patch; do
+  [ -f "$pf" ] && patch -p1 -s < "$pf"
+done
 ./configure --disable-shared --enable-static --disable-bindings --disable-python --disable-docs \
   --prefix="$WORK/inst" > ../configure.log
 make -j"$(nproc 2>/dev/null || echo 4)" > ../make.log

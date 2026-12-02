@@ -524,3 +524,74 @@ fn booleane_e_raccordi_sui_solidi_di_esempio() {
     }
     assert!(n >= 6);
 }
+
+/// DXF come li scrive LibreDWG dai DWG veri: a capo dentro un testo, BLOCK senza nome (R12),
+/// layer vuoto, facce 3D, blocchi *D delle quote non usati.
+#[test]
+fn dxf_da_dwg_reali() {
+    let pairs = |v: &[(&str, &str)]| v.iter().map(|(c, x)| format!("{c}\n{x}\n")).collect::<String>();
+    let mut s = pairs(&[("0", "SECTION"), ("2", "TABLES"), ("0", "TABLE"), ("2", "BLOCK_RECORD"), ("0", "BLOCK_RECORD"), ("2", "PORTA"), ("0", "BLOCK_RECORD"), ("2", "*D1"), ("0", "ENDTAB"), ("0", "ENDSEC")]);
+    s += &pairs(&[("0", "SECTION"), ("2", "BLOCKS"), ("0", "BLOCK"), ("8", ""), ("10", "0"), ("20", "0"), ("0", "LINE"), ("8", ""), ("10", "0"), ("20", "0"), ("11", "1"), ("21", "0"), ("0", "ENDBLK")]);
+    s += &pairs(&[("0", "BLOCK"), ("8", "0"), ("10", "0"), ("20", "0"), ("0", "LINE"), ("8", "0"), ("10", "0"), ("20", "0"), ("11", "5"), ("21", "0"), ("0", "ENDBLK"), ("0", "ENDSEC")]);
+    s += &pairs(&[("0", "SECTION"), ("2", "ENTITIES"), ("0", "INSERT"), ("8", ""), ("2", "PORTA"), ("10", "5"), ("20", "5")]);
+    s += "0\nMTEXT\n8\n0\n10\n0\n20\n0\n40\n2.5\n1\nprima riga\nseconda riga\n0\n3DFACE\n8\n\n";
+    s += &pairs(&[("10", "0"), ("20", "0"), ("30", "0"), ("11", "1"), ("21", "0"), ("31", "0"), ("12", "1"), ("22", "1"), ("32", "0"), ("13", "0"), ("23", "1"), ("33", "0"), ("0", "ENDSEC"), ("0", "EOF")]);
+    let (d, rep) = read_dxf(&s).unwrap();
+    // il BLOCK senza nome prende il nome dalla tabella; *D1 non è usato da nessuno e se ne va
+    assert!(d.blocks.contains_key("PORTA"), "{:?}", d.blocks.keys().collect::<Vec<_>>());
+    assert!(!d.blocks.contains_key("*D1"));
+    // il valore con l'a capo non sposta le coppie che seguono
+    assert!(d.model.iter().any(|e| matches!(&e.geom, Geom::MText { value, .. } if value.contains("prima riga") && value.contains("seconda riga"))), "{:?}", rep.skipped);
+    assert!(d.model.iter().any(|e| matches!(&e.geom, Geom::Surface { tris, .. } if tris.len() == 2)));
+    // nessun layer senza nome
+    assert!(d.layers.iter().all(|l| !l.name.is_empty()));
+    assert!(d.model.iter().all(|e| e.props.layer == "0"));
+}
+
+/// Salvare e riaprire non raddoppia i blocchi delle quote, tiene i layer di sistema (*ADSK…) e
+/// la spline con pochi punti di passaggio resta la stessa curva.
+#[test]
+fn salva_e_riapri_stabile() {
+    let mut d = Document::new();
+    d.add(Geom::Dim { kind: DimKind::Rotated(std::f64::consts::FRAC_PI_2), p1: p2(0.0, 0.0), p2: p2(0.0, 50.0), dim_pt: p2(-10.0, 0.0), text: String::new(), height: 0.0, style: "Standard".into() });
+    d.add(Geom::Spline { degree: 3, ctrl: vec![], knots: vec![], fit: vec![p2(28.0, 8.8), p2(40.0, 6.2), p2(26.3, 6.5)], closed: false });
+    d.ensure_layer("*ADSK_SYSTEM_LIGHTS");
+    let (d1, _) = read_dxf(&write_dxf_2000(&d)).unwrap();
+    let (d2, _) = read_dxf(&write_dxf_2000(&d1)).unwrap();
+    assert_eq!(d1.blocks.len(), d2.blocks.len());
+    assert!(!d2.blocks.keys().any(|k| k.starts_with("*D")), "{:?}", d2.blocks.keys().collect::<Vec<_>>());
+    assert!(d2.layer("*ADSK_SYSTEM_LIGHTS").is_some());
+    let (a, b) = (d.extents(Space::Model), d2.extents(Space::Model));
+    assert!((a.min.y - b.min.y).abs() < 1e-6 && (a.max.x - b.max.x).abs() < 1e-6, "{a:?} {b:?}");
+    assert!(matches!(d2.model[0].geom, Geom::Dim { kind: DimKind::Rotated(r), .. } if (r - std::f64::consts::FRAC_PI_2).abs() < 1e-9));
+}
+
+/// Direttrici e multilinee di AutoCAD: LEADER (misure dallo stile di quota), MULTILEADER, MLINE.
+#[test]
+fn direttrici_e_multilinee() {
+    let pairs = |v: &[(&str, &str)]| v.iter().map(|(c, x)| format!("{c}\n{x}\n")).collect::<String>();
+    let mut s = pairs(&[("0", "SECTION"), ("2", "TABLES"), ("0", "TABLE"), ("2", "DIMSTYLE"), ("0", "DIMSTYLE"), ("2", "ISO"), ("40", "50"), ("41", "2"), ("140", "2.5"), ("0", "ENDTAB"), ("0", "ENDSEC")]);
+    s += &pairs(&[("0", "SECTION"), ("2", "ENTITIES"), ("0", "LEADER"), ("8", "0"), ("3", "ISO"), ("71", "1"), ("10", "0"), ("20", "0"), ("10", "100"), ("20", "100")]);
+    s += &pairs(&[("0", "MULTILEADER"), ("8", "0"), ("300", "CONTEXT_DATA{"), ("40", "1"), ("41", "3.5"), ("140", "4"), ("304", "Nota"), ("302", "LEADER{"), ("10", "50"), ("20", "50"), ("304", "LEADER_LINE{"), ("10", "0"), ("20", "0"), ("305", "}"), ("303", "}"), ("301", "}")]);
+    // muro di due linee a ±10 dal percorso 0,0 → 100,0
+    s += &pairs(&[("0", "MLINE"), ("8", "0"), ("71", "1"), ("72", "2"), ("73", "2")]);
+    for x in ["0", "100"] {
+        s += &pairs(&[("11", x), ("21", "0"), ("31", "0"), ("12", "1"), ("22", "0"), ("32", "0"), ("13", "0"), ("23", "1"), ("33", "0"), ("74", "1"), ("41", "10"), ("75", "0"), ("74", "1"), ("41", "-10"), ("75", "0")]);
+    }
+    s += &pairs(&[("0", "ENDSEC"), ("0", "EOF")]);
+    let (d, rep) = read_dxf(&s).unwrap();
+    assert!(rep.skipped.is_empty(), "{:?}", rep.skipped);
+    match &d.model[0].geom {
+        Geom::Leader { pts, arrow, height, .. } => {
+            assert_eq!(pts.len(), 2);
+            assert!((arrow - 100.0).abs() < 1e-9 && (height - 125.0).abs() < 1e-9, "{arrow} {height}");
+        }
+        g => panic!("{g:?}"),
+    }
+    assert!(matches!(&d.model[1].geom, Geom::Leader { pts, text, height, .. } if text == "Nota" && pts.len() == 2 && pts[1] == p2(50.0, 50.0) && *height == 3.5));
+    let ys: Vec<f64> = d.model[2..].iter().filter_map(|e| match &e.geom {
+        Geom::Polyline { verts, .. } if verts.len() == 2 && verts[0].p.y == verts[1].p.y => Some(verts[0].p.y),
+        _ => None,
+    }).collect();
+    assert_eq!(ys, vec![10.0, -10.0]);
+}
