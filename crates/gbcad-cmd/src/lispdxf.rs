@@ -61,6 +61,11 @@ pub fn ent_to_list(doc: &Document, e: &Entity, paper: bool) -> DV {
             v.push(gp(10, *a));
             v.push(gp(11, *b));
         }
+        Geom::XLine { p, dir, ray } => {
+            v.push(g(100, s(if *ray { "AcDbRay" } else { "AcDbXline" })));
+            v.push(gp(10, *p));
+            v.push(gp(11, *dir));
+        }
         Geom::Circle { c, r: rad } => {
             v.push(g(100, s("AcDbCircle")));
             v.push(gp(10, *c));
@@ -275,6 +280,8 @@ fn blank(kind: &str, doc: &Document) -> Option<Geom> {
     let o = P2::ZERO;
     Some(match kind {
         "LINE" => Geom::Line { a: o, b: o },
+        "XLINE" => Geom::XLine { p: o, dir: p2(1.0, 0.0), ray: false },
+        "RAY" => Geom::XLine { p: o, dir: p2(1.0, 0.0), ray: true },
         "CIRCLE" => Geom::Circle { c: o, r: 1.0 },
         "ARC" => Geom::Arc { c: o, r: 1.0, a0: 0.0, a1: std::f64::consts::PI },
         "LWPOLYLINE" | "POLYLINE" => Geom::Polyline { verts: vec![], closed: false, width: 0.0 },
@@ -358,6 +365,11 @@ pub fn list_to_entity(doc: &Document, list: &DV, base: Option<&Entity>) -> Resul
             Geom::Line { a, b } => match (code, p) {
                 (10, Some(q)) => *a = q,
                 (11, Some(q)) => *b = q,
+                _ => {}
+            },
+            Geom::XLine { p: base, dir, .. } => match (code, p) {
+                (10, Some(q)) => *base = q,
+                (11, Some(q)) => *dir = q.normalized_or(*dir),
                 _ => {}
             },
             Geom::Circle { c, r } => match code {

@@ -598,3 +598,54 @@ mod tests {
         assert!(xs.iter().cloned().fold(0.0, f64::max) <= 15.0 + 1e-9);
     }
 }
+
+/// Il contorno spostato verso l'interno di `d` (fuori se negativo), con gli spigoli vivi.
+pub fn inset_loop(l: &[P2], d: f64) -> Vec<P2> {
+    let mut l = clean_loop(l);
+    if crate::geom::poly_area(&l) < 0.0 {
+        l.reverse();
+    }
+    let n = l.len();
+    (0..n)
+        .map(|i| {
+            let (a, b, c) = (l[(i + n - 1) % n], l[i], l[(i + 1) % n]);
+            // normali verso l'interno (a sinistra dei lati, contorno antiorario)
+            let n1 = (b - a).norm().perp();
+            let n2 = (c - b).norm().perp();
+            let bis = (n1 + n2).normalized_or(n1);
+            let cos = bis.dot(n1).max(0.2);
+            b + bis * (d / cos)
+        })
+        .collect()
+}
+
+/// ESTRUDI con angolo di rastremazione (gradi in radianti, positivo = si stringe salendo).
+pub fn extrude_taper(l: &[P2], z0: f64, h: f64, ang: f64) -> Result<Mesh3, String> {
+    let d = h.abs() * ang.tan();
+    let top = inset_loop(l, d);
+    if crate::geom::poly_area(&top).abs() < 1e-12 || crate::geom::poly_area(&top) * crate::geom::poly_area(&inset_loop(l, 0.0)) < 0.0 {
+        return Err("l'angolo di rastremazione è troppo grande per questa altezza".into());
+    }
+    let mut base = clean_loop(l);
+    if crate::geom::poly_area(&base) < 0.0 {
+        base.reverse();
+    }
+    loft(&[(base, z0), (top, z0 + h)], false)
+}
+
+#[cfg(test)]
+mod taper_tests {
+    use super::*;
+    use crate::geom::p2;
+
+    #[test]
+    fn piramide_tronca() {
+        let sq = vec![p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 10.0), p2(0.0, 10.0)];
+        // a 45° con h=5 la cima sarebbe un punto: non è un solido valido
+        assert!(extrude_taper(&sq, 0.0, 5.0, 45f64.to_radians()).is_err());
+        // tronco di piramide: basi 10x10 e 6x6
+        let m = extrude_taper(&sq, 0.0, 2.0, 45f64.to_radians()).unwrap();
+        let want = 2.0 / 3.0 * (100.0 + 36.0 + 60.0);
+        assert!((m.volume().abs() - want).abs() < 1e-6, "{}", m.volume());
+    }
+}

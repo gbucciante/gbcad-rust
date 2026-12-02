@@ -1050,6 +1050,13 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
             b.ptz(10, *a, pr.z_at(0));
             b.ptz(11, *q, pr.z_at(1));
         }
+        Geom::XLine { p, dir, ray } => {
+            let (t, sub) = if *ray { ("RAY", "AcDbRay") } else { ("XLINE", "AcDbXline") };
+            common(b, t, pr, owner, paper);
+            b.p(100, sub);
+            b.ptz(10, *p, pr.elev);
+            b.ptz(11, *dir, 0.0);
+        }
         Geom::Circle { c, r } => {
             common(b, "CIRCLE", pr, owner, paper);
             b.p(100, "AcDbCircle");

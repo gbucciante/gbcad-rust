@@ -1454,8 +1454,13 @@ impl App {
                         ("Cerchio", "circle"),
                         ("Spline", "spline"),
                         ("Ellisse", "ellipse"),
+                        ("Linea di costruzione", "xline"),
+                        ("Raggio", "ray"),
+                        ("Anello", "donut"),
                         ("Blocco…", "block"),
                         ("Punto", "point"),
+                        ("Punto › Dividi", "divide"),
+                        ("Punto › Misura", "measure"),
                         ("Testo", "text"),
                         ("Testo multilinea", "mtext"),
                     ] {
@@ -1466,7 +1471,7 @@ impl App {
                     }
                 });
                 ui.menu_button("Quota", |ui| {
-                    for (l, c) in [("Lineare", "dimlinear"), ("Allineata", "dimaligned")] {
+                    for (l, c) in [("Lineare", "dimlinear"), ("Allineata", "dimaligned"), ("Angolare", "dimangular"), ("Raggio", "dimradius"), ("Diametro", "dimdiameter"), ("Linea di base", "dimbaseline"), ("Continua", "dimcontinue")] {
                         if ui.button(l).clicked() {
                             go = Some(c);
                             ui.close_menu();
@@ -1490,7 +1495,12 @@ impl App {
                         ("Spezza", "break"),
                         ("Cima", "chamfer"),
                         ("Raccordo", "fillet"),
+                        ("Lunghezza", "lengthen"),
+                        ("Allinea", "align"),
+                        ("Operazioni 3D › Specchio 3D", "mirror3d"),
+                        ("Operazioni 3D › Scala 3D", "3dscale"),
                         ("Esplodi", "explode"),
+                        ("Elimina oggetti non usati…", "purge"),
                     ] {
                         if ui.button(l).clicked() {
                             go = Some(c);
@@ -1613,6 +1623,13 @@ impl App {
                                             }
                                         }
                                     });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("xline", "Linea di costruzione (XL)"), ("ray", "Raggio (RAY)"), ("donut", "Anello (DO)"), ("divide", "Dividi (DIV)"), ("measure", "Misura (ME)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
                                 });
                             });
                             rb::panel(ui, "Modifica", |ui| {
@@ -1653,6 +1670,13 @@ impl App {
                                             }
                                         }
                                     });
+                                    ui.horizontal(|ui| {
+                                        for (id, t) in [("lengthen", "Lunghezza (LEN)"), ("align", "Allinea (AL)"), ("purge", "Elimina non usati (PU)")] {
+                                            if rb::tool(ui, id, t) {
+                                                g2 = Some(id);
+                                            }
+                                        }
+                                    });
                                 });
                             });
                             rb::panel(ui, "Annotazione", |ui| {
@@ -1662,6 +1686,10 @@ impl App {
                                     sm(ui, &mut g2, "dimaligned", "Allineata", "Quota allineata (DAL)");
                                     sm(ui, &mut g2, "dimangular", "Angolare", "Quota angolare (DAN)");
                                     sm(ui, &mut g2, "dimradius", "Raggio", "Quota raggio (DRA)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "dimcontinue", "Continua", "Quota continua (DCO)");
+                                    sm(ui, &mut g2, "dimbaseline", "Linea di base", "Quota da linea di base (DBA)");
                                 });
                             });
                             rb::panel(ui, "Layer", |ui| {
@@ -2140,6 +2168,11 @@ impl App {
                                 rb::column(ui, |ui| {
                                     sm(ui, &mut g4, "filletedge", "Raccordo spigolo", "Raccorda gli spigoli dei solidi (RACCORDOSPIGOLO, FILLETEDGE)");
                                     sm(ui, &mut g4, "chamferedge", "Smusso spigolo", "Smussa gli spigoli dei solidi (SMUSSOSPIGOLO, CHAMFEREDGE)");
+                                    sm(ui, &mut g4, "mirror3d", "Specchio 3D", "Specchia su un piano XY, YZ o ZX (SPECCHIO3D, MIRROR3D)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "3dscale", "Scala 3D", "Scala anche in Z (SCALA3D, 3DSCALE)");
+                                    sm(ui, &mut g4, "align", "Allinea", "Allinea con coppie di punti (AL, ALLINEA)");
                                 });
                             });
                             rb::panel(ui, "Analisi e scambio", |ui| {

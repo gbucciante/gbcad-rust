@@ -119,6 +119,8 @@ pub struct Vertex {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Geom {
     Line { a: P2, b: P2 },
+    /// Linea di costruzione infinita (XLINE) o semiretta (RAY): punto base e direzione unitaria.
+    XLine { p: P2, dir: P2, ray: bool },
     Circle { c: P2, r: f64 },
     /// Arco antiorario da a0 ad a1 (radianti).
     Arc { c: P2, r: f64, a0: f64, a1: f64 },
@@ -252,6 +254,8 @@ impl Geom {
     pub fn kind_name(&self) -> &'static str {
         match self {
             Geom::Line { .. } => "Linea",
+            Geom::XLine { ray: false, .. } => "Linea di costruzione",
+            Geom::XLine { ray: true, .. } => "Raggio",
             Geom::Circle { .. } => "Cerchio",
             Geom::Arc { .. } => "Arco",
             Geom::Polyline { .. } => "Polilinea",
@@ -278,6 +282,8 @@ impl Geom {
     pub fn dxf_name(&self) -> &'static str {
         match self {
             Geom::Line { .. } => "LINE",
+            Geom::XLine { ray: false, .. } => "XLINE",
+            Geom::XLine { ray: true, .. } => "RAY",
             Geom::Circle { .. } => "CIRCLE",
             Geom::Arc { .. } => "ARC",
             Geom::Polyline { .. } => "LWPOLYLINE",

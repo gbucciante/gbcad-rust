@@ -235,13 +235,86 @@ impl Command for PlineCmd {
 
 /* ---------------- RETTANGOLO ---------------- */
 
+/// Impostazioni di RETTANGOLO che restano fra un comando e l'altro (come in AutoCAD).
+#[derive(Clone, Copy, Default)]
+struct RectOpts {
+    fillet: f64,
+    chamfer: Option<(f64, f64)>,
+    width: f64,
+    rot: f64,
+}
+
+thread_local! {
+    static RECT_OPTS: std::cell::Cell<RectOpts> = const { std::cell::Cell::new(RectOpts { fillet: 0.0, chamfer: None, width: 0.0, rot: 0.0 }) };
+}
+
 #[derive(Default)]
 struct RectCmd {
     a: Option<P2>,
+    o: RectOpts,
+    /// domanda in corso: "" punti, "C1"/"C2" cime, "R" raccordo, "L" larghezza, "ROT" rotazione,
+    /// "AREA", "AL" lato per l'area, "QX"/"QY" quote, "QP" verso del rettangolo dato con le quote
+    q: &'static str,
+    tmp: f64,
+    len_x: bool,
+    dims: Option<(f64, f64)>,
 }
 
 fn rect_geom(a: P2, b: P2) -> Geom {
     Geom::polyline(&[a, p2(b.x, a.y), b, p2(a.x, b.y)], true)
+}
+
+impl RectCmd {
+    fn geom(&self, b: P2) -> Geom {
+        let mut g = gbcad_core::corner::rectangle(self.a.unwrap_or(b), b, self.o.rot, self.o.fillet, self.o.chamfer);
+        if let Geom::Polyline { width, .. } = &mut g {
+            *width = self.o.width;
+        }
+        g
+    }
+    fn ask_a(&mut self, st: &mut State) {
+        self.q = "";
+        let mut info = vec![];
+        if self.o.fillet > 0.0 {
+            info.push(format!("Raccordo = {}", fmt(self.o.fillet)));
+        }
+        if let Some((d1, d2)) = self.o.chamfer {
+            info.push(format!("Cima = {} x {}", fmt(d1), fmt(d2)));
+        }
+        if self.o.width > 0.0 {
+            info.push(format!("Larghezza = {}", fmt(self.o.width)));
+        }
+        if !info.is_empty() {
+            st.msg(format!("Modalità rettangolo correnti: {}", info.join("  ")));
+        }
+        st.ask_pt("Specificare primo punto d'angolo:", None);
+        st.kw(&[("C", "Cima"), ("R", "Raccordo"), ("L", "Larghezza")]);
+    }
+    fn ask_b(&mut self, st: &mut State) {
+        self.q = "";
+        st.ask_pt("Specificare altro punto d'angolo:", self.a);
+        st.kw(&[("A", "Area"), ("Q", "Quote"), ("R", "Rotazione")]);
+    }
+    fn commit(&mut self, st: &mut State, b: P2) -> Flow {
+        let Some(a) = self.a else { return Flow::Continue };
+        let loc = (b - a).rotate_about(P2::ZERO, -self.o.rot);
+        if loc.x.abs() < 1e-12 || loc.y.abs() < 1e-12 {
+            st.msg("Il rettangolo ha un lato nullo.");
+            return Flow::Continue;
+        }
+        RECT_OPTS.set(self.o);
+        st.checkpoint("Rettangolo");
+        st.add(self.geom(b));
+        st.last_point = Some(b);
+        Flow::Done
+    }
+    /// Lo spigolo opposto dato con lunghezza e larghezza (nel sistema ruotato).
+    fn corner_from(&self, lx: f64, ly: f64, toward: P2) -> P2 {
+        let a = self.a.unwrap_or(P2::ZERO);
+        let loc = (toward - a).rotate_about(P2::ZERO, -self.o.rot);
+        let q = p2(if loc.x < 0.0 { -lx } else { lx }, if loc.y < 0.0 { -ly } else { ly });
+        a + q.rotate_about(P2::ZERO, self.o.rot)
+    }
 }
 
 impl Command for RectCmd {
@@ -249,33 +322,147 @@ impl Command for RectCmd {
         "rect"
     }
     fn start(&mut self, st: &mut State) -> Flow {
-        st.ask_pt("Specificare primo punto d'angolo:", None);
+        self.o = RECT_OPTS.get();
+        self.o.rot = 0.0;
+        self.ask_a(st);
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
-        match (self.a, inp) {
-            (None, Input::Point(p)) => {
+        match (self.q, self.a, inp) {
+            ("", None, Input::Keyword(k)) => match k.as_str() {
+                "C" => {
+                    self.q = "C1";
+                    let d = self.o.chamfer.map(|c| c.0).unwrap_or(0.0);
+                    st.ask(Want::Value, &format!("Specificare la prima distanza di cimatura per i rettangoli <{}>:", fmt(d)));
+                }
+                "R" => {
+                    self.q = "R";
+                    st.ask(Want::Value, &format!("Specificare il raggio di raccordo per i rettangoli <{}>:", fmt(self.o.fillet)));
+                }
+                _ => {
+                    self.q = "L";
+                    st.ask(Want::Value, &format!("Specificare la larghezza della linea per i rettangoli <{}>:", fmt(self.o.width)));
+                }
+            },
+            ("C1", _, Input::Value(v)) if v >= 0.0 => {
+                self.tmp = v;
+                self.q = "C2";
+                st.ask(Want::Value, &format!("Specificare la seconda distanza di cimatura per i rettangoli <{}>:", fmt(v)));
+            }
+            ("C1", _, Input::Enter) => {
+                self.tmp = self.o.chamfer.map(|c| c.0).unwrap_or(0.0);
+                self.q = "C2";
+                st.ask(Want::Value, &format!("Specificare la seconda distanza di cimatura per i rettangoli <{}>:", fmt(self.tmp)));
+            }
+            ("C2", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                let d2 = if let Input::Value(v) = inp { v.max(0.0) } else { self.tmp };
+                self.o.chamfer = (self.tmp > 0.0 || d2 > 0.0).then_some((self.tmp, d2));
+                if self.o.chamfer.is_some() {
+                    self.o.fillet = 0.0;
+                }
+                self.ask_a(st);
+            }
+            ("R", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                if let Input::Value(v) = inp {
+                    self.o.fillet = v.max(0.0);
+                }
+                if self.o.fillet > 0.0 {
+                    self.o.chamfer = None;
+                }
+                self.ask_a(st);
+            }
+            ("L", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                if let Input::Value(v) = inp {
+                    self.o.width = v.max(0.0);
+                }
+                self.ask_a(st);
+            }
+            ("", None, Input::Point(p)) => {
                 self.a = Some(p);
                 st.last_point = Some(p);
-                st.ask_pt("Specificare altro punto d'angolo:", Some(p));
-                Flow::Continue
+                self.ask_b(st);
             }
-            (Some(a), Input::Point(p)) => {
-                if (p.x - a.x).abs() < 1e-12 || (p.y - a.y).abs() < 1e-12 {
-                    st.msg("Il rettangolo ha un lato nullo.");
+            ("", Some(_), Input::Keyword(k)) => match k.as_str() {
+                "A" => {
+                    self.q = "AREA";
+                    st.ask(Want::Value, "Immettere l'area del rettangolo nelle unità correnti <100>:");
+                }
+                "Q" => {
+                    self.q = "QX";
+                    st.ask(Want::Value, "Specificare la lunghezza dei rettangoli <10>:");
+                }
+                _ => {
+                    self.q = "ROT";
+                    st.ask(Want::Value, &format!("Specificare l'angolo di rotazione <{}>:", fmt(self.o.rot.to_degrees())));
+                }
+            },
+            ("ROT", _, inp @ (Input::Value(_) | Input::Enter | Input::Point(_))) => {
+                match inp {
+                    Input::Value(v) => self.o.rot = v.to_radians(),
+                    Input::Point(p) => self.o.rot = self.a.map(|a| a.angle_to(p)).unwrap_or(0.0),
+                    _ => {}
+                }
+                self.ask_b(st);
+            }
+            ("AREA", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                self.tmp = if let Input::Value(v) = inp { v.abs() } else { 100.0 };
+                self.q = "AL";
+                st.ask(Want::Value, "Calcolare le quote del rettangolo in base a [Lunghezza/larghezZa] <Lunghezza>:");
+                st.kw(&[("L", "Lunghezza"), ("Z", "larghezZa")]);
+            }
+            ("AL", _, Input::Keyword(k)) => {
+                self.len_x = k != "Z";
+                self.q = "AV";
+                st.ask(Want::Value, if self.len_x { "Immettere la lunghezza del rettangolo <10>:" } else { "Immettere la larghezza del rettangolo <10>:" });
+            }
+            ("AL", _, Input::Enter) => {
+                self.len_x = true;
+                self.q = "AV";
+                st.ask(Want::Value, "Immettere la lunghezza del rettangolo <10>:");
+            }
+            ("AV", Some(a), inp @ (Input::Value(_) | Input::Enter)) => {
+                let v = if let Input::Value(v) = inp { v.abs() } else { 10.0 };
+                if v < 1e-12 {
                     return Flow::Continue;
                 }
-                st.checkpoint("Rettangolo");
-                st.add(rect_geom(a, p));
-                st.last_point = Some(p);
-                Flow::Done
+                let o = v;
+                let w = self.tmp / v;
+                let (lx, ly) = if self.len_x { (o, w) } else { (w, o) };
+                let b = a + p2(lx, ly).rotate_about(P2::ZERO, self.o.rot);
+                return self.commit(st, b);
             }
-            (_, Input::Enter) => Flow::Done,
-            _ => Flow::Continue,
+            ("QX", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                self.tmp = if let Input::Value(v) = inp { v.abs() } else { 10.0 };
+                self.q = "QY";
+                st.ask(Want::Value, "Specificare la larghezza dei rettangoli <10>:");
+            }
+            ("QY", _, inp @ (Input::Value(_) | Input::Enter)) => {
+                let w = if let Input::Value(v) = inp { v.abs() } else { 10.0 };
+                self.len_x = true;
+                self.q = "QP";
+                self.dims = Some((self.tmp, w));
+                st.ask_pt("Specificare altro punto d'angolo (il verso del rettangolo):", self.a);
+            }
+            ("QP", _, Input::Point(p)) => {
+                let (lx, ly) = self.dims.take().unwrap_or((10.0, 10.0));
+                let b = self.corner_from(lx, ly, p);
+                return self.commit(st, b);
+            }
+            ("", Some(_), Input::Point(p)) => return self.commit(st, p),
+            (_, _, Input::Enter) => return Flow::Done,
+            _ => {}
         }
+        Flow::Continue
     }
     fn preview(&self, _st: &State, c: P2) -> Vec<Geom> {
-        self.a.map(|a| vec![rect_geom(a, c)]).unwrap_or_default()
+        if self.a.is_none() {
+            return vec![];
+        }
+        match self.q {
+            "" => vec![self.geom(c)],
+            "QP" => self.dims.map(|(lx, ly)| vec![self.geom(self.corner_from(lx, ly, c))]).unwrap_or_default(),
+            _ => vec![],
+        }
     }
 }
 

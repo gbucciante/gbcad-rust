@@ -118,7 +118,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("break", "Spezza", &["BR", "BREAK", "SPEZZA"]),
     ("matchprop", "Copia proprietà", &["MA", "MATCHPROP", "COPIAPROPRIETA"]),
     // interrogazione
-    ("dist", "Distanza", &["DI", "DIST", "DISTANZA", "MISURA"]),
+    ("dist", "Distanza", &["DI", "DIST", "DISTANZA"]),
     ("area", "Area", &["AA", "AREA"]),
     ("list", "Elenca", &["LI", "LS", "LIST", "LISTA", "ELENCA"]),
     ("id", "Coordinate di un punto", &["ID"]),
@@ -390,6 +390,18 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("drawingrecovery", "Gestione recupero disegni (salvataggi automatici)", &["DRAWINGRECOVERY", "RECUPERODISEGNI", "DRM"]),
     ("odaponte", "Converte DWG/DXF in un'altra versione con ODA File Converter", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
     ("fileforget", "Scollega il disegno dal suo file (Salva chiederà dove)", &["SCOLLEGA"]),
+    ("xline", "Linea di costruzione infinita", &["XL", "XLINE", "LINEACOSTR", "LINEACOSTRUZIONE", "LC"]),
+    ("ray", "Raggio (semiretta di costruzione)", &["RAY", "RAGGIO", "SEMIRETTA"]),
+    ("divide", "Divide un oggetto in parti uguali con punti o blocchi", &["DIV", "DIVIDE", "DIVIDI"]),
+    ("measure", "Mette punti o blocchi a distanza fissa lungo un oggetto", &["ME", "MEASURE", "MISURA"]),
+    ("donut", "Anello pieno (polilinea larga circolare)", &["DO", "DONUT", "DOUGHNUT", "ANELLO"]),
+    ("lengthen", "Cambia la lunghezza di linee, archi e polilinee", &["LEN", "LENGTHEN", "LUNGHEZZA", "ALLUNGA"]),
+    ("align", "Allinea oggetti con coppie di punti (sposta, ruota, scala)", &["AL", "ALIGN", "ALLINEA"]),
+    ("dimbaseline", "Quote dalla stessa linea di base", &["DBA", "DIMBASE", "DIMBASELINE", "QUOTABASE", "QUOTALINEABASE"]),
+    ("dimcontinue", "Quote continue (in serie)", &["DCO", "DIMCONT", "DIMCONTINUE", "QUOTACONTINUA", "QUOTASERIE"]),
+    ("purge", "Elimina blocchi, livelli, stili e tipi di linea non usati", &["PU", "PURGE", "-PURGE", "ELIMINA", "PULISCI"]),
+    ("mirror3d", "Specchia nello spazio rispetto a un piano", &["MIRROR3D", "SPECCHIO3D", "3DMIRROR"]),
+    ("3dscale", "Scala nello spazio (anche in Z)", &["3DSCALE", "SCALA3D"]),
     ("wipeoutframe", "Bordo delle maschere sì/no", &["WIPEOUTFRAME", "BORDOMASCHERA"]),
 ];
 

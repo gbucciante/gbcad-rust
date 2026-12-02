@@ -95,6 +95,28 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
                 let poly: Vec<Pos2> = [pts[0], pts[1], pts[3], pts[2]].iter().map(|q| pos(m, *q)).collect();
                 p.add(Shape::convex_polygon(poly, col, Stroke::new(1.0_f32, col)));
             }
+            Geom::XLine { p: q, dir, ray } => {
+                // si taglia sul riquadro della vista, in coordinate dello schermo
+                let r = p.clip_rect().expand(4.0);
+                let s = m.apply(*q);
+                let d = m.apply_vec(*dir);
+                let (mut t0, mut t1) = (if *ray { 0.0 } else { f64::NEG_INFINITY }, f64::INFINITY);
+                for (o, dd, lo, hi) in [(s.x, d.x, r.min.x as f64, r.max.x as f64), (s.y, d.y, r.min.y as f64, r.max.y as f64)] {
+                    if dd.abs() < 1e-12 {
+                        if o < lo || o > hi {
+                            t1 = f64::NEG_INFINITY;
+                        }
+                    } else {
+                        let (a, b) = ((lo - o) / dd, (hi - o) / dd);
+                        t0 = t0.max(a.min(b));
+                        t1 = t1.min(a.max(b));
+                    }
+                }
+                if t1 > t0 {
+                    let (u, v) = (s + d * t0, s + d * t1);
+                    p.line_segment([Pos2::new(u.x as f32, u.y as f32), Pos2::new(v.x as f32, v.y as f32)], stroke);
+                }
+            }
             Geom::Point { p: q, .. } => {
                 let s = pos(m, *q);
                 p.circle_filled(s, 1.5, col);

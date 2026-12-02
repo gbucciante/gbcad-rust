@@ -194,7 +194,7 @@ pub fn key_of(doc: &Document, st: &Style) -> u64 {
 
 fn is_cpu(doc: &Document, f: &Entity, st: &Style) -> bool {
     match &f.geom {
-        Geom::Text { .. } | Geom::MText { .. } | Geom::Solid { .. } | Geom::Point { .. } | Geom::Hatch { .. } | Geom::Wipeout { .. } | Geom::Image { .. } => true,
+        Geom::XLine { .. } | Geom::Text { .. } | Geom::MText { .. } | Geom::Solid { .. } | Geom::Point { .. } | Geom::Hatch { .. } | Geom::Wipeout { .. } | Geom::Image { .. } => true,
         Geom::Polyline { width, .. } if *width > 0.0 => true,
         _ => st.lwt && doc.lineweight_mm(f) * 3.78 > 1.0,
     }

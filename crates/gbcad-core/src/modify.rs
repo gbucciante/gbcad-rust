@@ -761,6 +761,7 @@ pub fn stretch(g: &Geom, bb: &BBox, d: P2) -> Geom {
     let mv = |p: P2| if bb.contains(p) { p + d } else { p };
     match g {
         Geom::Line { a, b } => Geom::Line { a: mv(*a), b: mv(*b) },
+        Geom::XLine { p, dir, ray } => Geom::XLine { p: mv(*p), dir: *dir, ray: *ray },
         Geom::Polyline { verts, closed, width } => Geom::Polyline { verts: verts.iter().map(|v| Vertex { p: mv(v.p), bulge: v.bulge }).collect(), closed: *closed, width: *width },
         Geom::Arc { c, r, a0, a1 } => {
             let (s, e) = (*c + P2::polar(*r, *a0), *c + P2::polar(*r, *a1));
