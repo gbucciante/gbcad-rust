@@ -626,7 +626,15 @@ pub fn draw_dyn_grip(p: &Painter, c: Pos2, kind: char, col: Color32) {
         p.add(egui::Shape::convex_polygon(pts, col, st));
     };
     match kind {
-        'X' | 'A' => {
+        'Q' => {
+            p.rect_filled(egui::Rect::from_center_size(c, vec2(s * 1.2, s * 1.2)), 0.0, col);
+            p.rect_stroke(egui::Rect::from_center_size(c, vec2(s * 1.2, s * 1.2)), 0.0, st);
+        }
+        'R' => {
+            p.circle_filled(c, s * 0.75, col);
+            p.circle_stroke(c, s * 0.75, st);
+        }
+        'X' | 'A' | 'L' => {
             tri(vec![c + vec2(-s, -s * 0.8), c + vec2(s, 0.0), c + vec2(-s, s * 0.8)]);
             if kind == 'A' {
                 tri(vec![c + vec2(-s * 0.8, s), c + vec2(0.0, -s), c + vec2(s * 0.8, s)]);
@@ -690,5 +698,93 @@ pub fn mask_outside(painter: &egui::Painter, vr: egui::Rect, poly: &[egui::Pos2]
     }
     if let Some((iv, y0)) = prev {
         flush(&iv, y0, bottom);
+    }
+}
+
+/// Nell'editor di blocchi: i parametri in azzurro con il loro nome e, sotto, le azioni
+/// col fulmine giallo, come le tavolozze di creazione blocchi di AutoCAD.
+pub fn draw_block_params(p: &Painter, m: &Affine, d: &gbcad_core::dynblock::DynDef) {
+    use gbcad_core::dynblock::ParamKind;
+    use egui::vec2;
+    let cy = Color32::from_rgb(60, 200, 255);
+    let yl = Color32::from_rgb(250, 200, 60);
+    let st = Stroke::new(1.0_f32, cy);
+    let f = FontId::proportional(11.0);
+    let sq = |q: Pos2| p.rect_filled(egui::Rect::from_center_size(q, vec2(6.0, 6.0)), 0.0, cy);
+    for prm in &d.params {
+        let lab_at: Pos2 = match &prm.kind {
+            ParamKind::Linear { p1, p2 } | ParamKind::Polar { p1, p2 } => {
+                let (a, b) = (pos(m, *p1), pos(m, *p2));
+                dashed_line(p, a, b, st);
+                sq(a);
+                draw_dyn_grip(p, b, 'L', cy);
+                let mid = a + (b - a) * 0.5;
+                mid + vec2(0.0, -6.0)
+            }
+            ParamKind::XY { p1, p2 } => {
+                let (a, b) = (pos(m, *p1), pos(m, *p2));
+                let r = egui::Rect::from_two_pos(a, b);
+                for (u, v) in [(r.left_top(), r.right_top()), (r.right_top(), r.right_bottom()), (r.right_bottom(), r.left_bottom()), (r.left_bottom(), r.left_top())] {
+                    dashed_line(p, u, v, st);
+                }
+                sq(a);
+                sq(b);
+                r.center_top() + vec2(0.0, -6.0)
+            }
+            ParamKind::Point { p: q } => {
+                let a = pos(m, *q);
+                sq(a);
+                a + vec2(6.0, -6.0)
+            }
+            ParamKind::Rotation { c, r, a0 } => {
+                let a = pos(m, *c);
+                let b = pos(m, *c + P2::polar(*r, *a0));
+                let rr = (b - a).length();
+                let n = 48;
+                for k in (0..n).step_by(2) {
+                    let t0 = k as f32 / n as f32 * std::f32::consts::TAU;
+                    let t1 = (k + 1) as f32 / n as f32 * std::f32::consts::TAU;
+                    p.line_segment([a + vec2(t0.cos(), t0.sin()) * rr, a + vec2(t1.cos(), t1.sin()) * rr], st);
+                }
+                dashed_line(p, a, b, st);
+                sq(a);
+                p.circle_filled(b, 4.0, cy);
+                b + vec2(6.0, -6.0)
+            }
+            ParamKind::Flip { a, b } => {
+                let (u, v) = (pos(m, *a), pos(m, *b));
+                p.line_segment([u, v], st);
+                draw_dyn_grip(p, u + (v - u) * 0.5, 'F', cy);
+                v + vec2(4.0, -4.0)
+            }
+            ParamKind::Visibility { p: q } | ParamKind::Lookup { p: q } | ParamKind::Base { p: q } => {
+                let a = pos(m, *q);
+                match prm.kind {
+                    ParamKind::Base { .. } => {
+                        sq(a);
+                    }
+                    _ => draw_dyn_grip(p, a, 'S', cy),
+                }
+                a + vec2(9.0, -6.0)
+            }
+        };
+        let g = p.text(lab_at, egui::Align2::CENTER_BOTTOM, &prm.name, f.clone(), cy);
+        // le azioni legate al parametro
+        let mut y = g.top() - 2.0;
+        for a in d.actions.iter().filter(|a| a.param.eq_ignore_ascii_case(&prm.name)) {
+            let r = p.text(egui::pos2(g.center().x + 5.0, y), egui::Align2::CENTER_BOTTOM, &a.name, f.clone(), yl);
+            // il fulmine delle azioni
+            let o = r.left_center() + vec2(-9.0, 0.0);
+            p.add(egui::Shape::convex_polygon(vec![o + vec2(2.0, -6.0), o + vec2(-2.0, 1.0), o + vec2(1.0, 1.0)], yl, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(vec![o + vec2(1.0, -1.0), o + vec2(-1.0, -1.0), o + vec2(-2.0, 6.0)], yl, Stroke::NONE));
+            y = r.top() - 1.0;
+            if let Some(fr) = a.frame {
+                let (u, v) = (pos(m, fr.min), pos(m, fr.max));
+                let r = egui::Rect::from_two_pos(u, v);
+                for (s0, s1) in [(r.left_top(), r.right_top()), (r.right_top(), r.right_bottom()), (r.right_bottom(), r.left_bottom()), (r.left_bottom(), r.left_top())] {
+                    dashed_line(p, s0, s1, Stroke::new(1.0_f32, yl));
+                }
+            }
+        }
     }
 }
