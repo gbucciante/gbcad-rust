@@ -1,7 +1,7 @@
 //! Scambio di file: stili di quota .dim (DIMEX/DIMIM degli Express Tools) e sottoposti PDF.
 
 use gbcad_core::dim::DimStyle;
-use gbcad_core::TextStyle;
+use gbcad_core::{BBox, TextStyle};
 
 use crate::form::{form, Step};
 use crate::{FileRequest, State};
@@ -23,6 +23,15 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
         }),
         "dimim" => form("dimim", vec![], |st, _| {
             st.file_request = Some(FileRequest::DimImport);
+        }),
+        "plotwindow" => form("plotwindow", vec![Step::Point("Specificare il primo angolo della finestra di stampa:".into()), Step::PointFrom("Specificare l'angolo opposto:".into(), 0)], |st, a| {
+            let b = BBox::from_pts(a[0].pt(), a[1].pt());
+            if b.width() > 1e-9 && b.height() > 1e-9 {
+                st.plot_window = Some(b);
+            }
+        }),
+        "pdfimport" => form("pdfimport", vec![], |st, _| {
+            st.file_request = Some(FileRequest::PdfImport);
         }),
         "pdfattach" => form("pdfattach", vec![], |st, _| {
             st.file_request = Some(FileRequest::PdfAttach);

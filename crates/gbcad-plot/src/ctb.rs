@@ -15,6 +15,8 @@ pub struct Pen {
     pub gray: bool,
     /// spessore in mm; None = quello dell'oggetto
     pub width: Option<f64>,
+    /// retinatura in % (intensità dell'inchiostro); None = 100
+    pub screen: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,8 +30,10 @@ pub struct PenTable {
     pub pens: Vec<Option<Pen>>,
     /// nomi degli stili, per le tabelle STB
     pub style_names: Vec<String>,
-    /// stili con retinatura sotto il 100%, che non si applica
+    /// stili con retinatura sotto il 100%
     pub screened: usize,
+    /// stili denominati (STB), nell'ordine del file: il primo è «Normal»
+    pub named_pens: Vec<(String, Pen)>,
 }
 
 /// Spessori standard, nell'ordine in cui le tabelle li numerano.
@@ -37,7 +41,7 @@ pub const LW_STD: [f64; 26] = [0.0, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25, 0.
 
 impl PenTable {
     fn empty(name: &str) -> Self {
-        PenTable { name: name.into(), desc: String::new(), named: false, pens: vec![None; 256], style_names: vec![], screened: 0 }
+        PenTable { name: name.into(), desc: String::new(), named: false, pens: vec![None; 256], style_names: vec![], screened: 0, named_pens: vec![] }
     }
 
     /// monochrome.ctb: tutto nero.
@@ -65,6 +69,22 @@ impl PenTable {
         vec![Self::monochrome(), Self::grayscale()]
     }
 
+    /// Una tabella CTB nuova: 255 stili «Color_n» che lasciano tutto come l'oggetto.
+    pub fn new_ctb(name: &str) -> Self {
+        let mut t = Self::empty(name);
+        t.style_names = (1..=255).map(|i| format!("Color_{i}")).collect();
+        t
+    }
+
+    /// Una tabella STB nuova con il solo stile «Normal».
+    pub fn new_stb(name: &str) -> Self {
+        let mut t = Self::empty(name);
+        t.named = true;
+        t.named_pens = vec![("Normal".into(), Pen::default())];
+        t.style_names = vec!["Normal".into()];
+        t
+    }
+
     pub fn pen(&self, aci: u8) -> Option<&Pen> {
         if self.named {
             return None;
@@ -72,20 +92,76 @@ impl PenTable {
         self.pens.get(aci as usize).and_then(|p| p.as_ref())
     }
 
+    /// La penna di un oggetto: per colore ACI (CTB) o per nome di stile (STB, «Normal» se vuoto).
+    pub fn style_pen(&self, aci: Option<u8>, style: &str) -> Option<&Pen> {
+        if self.named {
+            let st = if style.trim().is_empty() { "Normal" } else { style.trim() };
+            return self.named_pens.iter().find(|(n, _)| n.eq_ignore_ascii_case(st)).map(|x| &x.1);
+        }
+        aci.and_then(|a| self.pen(a))
+    }
+
     /// Colore di stampa di un oggetto di colore `rgb` (indice ACI `aci`, se lo ha).
     pub fn apply_rgb(&self, aci: Option<u8>, rgb: [u8; 3]) -> [u8; 3] {
-        let Some(p) = aci.and_then(|a| self.pen(a)) else { return rgb };
+        self.apply_rgb_style(aci, "", rgb)
+    }
+
+    pub fn apply_rgb_style(&self, aci: Option<u8>, style: &str, rgb: [u8; 3]) -> [u8; 3] {
+        let Some(p) = self.style_pen(aci, style) else { return rgb };
         let c = p.rgb.unwrap_or(rgb);
-        if p.gray {
+        let c = if p.gray {
             let l = (0.299 * c[0] as f64 + 0.587 * c[1] as f64 + 0.114 * c[2] as f64).round() as u8;
             [l, l, l]
         } else {
             c
+        };
+        // la retinatura schiarisce verso il bianco della carta
+        match p.screen.filter(|s| *s < 100) {
+            Some(sc) => c.map(|v| (255.0 - (255.0 - v as f64) * sc as f64 / 100.0).round() as u8),
+            None => c,
         }
     }
 
     pub fn apply_width(&self, aci: Option<u8>, w: f64) -> f64 {
-        aci.and_then(|a| self.pen(a)).and_then(|p| p.width).unwrap_or(w)
+        self.apply_width_style(aci, "", w)
+    }
+
+    pub fn apply_width_style(&self, aci: Option<u8>, style: &str, w: f64) -> f64 {
+        self.style_pen(aci, style).and_then(|p| p.width).unwrap_or(w)
+    }
+
+    /// Il file .ctb/.stb come lo scrive AutoCAD (intestazione PIAFILEVERSION e testo compresso).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut t = String::new();
+        t.push_str(&format!("description=\"{}\n", self.desc.replace('\n', " ")));
+        t.push_str(&format!("aci_table_available={}\n", if self.named { "FALSE" } else { "TRUE" }));
+        t.push_str("scale_factor=1.0\napply_factor=FALSE\ncustom_lineweight_display_units=0\n");
+        let styles: Vec<(String, Option<Pen>)> = if self.named {
+            self.named_pens.iter().map(|(n, p)| (n.clone(), Some(p.clone()))).collect()
+        } else {
+            t.push_str("aci_table{\n");
+            for i in 1..=255 {
+                t.push_str(&format!(" {}=\"Color_{i}\n", i - 1));
+            }
+            t.push_str("}\n");
+            (1..=255).map(|i| (format!("Color_{i}"), self.pens[i].clone())).collect()
+        };
+        t.push_str("plot_style{\n");
+        for (k, (name, pen)) in styles.iter().enumerate() {
+            let p = pen.clone().unwrap_or_default();
+            let color: i64 = match p.rgb {
+                Some([r, g, b]) => (0xC300_0000u32 | (r as u32) << 16 | (g as u32) << 8 | b as u32) as i32 as i64,
+                None => -1006632961,
+            };
+            let lw = p.width.and_then(|w| LW_STD.iter().position(|x| (x - w).abs() < 1e-6)).map(|i| i + 1).unwrap_or(0);
+            t.push_str(&format!(" {k}{{\n  name=\"{name}\n  localized_name=\"{name}\n  description=\"\n  color={color}\n  mode_color={color}\n  color_policy={}\n  physical_pen_number=0\n  virtual_pen_number=0\n  screen={}\n  linepattern_size=0.5\n  linetype=31\n  adaptive_linetype=TRUE\n  lineweight={lw}\n  fill_style=73\n  end_style=4\n  join_style=5\n }}\n", if p.gray { 3 } else { 1 }, p.screen.unwrap_or(100)));
+        }
+        t.push_str("}\ncustom_lineweight_table{\n");
+        for (i, w) in LW_STD.iter().enumerate() {
+            t.push_str(&format!(" {i}={w}\n"));
+        }
+        t.push_str("}\n");
+        pia_file(if self.named { "stb" } else { "ctb" }, &t)
     }
 
     /// Legge un file .ctb, .stb o .pcp/.pc2 (testo).
@@ -165,14 +241,19 @@ impl PenTable {
                     }
                 }
             }
-            if get("screen").parse::<f64>().is_ok_and(|s| s < 100.0) {
+            if let Some(sc) = get("screen").parse::<f64>().ok().filter(|s| *s < 100.0) {
                 t.screened += 1;
+                pen.screen = Some(sc.clamp(0.0, 100.0) as u8);
             }
+            t.named_pens.push((sname.clone(), pen.clone()));
             if (1..=255).contains(&aci) && pen != Pen::default() {
                 t.pens[aci] = Some(pen);
             }
         }
         t.named = !ps.is_empty() && !all_color_names;
+        if !t.named {
+            t.named_pens.clear();
+        }
         t
     }
 
@@ -215,7 +296,7 @@ impl PenTable {
             out.push(format!("Descrizione: {}", self.desc));
         }
         if self.named {
-            out.push("Tabella con stili denominati (STB): gli oggetti di GB-CAD non hanno uno stile di stampa assegnato, quindi non si applica.".into());
+            out.push("Tabella con stili denominati (STB): ogni layer usa lo stile della colonna «Stile di stampa» (Normal se non assegnato).".into());
             let mut s: Vec<&str> = self.style_names.iter().map(String::as_str).filter(|s| !s.is_empty()).take(12).collect();
             if self.style_names.len() > 12 {
                 s.push("…");
@@ -236,7 +317,7 @@ impl PenTable {
             out.push(format!("Colori convertiti in grigio: {ng}"));
         }
         if self.screened > 0 {
-            out.push(format!("Nota: {} stili usano una retinatura sotto il 100%, che GB-CAD non applica.", self.screened));
+            out.push(format!("Retinatura sotto il 100%: {} stili", self.screened));
         }
         out
     }
@@ -335,13 +416,14 @@ mod tests {
         assert!(!t.named);
         assert_eq!(t.desc, "Prova");
         // colore 1: nero, spessore della voce 8 dell'elenco (0.20)
-        assert_eq!(t.pens[1], Some(Pen { rgb: Some([0, 0, 0]), gray: false, width: Some(0.20) }));
+        assert_eq!(t.pens[1], Some(Pen { rgb: Some([0, 0, 0]), gray: false, width: Some(0.20), screen: None }));
         // colore 2: colore dell'oggetto in grigio
-        assert_eq!(t.pens[2], Some(Pen { rgb: None, gray: true, width: None }));
+        assert_eq!(t.pens[2], Some(Pen { rgb: None, gray: true, width: None, screen: Some(50) }));
         // colore 3: tutto come l'oggetto
         assert_eq!(t.pens[3], None);
         assert_eq!(t.screened, 1);
-        assert_eq!(t.apply_rgb(Some(2), [255, 0, 0]), [76, 76, 76]);
+        // grigio del rosso (76) retinato al 50%
+        assert_eq!(t.apply_rgb(Some(2), [255, 0, 0]), [166, 166, 166]);
         assert_eq!(t.apply_width(Some(1), 0.5), 0.20);
         assert_eq!(t.apply_width(Some(5), 0.5), 0.5);
     }
@@ -357,5 +439,30 @@ mod tests {
         assert_eq!(t.apply_width(Some(1), 0.1), 0.5);
         assert_eq!(t.apply_width(Some(3), 0.1), 0.25);
         assert!(PenTable::monochrome().apply_rgb(Some(4), [0, 255, 255]) == [0, 0, 0]);
+    }
+
+    #[test]
+    fn scrive_e_rilegge_ctb_e_stb() {
+        let mut t = PenTable::new_ctb("mia.ctb");
+        t.desc = "Prova".into();
+        t.pens[1] = Some(Pen { rgb: Some([0, 0, 0]), width: Some(0.35), ..Default::default() });
+        t.pens[8] = Some(Pen { gray: true, screen: Some(40), ..Default::default() });
+        t.pens[30] = Some(Pen { rgb: Some([10, 20, 30]), ..Default::default() });
+        let b = PenTable::read(&t.to_bytes(), "mia.ctb").unwrap();
+        assert!(!b.named);
+        assert_eq!(b.desc, "Prova");
+        for i in [1, 8, 30, 2] {
+            assert_eq!(b.pens[i], t.pens[i], "colore {i}");
+        }
+        // retinatura al 40%: il nero diventa grigio chiaro
+        assert_eq!(b.apply_rgb(Some(8), [0, 0, 0]), [153, 153, 153]);
+        let mut s = PenTable::new_stb("mia.stb");
+        s.named_pens.push(("Spesso".into(), Pen { width: Some(0.7), rgb: Some([255, 0, 0]), ..Default::default() }));
+        let b = PenTable::read(&s.to_bytes(), "mia.stb").unwrap();
+        assert!(b.named);
+        assert_eq!(b.named_pens, s.named_pens);
+        assert_eq!(b.apply_width_style(Some(1), "spesso", 0.25), 0.7);
+        assert_eq!(b.apply_rgb_style(Some(1), "Spesso", [0, 0, 255]), [255, 0, 0]);
+        assert_eq!(b.apply_rgb_style(Some(1), "", [0, 0, 255]), [0, 0, 255]);
     }
 }

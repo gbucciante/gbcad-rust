@@ -736,6 +736,11 @@ fn icon_raw(p: &Painter, r: Rect, id: &str) {
             fill(&[(0.15, 0.8), (0.4, 0.45), (0.6, 0.7), (0.72, 0.55), (0.85, 0.8)], GR);
             p.circle_filled(q(0.7, 0.32), s * 0.08, Y);
         }
+        "pdfimport" => {
+            poly(&[(0.12, 0.08), (0.62, 0.08), (0.8, 0.26), (0.8, 0.92), (0.12, 0.92)], W);
+            p.text(q(0.46, 0.62), egui::Align2::CENTER_CENTER, "PDF", egui::FontId::proportional(s * 0.26), R);
+            arrow((0.55, 0.3), (0.95, 0.3), Y);
+        }
         "group" => {
             p.rect_stroke(Rect::from_min_max(q(0.08, 0.08), q(0.92, 0.92)), 2.0, Stroke::new(w, G));
             circ(0.35, 0.4, 0.15, W);

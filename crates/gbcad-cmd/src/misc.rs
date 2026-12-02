@@ -408,7 +408,7 @@ struct LayerCl {
 impl LayerCl {
     fn ask_op(st: &mut State) {
         st.ask(Want::Value, "Digitare un'opzione:");
-        st.kw(&[("N", "Nuovo"), ("I", "Imposta"), ("A", "Accendi"), ("S", "Spegni"), ("CO", "Congela"), ("SC", "Scongela"), ("B", "Blocca"), ("SB", "Sblocca"), ("C", "Colore"), ("E", "Elenco")]);
+        st.kw(&[("N", "Nuovo"), ("I", "Imposta"), ("A", "Accendi"), ("S", "Spegni"), ("CO", "Congela"), ("SC", "Scongela"), ("B", "Blocca"), ("SB", "Sblocca"), ("C", "Colore"), ("SS", "Stile di stampa"), ("ST", "Stampa"), ("NS", "Non stampare"), ("E", "Elenco")]);
     }
 }
 
@@ -429,7 +429,7 @@ impl Command for LayerCl {
                         .doc
                         .layers
                         .iter()
-                        .map(|l| format!("  {:<20} {:<10} {:<12} {}{}{}", l.name, l.color.label(), l.linetype, if l.on { "acceso" } else { "spento" }, if l.frozen { ", congelato" } else { "" }, if l.locked { ", bloccato" } else { "" }))
+                        .map(|l| format!("  {:<20} {:<10} {:<12} {:<10} {}{}{}{}", l.name, l.color.label(), l.linetype, l.plot_style, if l.on { "acceso" } else { "spento" }, if l.frozen { ", congelato" } else { "" }, if l.locked { ", bloccato" } else { "" }, if l.plot { "" } else { ", non si stampa" }))
                         .collect();
                     for l in lines {
                         st.msg(l);
@@ -438,16 +438,25 @@ impl Command for LayerCl {
                     return Flow::Continue;
                 }
                 self.op = Some(k.clone());
-                let q = if k == "C" { "Colore (1-255) e nomi dei livelli, es. 1 MURI:" } else { "Nomi dei livelli (separati da virgola):" };
+                let q = match k.as_str() {
+                    "C" => "Colore (1-255) e nomi dei livelli, es. 1 MURI:",
+                    "SS" => "Stile di stampa e nomi dei livelli, es. Spesso MURI:",
+                    _ => "Nomi dei livelli (separati da virgola):",
+                };
                 st.ask(Want::Text, q);
             }
             (Some(op), Input::Text(t)) => {
                 let op = op.clone();
                 st.checkpoint("Livelli");
+                let mut pstyle = String::new();
                 let (color, names_s) = if op == "C" {
                     let mut it = t.trim().splitn(2, ' ');
                     let c = it.next().and_then(|v| v.parse::<u8>().ok()).filter(|c| *c >= 1);
                     (c, it.next().unwrap_or("").to_string())
+                } else if op == "SS" {
+                    let mut it = t.trim().splitn(2, ' ');
+                    pstyle = it.next().unwrap_or("Normal").to_string();
+                    (None, it.next().unwrap_or("").to_string())
                 } else {
                     (None, t.clone())
                 };
@@ -478,6 +487,9 @@ impl Command for LayerCl {
                                             l.color = Color::Aci(c)
                                         }
                                     }
+                                    "SS" => l.plot_style = pstyle.clone(),
+                                    "ST" => l.plot = true,
+                                    "NS" => l.plot = false,
                                     _ => {}
                                 }
                             } else {

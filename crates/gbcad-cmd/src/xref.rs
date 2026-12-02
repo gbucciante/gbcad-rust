@@ -90,6 +90,120 @@ impl ImagePlace {
     }
 }
 
+/* ---------------- PDFIMPORT: le linee del PDF diventano oggetti ---------------- */
+
+struct PdfImportPlace {
+    paths: Vec<gbcad_core::underlay::VPath>,
+    name: String,
+    bbox: BBox,
+    p: Option<P2>,
+    scale: f64,
+}
+
+impl PdfImportPlace {
+    fn m(&self, p: P2, scale: f64, rot: f64) -> Affine {
+        Affine::translate(p).then_pre(Affine::rotate(rot)).then_pre(Affine::scale(scale, scale))
+    }
+    fn place(&mut self, st: &mut State, rot: f64) -> Flow {
+        let Some(p) = self.p else { return Flow::Done };
+        let m = self.m(p, self.scale, rot);
+        st.checkpoint("Importa PDF");
+        let (lg, lf) = ("PDF_Geometria", "PDF_Riempimenti");
+        st.doc.ensure_layer(lg);
+        st.doc.ensure_layer(lf);
+        let mut ids = vec![];
+        let (mut nl, mut nf) = (0, 0);
+        for vp in &self.paths {
+            // il nero del PDF diventa il colore 7 (bianco su fondo scuro, nero in stampa)
+            let color = if vp.rgb == [0, 0, 0] { Color::ByLayer } else { Color::Rgb(vp.rgb[0], vp.rgb[1], vp.rgb[2]) };
+            if vp.fill && !vp.stroke {
+                let loops: Vec<Vec<Vertex>> = vp.parts.iter().filter(|(pts, _)| pts.len() >= 3).map(|(pts, _)| pts.iter().map(|q| Vertex { p: m.apply(*q), bulge: 0.0 }).collect()).collect();
+                if loops.is_empty() {
+                    continue;
+                }
+                ids.push(st.doc.add_with(hatch::make_hatch(loops, "SOLID", 1.0, 0.0), Props { layer: lf.into(), color, ..Default::default() }));
+                nf += 1;
+                continue;
+            }
+            let lw = if vp.width * self.scale > 0.0 { LineWeight::Hundredths(((vp.width * self.scale * 100.0).round() as i16).clamp(0, 211)) } else { LineWeight::ByLayer };
+            for (pts, closed) in &vp.parts {
+                let q: Vec<P2> = pts.iter().map(|x| m.apply(*x)).collect();
+                let g = if q.len() == 2 && !*closed { Geom::Line { a: q[0], b: q[1] } } else { Geom::polyline(&q, *closed) };
+                ids.push(st.doc.add_with(g, Props { layer: lg.into(), color: color.clone(), lineweight: lw, ..Default::default() }));
+                nl += 1;
+            }
+        }
+        st.doc.touch();
+        st.modified = true;
+        st.msg(format!("PDF «{}» importato: {nl} linee e polilinee sul layer {lg}, {nf} riempimenti su {lf}. I testi del PDF non si importano.", self.name));
+        st.sel = ids;
+        Flow::Done
+    }
+}
+
+impl Command for PdfImportPlace {
+    fn name(&self) -> &'static str {
+        "pdfimport"
+    }
+    fn start(&mut self, st: &mut State) -> Flow {
+        st.ask_pt("Specificare il punto di inserimento (angolo in basso a sinistra della pagina) <0,0>:", None);
+        Flow::Continue
+    }
+    fn input(&mut self, st: &mut State, inp: Input) -> Flow {
+        match (self.p, inp) {
+            (None, Input::Point(p)) => {
+                self.p = Some(p);
+                st.ask(Want::Value, "Specificare il fattore di scala <1>:");
+                Flow::Continue
+            }
+            (None, Input::Enter) => {
+                self.p = Some(P2::ZERO);
+                st.ask(Want::Value, "Specificare il fattore di scala <1>:");
+                Flow::Continue
+            }
+            (Some(_), Input::Value(v)) if self.scale == 0.0 && v > 0.0 => {
+                self.scale = v;
+                st.ask(Want::Value, "Specificare l'angolo di rotazione <0>:");
+                st.prompt.base = self.p;
+                Flow::Continue
+            }
+            (Some(_), Input::Enter) if self.scale == 0.0 => {
+                self.scale = 1.0;
+                st.ask(Want::Value, "Specificare l'angolo di rotazione <0>:");
+                st.prompt.base = self.p;
+                Flow::Continue
+            }
+            (Some(_), Input::Value(a)) => self.place(st, geom::rad(a)),
+            (Some(b), Input::Point(q)) if self.scale > 0.0 => self.place(st, (q - b).angle()),
+            (Some(_), Input::Enter) => self.place(st, 0.0),
+            _ => Flow::Continue,
+        }
+    }
+    fn preview(&self, _st: &State, cursor: P2) -> Vec<Geom> {
+        let (p, scale, rot) = match self.p {
+            None => (cursor, 1.0, 0.0),
+            Some(p) if self.scale == 0.0 => (p, 1.0, 0.0),
+            Some(p) => (p, self.scale, (cursor - p).angle()),
+        };
+        let m = self.m(p, scale, rot);
+        let b = self.bbox;
+        vec![Geom::polyline(&[b.min, p2(b.max.x, b.min.y), b.max, p2(b.min.x, b.max.y)].map(|q| m.apply(q)), true)]
+    }
+}
+
+impl Engine {
+    /// Dopo la scelta del PDF e della pagina: le linee in mm (origine in basso a sinistra della
+    /// pagina) si inseriscono con punto, scala e rotazione, come PDFIMPORT di AutoCAD.
+    pub fn import_pdf(&mut self, paths: Vec<gbcad_core::underlay::VPath>, name: &str, page_w: f64, page_h: f64) {
+        if paths.is_empty() {
+            self.st.msg("La pagina non ha linee vettoriali da importare (forse è una scansione: usa INSERISCIPDF).");
+            return;
+        }
+        let bbox = BBox::from_pts(P2::ZERO, p2(page_w, page_h));
+        self.start_cmd(Box::new(PdfImportPlace { paths, name: name.to_string(), bbox, p: None, scale: 0.0 }), "PDFIMPORT");
+    }
+}
+
 /* ---------------- posizionamento di un riferimento esterno ---------------- */
 
 struct XrefPlace {

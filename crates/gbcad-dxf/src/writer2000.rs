@@ -354,6 +354,11 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         }
         body.p(370, l.lineweight.to_code());
         body.p(390, &ctx.layer_ph);
+        if !l.plot_style.is_empty() && !l.plot_style.eq_ignore_ascii_case("Normal") {
+            body.p(1001, "GBCAD");
+            body.p(1000, "PSTYLE");
+            body.p(1000, &l.plot_style);
+        }
     }
     body.p(0, "ENDTAB");
 

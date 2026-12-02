@@ -7,6 +7,7 @@ use gbcad_core::modify;
 use gbcad_core::*;
 
 pub mod ctb;
+pub mod pdfin;
 mod pdf;
 mod svg;
 
@@ -32,6 +33,10 @@ pub enum Prim {
 pub enum Area {
     /// lo spazio modello adattato al foglio (Estensioni)
     ModelExtents,
+    /// una finestra del modello (Finestra), ritagliata
+    ModelWindow(BBox),
+    /// quello che si vede sullo schermo (Visualizza), ritagliato
+    ModelDisplay(BBox),
     /// un layout, con le sue finestre
     Layout(usize),
 }
@@ -49,11 +54,15 @@ pub struct PlotSettings {
     pub margin: f64,
     /// tabella degli stili di stampa (CTB/PCP): colore e spessore di stampa per colore ACI
     pub pens: Option<PenTable>,
+    /// spostamento dell'origine di stampa in mm; None = centra la stampa
+    pub offset: Option<P2>,
+    /// stampa capovolta (ruotata di 180°)
+    pub upside_down: bool,
 }
 
 impl Default for PlotSettings {
     fn default() -> Self {
-        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0, pens: None }
+        PlotSettings { area: Area::ModelExtents, paper_w: 420.0, paper_h: 297.0, scale: None, monochrome: false, lineweights: true, margin: 10.0, pens: None, offset: None, upside_down: false }
     }
 }
 
@@ -71,15 +80,20 @@ fn plot_rgb(doc: &Document, e: &Entity, s: &PlotSettings) -> [u8; 3] {
     // il bianco/nero (colore 7) si stampa nero, come il colore "foreground" di AutoCAD
     let c = if c == [255, 255, 255] { [0, 0, 0] } else { c };
     match &s.pens {
-        Some(t) => t.apply_rgb(doc.aci_of(e), c),
+        Some(t) => t.apply_rgb_style(doc.aci_of(e), plot_style(doc, e), c),
         None => c,
     }
+}
+
+/// Lo stile di stampa denominato di un oggetto: quello del suo layer.
+fn plot_style<'a>(doc: &'a Document, e: &Entity) -> &'a str {
+    doc.entity_layer(e).map(|l| l.plot_style.as_str()).unwrap_or("Normal")
 }
 
 fn plot_width(doc: &Document, e: &Entity, s: &PlotSettings) -> f64 {
     let w = if s.lineweights { doc.lineweight_mm(e) } else { 0.18 };
     match &s.pens {
-        Some(t) => t.apply_width(doc.aci_of(e), w),
+        Some(t) => t.apply_width_style(doc.aci_of(e), plot_style(doc, e), w),
         None => w,
     }
 }
@@ -179,8 +193,12 @@ fn add_entity(out: &mut Vec<Prim>, doc: &Document, e: &Entity, m: &Affine, s: &P
 pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
     let mut prims = Vec::new();
     match s.area {
-        Area::ModelExtents => {
-            let bb = doc.extents(Space::Model);
+        Area::ModelExtents | Area::ModelWindow(_) | Area::ModelDisplay(_) => {
+            let clip = match &s.area {
+                Area::ModelWindow(b) | Area::ModelDisplay(b) => Some(*b),
+                _ => None,
+            };
+            let bb = clip.unwrap_or_else(|| doc.extents(Space::Model));
             let (w, h) = (s.paper_w, s.paper_h);
             if bb.is_empty() {
                 return Sheet { w, h, prims };
@@ -192,9 +210,21 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                 Some(sc) if sc > 0.0 => 1.0 / sc,
                 _ => (aw / bb.width().max(1e-9)).min(ah / bb.height().max(1e-9)),
             };
-            let m = Affine::translate(p2(w / 2.0, h / 2.0)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-bb.center()));
+            // centrata, oppure con l'angolo in basso a sinistra dell'area nel punto di offset
+            let m = match s.offset {
+                None => Affine::translate(p2(w / 2.0, h / 2.0)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-bb.center())),
+                Some(o) => Affine::translate(o + p2(s.margin, s.margin)).then_pre(Affine::scale(k, k)).then_pre(Affine::translate(-bb.min)),
+            };
+            let m = if s.upside_down { Affine::translate(p2(w, h)).then_pre(Affine::rotate(std::f64::consts::PI)).then_pre(m) } else { m };
+            if let Some(c) = clip {
+                let (a, b) = (m.apply(c.min), m.apply(c.max));
+                prims.push(Prim::ClipBegin { min: p2(a.x.min(b.x), a.y.min(b.y)), max: p2(a.x.max(b.x), a.y.max(b.y)), poly: vec![] });
+            }
             for e in &doc.model {
                 add_entity(&mut prims, doc, e, &m, s, k * doc.header.ltscale.max(1e-9) / doc.header.ltscale.max(1e-9));
+            }
+            if clip.is_some() {
+                prims.push(Prim::ClipEnd);
             }
             Sheet { w, h, prims }
         }
@@ -238,8 +268,33 @@ pub fn plot(doc: &Document, s: &PlotSettings) -> Sheet {
                     add_entity(&mut prims, doc, e, &id, s, 1.0);
                 }
             }
+            if s.upside_down {
+                let r = Affine::translate(p2(l.paper_w, l.paper_h)).then_pre(Affine::rotate(std::f64::consts::PI));
+                for p in &mut prims {
+                    transform_prim(p, &r);
+                }
+            }
             Sheet { w: l.paper_w, h: l.paper_h, prims }
         }
+    }
+}
+
+/// Trasforma una primitiva già sul foglio (per la stampa capovolta dei layout).
+fn transform_prim(p: &mut Prim, m: &Affine) {
+    match p {
+        Prim::Stroke { pts, .. } => pts.iter_mut().for_each(|q| *q = m.apply(*q)),
+        Prim::Fill { loops, .. } => loops.iter_mut().flatten().for_each(|q| *q = m.apply(*q)),
+        Prim::Text { p, rot, .. } => {
+            *p = m.apply(*p);
+            *rot += std::f64::consts::PI;
+        }
+        Prim::ClipBegin { min, max, poly } => {
+            let (a, b) = (m.apply(*min), m.apply(*max));
+            *min = p2(a.x.min(b.x), a.y.min(b.y));
+            *max = p2(a.x.max(b.x), a.y.max(b.y));
+            poly.iter_mut().for_each(|q| *q = m.apply(*q));
+        }
+        Prim::ClipEnd => {}
     }
 }
 
@@ -262,6 +317,31 @@ mod tests {
         assert_eq!(v[0], ([0, 0, 0], 0.7));
         // i colori RGB non hanno un indice ACI: restano come sono
         assert_eq!(v[1].0, [0, 200, 0]);
+    }
+
+    #[test]
+    fn finestra_offset_capovolta_e_stili_denominati() {
+        let mut d = Document::new();
+        d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) });
+        d.add(Geom::Line { a: p2(500.0, 500.0), b: p2(600.0, 500.0) });
+        let win = BBox::from_pts(p2(-10.0, -10.0), p2(110.0, 10.0));
+        let s = PlotSettings { area: Area::ModelWindow(win), scale: Some(1.0), offset: Some(p2(0.0, 0.0)), ..Default::default() };
+        let sh = plot(&d, &s);
+        assert!(matches!(sh.prims.first(), Some(Prim::ClipBegin { .. })));
+        let first = sh.prims.iter().find_map(|p| if let Prim::Stroke { pts, .. } = p { Some(pts.clone()) } else { None }).unwrap();
+        // l'angolo della finestra nell'origine (più il margine di 10)
+        assert!(first[0].dist(p2(20.0, 20.0)) < 1e-9, "{first:?}");
+        let sh = plot(&d, &PlotSettings { upside_down: true, ..s.clone() });
+        let first = sh.prims.iter().find_map(|p| if let Prim::Stroke { pts, .. } = p { Some(pts.clone()) } else { None }).unwrap();
+        assert!(first[0].dist(p2(400.0, 277.0)) < 1e-9, "{first:?}");
+        // STB: lo stile del layer
+        d.ensure_layer("MURI").plot_style = "Spesso".into();
+        d.add_with(Geom::Line { a: p2(0.0, 5.0), b: p2(100.0, 5.0) }, Props { layer: "MURI".into(), ..Default::default() });
+        let mut t = PenTable::new_stb("x.stb");
+        t.named_pens.push(("Spesso".into(), Pen { width: Some(0.7), ..Default::default() }));
+        let sh = plot(&d, &PlotSettings { pens: Some(t), ..s });
+        let w: Vec<f64> = sh.prims.iter().filter_map(|p| if let Prim::Stroke { width, .. } = p { Some(*width) } else { None }).collect();
+        assert!(w.contains(&0.7) && w.iter().filter(|x| **x == 0.7).count() == 1, "{w:?}");
     }
 
     #[test]
