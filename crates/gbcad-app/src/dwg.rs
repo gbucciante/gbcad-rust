@@ -166,12 +166,35 @@ fn linked_convert(op: &str, inp: &Path, out: &Path) -> Result<(), String> {
     if !is_gbcad {
         return if op == "--dwg2dxf" { gbcad_dwg::dwg_to_dxf_file(inp, out, true) } else { gbcad_dwg::dxf_to_dwg_file(inp, out, true) };
     }
-    let o = Command::new(exe).arg(op).arg(inp).arg(out).output().map_err(|e| e.to_string())?;
-    if o.status.success() && out.is_file() {
+    // gli errori del figlio in un file (una pipe piena lo bloccherebbe); se LibreDWG gira a vuoto
+    // (succede con alcuni DXF complessi) il figlio si ferma dopo GBCAD_DWG_TIMEOUT secondi (180)
+    let errf = out.with_extension("err.txt");
+    let ef = std::fs::File::create(&errf).map_err(|e| e.to_string())?;
+    let mut child = Command::new(exe).arg(op).arg(inp).arg(out).stdout(std::process::Stdio::null()).stderr(ef).spawn().map_err(|e| e.to_string())?;
+    let limit = std::env::var("GBCAD_DWG_TIMEOUT").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(180);
+    let t0 = std::time::Instant::now();
+    let status = loop {
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            break Some(st);
+        }
+        if t0.elapsed().as_secs() >= limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let err = std::fs::read_to_string(&errf).unwrap_or_default();
+    let _ = std::fs::remove_file(&errf);
+    let Some(status) = status else {
+        let _ = std::fs::remove_file(out);
+        return Err(format!("LibreDWG non ha finito la conversione in {limit} secondi: il disegno usa parti che non riesce a convertire"));
+    };
+    if status.success() && out.is_file() {
         return Ok(());
     }
-    let msg = String::from_utf8_lossy(&o.stderr).lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("").to_string();
-    Err(if o.status.code().is_none() { "LibreDWG si è interrotta: il file è danneggiato o usa parti non ancora supportate".into() } else if msg.is_empty() { "LibreDWG non è riuscita a convertire il file".into() } else { msg })
+    let msg = err.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("").to_string();
+    Err(if status.code().is_none() { "LibreDWG si è interrotta: il file è danneggiato o usa parti non ancora supportate".into() } else if msg.is_empty() { "LibreDWG non è riuscita a convertire il file".into() } else { msg })
 }
 
 fn temp_dir(tag: &str) -> std::io::Result<PathBuf> {

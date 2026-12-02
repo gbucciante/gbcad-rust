@@ -103,7 +103,16 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
     let mut pairs = Pairs { codes: Vec::with_capacity(lines.len() / 2), vals: Vec::with_capacity(lines.len() / 2) };
     let mut k = 0;
     while k + 1 < lines.len() {
-        let c = lines[k].trim().parse::<i32>().unwrap_or(-9999);
+        let Ok(c) = lines[k].trim().parse::<i32>() else {
+            // un a capo dentro un valore (LibreDWG lo scrive così nei testi lunghi): la riga
+            // continua il valore precedente, come un a capo di paragrafo
+            if let Some(v) = pairs.vals.last_mut() {
+                v.push_str("\\P");
+                v.push_str(lines[k]);
+            }
+            k += 1;
+            continue;
+        };
         pairs.codes.push(c);
         pairs.vals.push(lines[k + 1].to_string());
         k += 2;
@@ -150,6 +159,8 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
         i += 1;
     }
     resolve_imagedefs(&pairs, &mut doc);
+    purge_anonymous(&mut doc);
+    leader_sizes(&mut doc);
     if doc.layer("0").is_none() {
         doc.layers.insert(0, Layer::new("0", 7));
     }
@@ -464,7 +475,65 @@ fn scan_layouts(p: &Pairs, doc: &mut Document) -> std::collections::HashMap<Stri
     map
 }
 
+/// I nomi della tabella BLOCK_RECORD, in ordine (servono ai DXF R12 di LibreDWG, dove i BLOCK
+/// non hanno il nome).
+fn block_record_names(p: &Pairs) -> Vec<String> {
+    records(p, 0, p.len())
+        .into_iter()
+        .filter(|(t, _, _)| t == "BLOCK_RECORD")
+        .filter_map(|(_, a, b)| Rec { codes: &p.codes[a..b], vals: &p.vals[a..b] }.s(2).map(|n| n.trim().to_string()))
+        .filter(|n| !n.is_empty() && !is_layout_name(n))
+        .collect()
+}
+
+fn is_layout_name(n: &str) -> bool {
+    let u = n.to_ascii_uppercase();
+    u.starts_with("*MODEL_SPACE") || u.starts_with("*PAPER_SPACE")
+}
+
+/// Le direttrici LEADER lette dal file: freccia e altezza dallo stile di quota (× DIMSCALE).
+fn leader_sizes(doc: &mut Document) {
+    let styles = doc.dim_styles.clone();
+    let fix = |e: &mut Entity| {
+        if let Geom::Leader { height, arrow, style, .. } = &mut e.geom {
+            if *arrow < 0.0 {
+                let ds = styles.iter().find(|d| d.name.eq_ignore_ascii_case(style)).or(styles.first());
+                let (asz, txt) = ds.map(|d| (d.asz * d.scale, d.txt * d.scale)).unwrap_or((2.5, 2.5));
+                *arrow = asz;
+                *height = txt;
+                *style = "Standard".into();
+            }
+        }
+    };
+    doc.model.iter_mut().for_each(fix);
+    doc.layouts.iter_mut().flat_map(|l| l.entities.iter_mut()).for_each(fix);
+    doc.blocks.values_mut().flat_map(|b| b.entities.iter_mut()).for_each(fix);
+}
+
+/// Toglie i blocchi anonimi (*D delle quote, *U, *T…) che nessun inserimento usa: le quote si
+/// ridisegnano da sole, e al salvataggio GB-CAD scrive blocchi nuovi (come AutoCAD, che li elimina).
+fn purge_anonymous(doc: &mut Document) {
+    loop {
+        let mut used = std::collections::HashSet::new();
+        let all = doc.model.iter().chain(doc.layouts.iter().flat_map(|l| l.entities.iter())).chain(doc.blocks.values().flat_map(|b| b.entities.iter()));
+        for e in all {
+            if let Geom::Insert { name, .. } = &e.geom {
+                used.insert(name.to_ascii_uppercase());
+            }
+        }
+        let drop: Vec<String> = doc.blocks.keys().filter(|k| k.starts_with('*') && !used.contains(&k.to_ascii_uppercase())).cloned().collect();
+        if drop.is_empty() {
+            return;
+        }
+        for k in drop {
+            doc.blocks.remove(&k);
+        }
+    }
+}
+
 fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut ReadReport, paper_map: &std::collections::HashMap<String, usize>) {
+    let rec_names = block_record_names(p);
+    let mut nth = 0;
     let mut i = s;
     while i < e {
         if p.codes[i] == 0 && p.vals[i].trim() == "BLOCK" {
@@ -474,7 +543,15 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
                 j += 1;
             }
             let r = Rec { codes: &p.codes[st..j], vals: &p.vals[st..j] };
-            let name = r.s(2).unwrap_or("").to_string();
+            let mut name = r.s(2).unwrap_or("").trim().to_string();
+            if name.is_empty() {
+                if let Some(n) = rec_names.get(nth) {
+                    name = n.clone();
+                }
+            }
+            if !is_layout_name(&name) {
+                nth += 1;
+            }
             let base = r.p(10);
             let es = j;
             let mut k = j;
@@ -502,7 +579,8 @@ fn read_blocks(p: &Pairs, s: usize, e: usize, doc: &mut Document, rep: &mut Read
 }
 
 fn props_of(r: &Rec) -> Props {
-    let mut pr = Props { layer: r.s(8).unwrap_or("0").to_string(), ..Props::default() };
+    let layer = r.s(8).map(str::trim).filter(|l| !l.is_empty()).unwrap_or("0");
+    let mut pr = Props { layer: layer.to_string(), ..Props::default() };
     pr.annotative = r.codes.iter().zip(r.vals.iter()).any(|(c, v)| *c == 1001 && v.trim() == "GBCAD_ANNO");
     if let Some(c) = r.i(62) {
         pr.color = Color::from_aci_code(c);
@@ -525,6 +603,111 @@ fn props_of(r: &Rec) -> Props {
         pr.elev = 0.0;
     }
     pr
+}
+
+/// MULTILEADER di AutoCAD → direttrice di GB-CAD: le linee (LEADER_LINE) dalla freccia al punto
+/// d'appoggio (10 del gruppo LEADER), testo (304) e altezza (41) dal contesto, freccia (140).
+fn read_multileader(r: &Rec) -> Option<Geom> {
+    let (mut text, mut height, mut arrow) = (String::new(), 0.0, 0.0);
+    let mut legs: Vec<Vec<P2>> = vec![];
+    let (mut depth, mut in_ctx) = (0, false);
+    let (mut line, mut land): (Vec<P2>, Option<P2>) = (vec![], None);
+    let mut cx: Option<f64> = None;
+    let mut leaders: Vec<(Vec<Vec<P2>>, P2)> = vec![];
+    let mut cur_lines: Vec<Vec<P2>> = vec![];
+    for (c, v) in r.codes.iter().zip(r.vals.iter()) {
+        let t = v.trim();
+        let f = || t.parse::<f64>().ok();
+        match (*c, t) {
+            (300, "CONTEXT_DATA{") => {
+                in_ctx = true;
+                depth = 1;
+            }
+            (302, "LEADER{") => {
+                depth = 2;
+                cur_lines.clear();
+                land = None;
+            }
+            (304, "LEADER_LINE{") if depth == 2 => {
+                depth = 3;
+                line.clear();
+            }
+            (305, "}") if depth == 3 => {
+                depth = 2;
+                cur_lines.push(std::mem::take(&mut line));
+            }
+            (303, "}") if depth == 2 => {
+                depth = 1;
+                if let Some(l) = land {
+                    leaders.push((std::mem::take(&mut cur_lines), l));
+                }
+            }
+            (301, "}") => {
+                in_ctx = false;
+                depth = 0;
+            }
+            (304, _) if in_ctx && depth == 1 && text.is_empty() => text = v.trim_end().to_string(),
+            (41, _) if in_ctx && depth == 1 && height == 0.0 => height = f().unwrap_or(0.0),
+            (140, _) if in_ctx && depth == 1 && arrow == 0.0 => arrow = f().unwrap_or(0.0),
+            (10, _) if depth >= 2 => cx = f(),
+            (20, _) if depth >= 2 => {
+                if let (Some(x), Some(y)) = (cx.take(), f()) {
+                    if depth == 3 {
+                        line.push(P2::new(x, y));
+                    } else {
+                        land = Some(P2::new(x, y));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // la prima linea è la direttrice principale, le altre sono direttrici aggiunte
+    let (lines, land) = leaders.into_iter().next()?;
+    let mut it = lines.into_iter().filter(|l| !l.is_empty());
+    let mut pts = it.next()?;
+    pts.push(land);
+    legs.extend(it);
+    Some(Geom::Leader { pts, text: clean_mtext(&text), height, style: "Standard".into(), arrow, legs })
+}
+
+/// MLINE → una polilinea per elemento (i punti sono vertice + direzione d'angolo × distanza).
+fn read_mline(r: &Rec) -> Vec<Geom> {
+    let closed = r.i(71).unwrap_or(0) & 2 != 0;
+    let n_el = r.i(73).unwrap_or(0).max(0) as usize;
+    let verts = r.all_p(11);
+    let miters = r.all_p(13);
+    // per ogni vertice (11) e per ogni elemento (74 = quanti parametri seguono): il primo 41 è
+    // la distanza dell'elemento dal vertice lungo la direzione d'angolo
+    let mut dist: Vec<Vec<f64>> = vec![];
+    let mut want = false;
+    for (c, v) in r.codes.iter().zip(r.vals.iter()) {
+        match *c {
+            11 => dist.push(vec![]),
+            74 => {
+                if let Some(d) = dist.last_mut() {
+                    d.push(0.0);
+                    want = v.trim().parse::<i32>().unwrap_or(0) > 0;
+                }
+            }
+            41 if want => {
+                if let Some(x) = dist.last_mut().and_then(|d| d.last_mut()) {
+                    *x = v.trim().parse().unwrap_or(0.0);
+                }
+                want = false;
+            }
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    if verts.len() < 2 || miters.len() < verts.len() || dist.len() < verts.len() {
+        return out;
+    }
+    for e in 0..n_el {
+        let pts: Vec<Vertex> = verts.iter().zip(miters.iter()).zip(dist.iter()).map(|((p, m), d)| Vertex { p: *p + *m * d.get(e).copied().unwrap_or(0.0), bulge: 0.0 }).collect();
+        out.push(Geom::Polyline { verts: pts, closed, width: 0.0 });
+    }
+    out
 }
 
 /// Le entità fra s ed e. Restituisce (entità, sta nello spazio carta).
@@ -756,7 +939,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 while j < recs.len() && recs[j].0 == "3DFACE" {
                     let (_, va, vb) = recs[j];
                     let fr = Rec { codes: &p.codes[va..vb], vals: &p.vals[va..vb] };
-                    if fr.s(8).unwrap_or("0") != layer.as_str() {
+                    if props_of(&fr).layer != layer {
                         break;
                     }
                     let c: Vec<[f64; 3]> = (0..4).map(|i| [fr.fd(10 + i, 0.0), fr.fd(20 + i, 0.0), fr.fd(30 + i, 0.0)]).collect();
@@ -839,6 +1022,33 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                             push(Geom::Insert { name: bn.to_string(), p: P2::ZERO, sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![], dynv: None }, props);
                         }
                     }
+                }
+            }
+            // linea 3D delle versioni antiche (R10 e prima)
+            "3DLINE" => push(Geom::Line { a: r.p(10), b: r.p(11) }, props),
+            // direttrice classica: freccia sul primo vertice; il testo (MTEXT) è un oggetto a parte.
+            // Freccia e testo prendono le misure dallo stile di quota (si completano dopo le tabelle).
+            "LEADER" => {
+                let pts = r.all_p(10);
+                if pts.len() >= 2 {
+                    if r.i(71).unwrap_or(1) == 0 {
+                        push(Geom::Polyline { verts: pts.iter().map(|&p| Vertex { p, bulge: 0.0 }).collect(), closed: false, width: 0.0 }, props);
+                    } else {
+                        let ds = r.s(3).unwrap_or("Standard").trim().to_string();
+                        push(Geom::Leader { pts, text: String::new(), height: -1.0, style: ds, arrow: -1.0, legs: vec![] }, props);
+                    }
+                }
+            }
+            "MULTILEADER" => {
+                if let Some(g) = read_multileader(&r) {
+                    push(g, props);
+                }
+            }
+            // multilinea: ogni elemento è una polilinea, spostata dal vertice lungo la direzione
+            // d'angolo (13) del primo parametro dell'elemento (41)
+            "MLINE" => {
+                for g in read_mline(&r) {
+                    push(g, props.clone());
                 }
             }
             "VIEWPORT" => {

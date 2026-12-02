@@ -40,6 +40,17 @@ Per compilare con LibreDWG:
     scripts/libredwg.sh          # scarica e compila LibreDWG 0.13.3 in target/libredwg-build
     cargo build --release        # build.rs la trova e la collega
 
+Lo script applica a LibreDWG le correzioni in `scripts/libredwg-patch` (GPL-3 come LibreDWG):
+altezza dei testi multilinea, rotazione e blocco delle quote nei DWG salvati, e conversione da DXF
+molto più veloce nei disegni grandi (da decine di secondi a meno di uno). Chi compila LibreDWG a
+mano le applica con `patch -p1 < file.patch` nella cartella dei sorgenti.
+
+Prova con DWG veri: `scripts/prova-dwg.py CARTELLA_DWG` apre ogni DWG, lo risalva in DWG, lo
+riapre e confronta oggetti, blocchi, layer ed estensioni (per esempio con i 139 DWG di prova dei
+sorgenti di LibreDWG, `test/test-data`: 137 tornano identici; le due differenze sono i blocchi
+delle frecce che GB-CAD aggiunge). Non si leggono ancora i solidi e le regioni ACIS (3DSOLID,
+REGION), le linee infinite (XLINE, RAY) e le tolleranze geometriche (TOLERANCE).
+
 Si può indicare un'altra installazione con `LIBREDWG_DIR` (cartella con `lib/libredwg.a`) e
 `LIBREDWG_SRC` (sorgenti già configurati, per gli header interni). Se LibreDWG non c'è, GB-CAD si
 compila lo stesso con un avviso. Per i DWG usa allora ODA File Converter o gli strumenti `dwg2dxf` e `dxf2dwg`
