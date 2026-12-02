@@ -53,7 +53,7 @@ Su Windows si compila con la toolchain GNU di Rust (`x86_64-pc-windows-gnu`) e M
 ### Installer per Windows
 
 `scripts/pacchetto-windows.sh` compila da Linux la versione per Windows (con LibreDWG) e prepara
-l'installer `GB-CAD-<data>-<commit>-Windows-x64.msi` e lo zip senza installazione. Servono
+l'installer `GB-CAD-Rust-<data>-<commit>-Windows-x64.msi` e lo zip senza installazione. Servono
 `mingw-w64`, `msitools` (wixl) e `rustup target add x86_64-pc-windows-gnu`. L'installer
 (`packaging/windows/gbcad.wxs`, va bene anche per WiX 3 su Windows) mette GB-CAD in
 `C:\Program Files\GB-CAD` con i collegamenti nel menu Start e sul desktop, e associa i file .dwg e

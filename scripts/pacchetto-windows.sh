@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pacchetti di GB-CAD per Windows x64, compilando da Linux:
-#   - GB-CAD-<data>-<commit>-Windows-x64.msi   installer (menu Start, desktop, file .dwg e .dxf)
+#   - GB-CAD-Rust-<data>-<commit>-Windows-x64.msi   installer (menu Start, desktop, file .dwg e .dxf)
 #   - GB-CAD-Rust-<data>-<commit>-Windows-x64.zip   la stessa cosa senza installazione
 # Servono: mingw-w64, msitools (wixl), il target Rust x86_64-pc-windows-gnu
 #   apt install mingw-w64 msitools && rustup target add x86_64-pc-windows-gnu
@@ -45,7 +45,7 @@ LIBVER="$(basename "$SRC_DIR" | sed 's/libredwg-//')"
 cat > "$STAGE/LEGGIMI.txt" <<TXT
 GB-CAD Rust - versione $DATE-$COMMIT ($(date +%d/%m/%Y))
 
-Installazione: doppio clic su GB-CAD-$DATE-$COMMIT-Windows-x64.msi. GB-CAD va in
+Installazione: doppio clic su GB-CAD-Rust-$DATE-$COMMIT-Windows-x64.msi. GB-CAD va in
 C:\\Program Files\\GB-CAD, con il collegamento nel menu Start e sul desktop, e i file .dwg e .dxf
 si aprono con un doppio clic. Si disinstalla da Impostazioni > App.
 Senza installare: dallo zip, doppio clic su gbcad.exe.
@@ -80,7 +80,7 @@ s = s.replace("    <!--ESEMPI-->", '    <DirectoryRef Id="EsempiDir">\n' + comp 
 s = s.replace("      <!--ESEMPI_REF-->", refs.rstrip("\n"))
 open(sys.argv[2], "w", encoding="utf-8").write(s)
 PY
-MSI="$OUT/GB-CAD-$DATE-$COMMIT-Windows-x64.msi"
+MSI="$OUT/GB-CAD-Rust-$DATE-$COMMIT-Windows-x64.msi"
 # wixl non conosce le condizioni dei componenti e le ricerche del valore predefinito nel
 # registro: si tolgono qui e si scrivono dopo nelle tabelle dell'MSI (Component, RegLocator)
 grep -v "<Condition>" "$WXS" > "$WXS.wixl"
