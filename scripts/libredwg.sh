@@ -5,14 +5,18 @@
 #
 #   scripts/libredwg.sh            # versione predefinita
 #   LIBREDWG_VER=0.13.3 scripts/libredwg.sh
+#   LIBREDWG_HOST=x86_64-w64-mingw32 scripts/libredwg.sh   # per Windows, compilando da Linux
+#       (va in target/libredwg-build-x86_64-w64-mingw32; poi LIBREDWG_DIR/LIBREDWG_SRC, vedi
+#       scripts/pacchetto-windows.sh)
 #
 # Su Windows: lanciarlo dalla shell MINGW64 di MSYS2 (pacchetti mingw-w64-x86_64-gcc, make) e
 # compilare GB-CAD con la toolchain Rust x86_64-pc-windows-gnu.
 set -euo pipefail
 VER="${LIBREDWG_VER:-0.13.3}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WORK="$ROOT/target/libredwg-build"
-DEST="$ROOT/dist/libredwg"
+HOST="${LIBREDWG_HOST:-}"
+WORK="$ROOT/target/libredwg-build${HOST:+-$HOST}"
+DEST="$ROOT/dist/libredwg${HOST:+-$HOST}"
 mkdir -p "$WORK" "$DEST/bin"
 cd "$WORK"
 if [ ! -f "libredwg-$VER.tar.xz" ]; then
@@ -20,7 +24,7 @@ if [ ! -f "libredwg-$VER.tar.xz" ]; then
 fi
 rm -rf "libredwg-$VER" && tar xf "libredwg-$VER.tar.xz"
 cd "libredwg-$VER"
-./configure --disable-shared --enable-static --disable-bindings --disable-python --disable-docs \
+./configure ${HOST:+--host=$HOST} --disable-shared --enable-static --disable-bindings --disable-python --disable-docs \
   --prefix="$WORK/inst" > ../configure.log
 make -j"$(nproc 2>/dev/null || echo 4)" > ../make.log
 make install > ../install.log

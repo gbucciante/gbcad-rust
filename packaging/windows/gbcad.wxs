@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Installer di GB-CAD per Windows (x64). Si compila con scripts/pacchetto-windows.sh (wixl di
+  msitools su Linux) oppure con WiX 3 su Windows (candle + light). Variabili:
+    Version  versione MSI (es. 0.1.336)
+    SrcDir   cartella con gbcad.exe, LICENSE, LEGGIMI.txt, README.md, LibreDWG-COPYING.txt, esempi\
+    IcoFile  l'icona (crates/gbcad-app/assets/gbcad.ico)
+
+  Installa per tutto il computer in "C:\Program Files\GB-CAD", mette i collegamenti nel menu
+  Start e sul desktop, e associa i file .dwg e .dxf (Apri con, e Apri se non c'è già un altro programma CAD). Una versione nuova
+  sostituisce quella vecchia; i file di disegno non si toccano mai.
+  L'UpgradeCode non va cambiato: è quello che fa riconoscere le versioni precedenti.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="GB-CAD" Language="1040" Codepage="1252" Version="$(var.Version)"
+           Manufacturer="GB-CAD" UpgradeCode="65e6c62a-76f6-48f8-be2e-07415dfbbdb0">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="GB-CAD $(var.Version)" Comments="Programma CAD 2D e 3D, licenza GPL-3"
+             Manufacturer="GB-CAD" Languages="1040" SummaryCodepage="1252" />
+    <Media Id="1" Cabinet="gbcad.cab" EmbedCab="yes" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="È già installata una versione più recente di GB-CAD." />
+
+    <Icon Id="gbcad.ico" SourceFile="$(var.IcoFile)" />
+    <Property Id="ARPPRODUCTICON" Value="gbcad.ico" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/gbucciante/gbcad-rust" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/gbucciante/gbcad-rust" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="GB-CAD">
+          <Directory Id="EsempiDir" Name="esempi" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Programma" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a01" Win64="yes">
+        <File Id="GbcadExe" Name="gbcad.exe" Source="$(var.SrcDir)/gbcad.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="Documenti" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a02" Win64="yes">
+        <File Id="Licenza" Name="LICENSE.txt" Source="$(var.SrcDir)/LICENSE" KeyPath="yes" />
+        <File Id="Leggimi" Name="LEGGIMI.txt" Source="$(var.SrcDir)/LEGGIMI.txt" />
+        <File Id="Readme" Name="README.md" Source="$(var.SrcDir)/README.md" />
+        <File Id="LicenzaLibreDWG" Name="LibreDWG-COPYING.txt" Source="$(var.SrcDir)/LibreDWG-COPYING.txt" />
+      </Component>
+
+      <!-- .dwg e .dxf: tipo di file GB-CAD con l'icona del programma; GB-CAD compare anche in
+           "Apri con" accanto agli altri programmi CAD già installati -->
+      <Component Id="AssociazioneFile" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a03" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\GB-CAD" Name="Cartella" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\GBCAD.Disegno" Type="string" Value="Disegno GB-CAD" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\GBCAD.Disegno\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]gbcad.exe&quot;,0" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\GBCAD.Disegno\shell\open" Type="string" Value="Apri con GB-CAD" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\GBCAD.Disegno\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]gbcad.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.dwg\OpenWithProgids" Name="GBCAD.Disegno" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\.dxf\OpenWithProgids" Name="GBCAD.Disegno" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\gbcad.exe\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]gbcad.exe&quot; &quot;%1&quot;" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\gbcad.exe\SupportedTypes" Name=".dwg" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Classes\Applications\gbcad.exe\SupportedTypes" Name=".dxf" Type="string" Value="" />
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\gbcad.exe" Type="string" Value="[INSTALLDIR]gbcad.exe" />
+      </Component>
+      <!-- programma predefinito per .dwg e .dxf solo se non ce n'è già uno (per esempio AutoCAD):
+           così disinstallando GB-CAD non si rompe l'associazione di un altro programma -->
+      <Component Id="PredefinitoDwg" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a06" Win64="yes">
+        <Condition>NOT DWG_ESISTENTE</Condition>
+        <RegistryValue Root="HKLM" Key="Software\Classes\.dwg" Type="string" Value="GBCAD.Disegno" KeyPath="yes" />
+      </Component>
+      <Component Id="PredefinitoDxf" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a07" Win64="yes">
+        <Condition>NOT DXF_ESISTENTE</Condition>
+        <RegistryValue Root="HKLM" Key="Software\Classes\.dxf" Type="string" Value="GBCAD.Disegno" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Property Id="DWG_ESISTENTE">
+      <RegistrySearch Id="CercaDwg" Root="HKCR" Key=".dwg" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="DXF_ESISTENTE">
+      <RegistrySearch Id="CercaDxf" Root="HKCR" Key=".dxf" Type="raw" Win64="yes" />
+    </Property>
+
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="CollegamentoStart" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a04" Win64="yes">
+        <Shortcut Id="StartGbcad" Name="GB-CAD" Description="Programma CAD 2D e 3D"
+                  Target="[INSTALLDIR]gbcad.exe" WorkingDirectory="INSTALLDIR" Icon="gbcad.ico" />
+        <RegistryValue Root="HKCU" Key="Software\GB-CAD" Name="CollegamentoStart" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="CollegamentoDesktop" Guid="d5a1f3c4-6a0e-4a3e-9b52-1f7f2f0e7a05" Win64="yes">
+        <Shortcut Id="DesktopGbcad" Name="GB-CAD" Description="Programma CAD 2D e 3D"
+                  Target="[INSTALLDIR]gbcad.exe" WorkingDirectory="INSTALLDIR" Icon="gbcad.ico" />
+        <RegistryValue Root="HKCU" Key="Software\GB-CAD" Name="CollegamentoDesktop" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <!--ESEMPI-->
+
+    <Feature Id="Tutto" Title="GB-CAD" Level="1">
+      <ComponentRef Id="Programma" />
+      <ComponentRef Id="Documenti" />
+      <ComponentRef Id="AssociazioneFile" />
+      <ComponentRef Id="PredefinitoDwg" />
+      <ComponentRef Id="PredefinitoDxf" />
+      <ComponentRef Id="CollegamentoStart" />
+      <ComponentRef Id="CollegamentoDesktop" />
+      <!--ESEMPI_REF-->
+    </Feature>
+  </Product>
+</Wix>
