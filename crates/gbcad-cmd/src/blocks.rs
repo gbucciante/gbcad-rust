@@ -14,7 +14,9 @@ use crate::State;
 /// I comandi che nell'editor di blocchi non hanno senso (si fanno nel disegno).
 pub const NOT_IN_EDITOR: &[&str] = &["new", "open", "save", "saveas", "plot", "mview", "bedit", "xattach", "xref", "layout", "pspace", "mspace", "blkrepl", "brename", "bdelete"];
 /// I comandi che valgono solo dentro l'editor.
-pub const ONLY_IN_EDITOR: &[&str] = &["bsave", "bsaveas", "bclose", "bbase", "bparam"];
+pub const ONLY_IN_EDITOR: &[&str] = &[
+    "bsave", "bsaveas", "bclose", "bbase", "bparam", "bparameter", "bplinear", "bppolar", "bpxy", "bppoint", "bprotation", "bpflip", "bpvisibility", "bplookup", "bpbase", "baction", "bamove", "bascale", "bastretch", "barotate", "baflip", "baarray", "bvstate", "bvhide", "bvshow", "blookup", "bvalueset", "bdelparam", "blist",
+];
 
 fn is_ins(g: &Geom) -> bool {
     matches!(g, Geom::Insert { .. })
@@ -85,7 +87,7 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
                     (t != "." && v.len() >= 2 && (v[0] != 0.0 || v[1] != 0.0)).then(|| DynArray { dx: v[0], dy: v[1], max: v.get(2).map(|n| (*n as u32).clamp(2, 500)).unwrap_or(20) })
                 };
                 let states = if a[5].text().trim() == "." { vec![] } else { dynblock::parse_states(a[5].text()) };
-                let d = DynDef { sx: off(a[0].text(), base.x), sy: off(a[1].text(), base.y), fx: off(a[2].text(), base.x), fy: off(a[3].text(), base.y), ar, states };
+                let d = DynDef { sx: off(a[0].text(), base.x), sy: off(a[1].text(), base.y), fx: off(a[2].text(), base.x), fy: off(a[3].text(), base.y), ar, states, ..b.dynamic.clone().unwrap_or_default() };
                 st.checkpoint("Parametri dinamici");
                 let empty = d.is_empty();
                 if let Some(b) = &mut st.doc.bedit {
@@ -117,8 +119,11 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
                         k.push(("C", "Colonne"));
                         k.push(("R", "Righe"));
                     }
-                    if !d.states.is_empty() {
+                    if !d.states.is_empty() && d.vis.is_empty() {
                         k.push(("V", "Visibilità"));
+                    }
+                    if !d.params.is_empty() || !d.vis.is_empty() {
+                        k.insert(0, ("P", "Proprietà personalizzate"));
                     }
                     let def = k.first().map(|x| x.0).unwrap_or("X");
                     Some(Step::Kw(String::from("Parametro da cambiare"), k, def))
@@ -130,10 +135,25 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
                         "X" => Step::Text(String::from("Allungamento orizzontale"), fmt(i.dx)),
                         "Y" => Step::Text(String::from("Allungamento verticale"), fmt(i.dy)),
                         "F" | "G" => return None,
+                        "P" => {
+                            let props = d.custom_props(&i);
+                            Step::Text(format!("Proprietà ({})", props.iter().map(|x| format!("{} = {}", x.0, x.1)).collect::<Vec<_>>().join("; ")), props.first().map(|x| x.0.clone()).unwrap_or_default())
+                        }
                         "C" => Step::Text(String::from("Numero di colonne"), d.counts(&i).0.to_string()),
                         "R" => Step::Text(String::from("Numero di righe"), d.counts(&i).1.to_string()),
                         _ => Step::Text(format!("Stato di visibilità ({})", d.states.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join("/")), d.state(&i.st).map(|x| x.0.clone()).unwrap_or_default()),
                     })
+                }),
+                Step::Lazy(|st, a| {
+                    if a[1].text() != "P" {
+                        return None;
+                    }
+                    let i = inst_of(st, a[0].id());
+                    let d = dyn_of(st, a[0].id())?;
+                    let n = a[2].text().trim().to_string();
+                    let props = d.custom_props(&i);
+                    let cur = props.iter().find(|x| x.0.eq_ignore_ascii_case(&n)).map(|x| x.1.clone()).unwrap_or_default();
+                    Some(Step::Text(format!("Nuovo valore di «{n}»"), cur))
                 }),
             ],
             |st, a| {
@@ -152,6 +172,13 @@ pub fn make(name: &str) -> Option<Box<dyn crate::Command>> {
                     "G" => i.fy = !i.fy,
                     "C" => i.nx = n.map(|v| v.max(1.0) as u32).unwrap_or(i.nx),
                     "R" => i.ny = n.map(|v| v.max(1.0) as u32).unwrap_or(i.ny),
+                    "P" => {
+                        let name = d.custom_props(&i).into_iter().map(|x| x.0).find(|x| x.eq_ignore_ascii_case(a[2].text().trim())).unwrap_or_else(|| a[2].text().trim().to_string());
+                        if let Err(m) = d.set_custom(&mut i, &name, a[3].text().trim()) {
+                            st.msg(m);
+                            return;
+                        }
+                    }
                     _ => match d.states.iter().find(|x| x.0.eq_ignore_ascii_case(&v)) {
                         Some(x) => i.st = x.0.clone(),
                         None => {
@@ -352,11 +379,18 @@ pub fn enter(st: &mut State, name: &str) {
     st.doc.touch();
     let host = std::mem::take(&mut st.doc.model);
     let (base, dynamic) = def.as_ref().map(|b| (b.base, b.dynamic.clone())).unwrap_or((P2::ZERO, None));
-    st.doc.bedit = Some(BlockEdit { name: name.clone(), host, host_space: st.doc.space, base, saved_base: base, dynamic, is_new: def.is_none() });
+    st.doc.bedit = Some(BlockEdit { name: name.clone(), host, host_space: st.doc.space, base, saved_base: base, dynamic, is_new: def.is_none(), vis_cur: String::new(), host_hidden: std::mem::take(&mut st.doc.hidden) });
     st.doc.space = Space::Model;
+    let mut map = std::collections::HashMap::new();
     for e in def.map(|b| b.entities).unwrap_or_default() {
-        st.doc.add_entity(e);
+        let old = e.id;
+        let id = st.doc.add_entity(e);
+        map.insert(old, id);
     }
+    if let Some(d) = st.doc.bedit.as_mut().and_then(|b| b.dynamic.as_mut()) {
+        d.remap_ids(|i| map.get(&i).copied());
+    }
+    crate::dynauthor::refresh_vis(st);
     st.sel.clear();
     st.view_request = Some(crate::ViewRequest::Extents);
     st.msg(format!(
@@ -370,11 +404,19 @@ fn editor_entities(st: &State) -> Vec<Entity> {
     st.doc.model.iter().enumerate().map(|(i, e)| Entity { id: i as u64 + 1, ..e.clone() }).collect()
 }
 
+/// La definizione dinamica dell'editor con gli id della definizione salvata (indice + 1).
+fn editor_dynamic(st: &State) -> Option<gbcad_core::dynblock::DynDef> {
+    let mut d = st.doc.bedit.as_ref()?.dynamic.clone()?;
+    let pos: std::collections::HashMap<u64, u64> = st.doc.model.iter().enumerate().map(|(i, e)| (e.id, i as u64 + 1)).collect();
+    d.remap_ids(|i| pos.get(&i).copied());
+    Some(d)
+}
+
 /// Ci sono modifiche non salvate nell'editor?
 pub fn dirty(st: &State) -> bool {
     let Some(b) = &st.doc.bedit else { return false };
     let Some(def) = st.doc.blocks.get(&b.name) else { return true };
-    if b.base != def.base || b.dynamic != def.dynamic || st.doc.model.len() != def.entities.len() {
+    if b.base != def.base || editor_dynamic(st) != def.dynamic || st.doc.model.len() != def.entities.len() {
         return true;
     }
     st.doc.model.iter().zip(def.entities.iter()).any(|(a, d)| a.geom != d.geom || a.props != d.props)
@@ -396,7 +438,8 @@ pub fn save(st: &mut State, as_name: Option<String>) -> bool {
     st.checkpoint("Salva blocco");
     let ents = editor_entities(st);
     let n = ents.len();
-    st.doc.blocks.insert(name.clone(), Block { name: name.clone(), base: b.base, entities: ents, xref: None, dynamic: b.dynamic.clone() });
+    let dynamic = editor_dynamic(st);
+    st.doc.blocks.insert(name.clone(), Block { name: name.clone(), base: b.base, entities: ents, xref: None, dynamic });
     let mut moved = 0;
     if as_name.is_none() && b.base != b.saved_base && !b.is_new {
         moved = keep_instances(st, &name, b.base - b.saved_base);
@@ -444,6 +487,7 @@ fn keep_instances(st: &mut State, name: &str, d: P2) -> usize {
 
 pub fn leave(st: &mut State) {
     let Some(b) = st.doc.bedit.take() else { return };
+    st.doc.hidden = b.host_hidden;
     st.doc.model = b.host;
     st.doc.touch();
     st.doc.space = b.host_space;

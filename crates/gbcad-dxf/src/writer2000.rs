@@ -1210,6 +1210,12 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
                 b.p(1000, "DYNI");
                 b.p(1000, i.encode());
                 b.p(1000, name);
+                // i valori dei parametri «come AutoCAD», a pezzi da 240 caratteri
+                let vals: Vec<char> = i.encode_vals().chars().collect();
+                for (k, c) in vals.chunks(240).enumerate() {
+                    let t: String = c.iter().collect();
+                    b.p(1000, if k == 0 { t } else { format!("+{t}") });
+                }
             }
             if !atts.is_empty() {
                 for (tag, t) in &atts {

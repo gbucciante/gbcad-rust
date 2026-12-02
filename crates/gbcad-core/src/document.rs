@@ -83,6 +83,10 @@ pub struct BlockEdit {
     pub dynamic: Option<crate::dynblock::DynDef>,
     /// la definizione nuova non esiste ancora
     pub is_new: bool,
+    /// stato di visibilità corrente nell'editor (BVSTATE)
+    pub vis_cur: String,
+    /// oggetti nascosti del disegno (ISOLA/NASCONDI) da ripristinare all'uscita
+    pub host_hidden: std::collections::BTreeSet<EntityId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -439,7 +443,14 @@ impl Document {
             f(&mut l.entities);
         }
         for b in self.blocks.values_mut() {
-            f(&mut b.entities);
+            if b.dynamic.is_some() {
+                // azioni e stati dei blocchi dinamici citano gli oggetti per posizione (indice + 1)
+                for (i, e) in b.entities.iter_mut().enumerate() {
+                    e.id = i as u64 + 1;
+                }
+            } else {
+                f(&mut b.entities);
+            }
         }
         self.next_id = next;
     }
@@ -484,7 +495,7 @@ impl Document {
                 dents = d.apply(&b.entities, i);
                 &dents
             }
-            (Some(d), None) if !d.states.is_empty() => {
+            (Some(d), None) if !d.states.is_empty() || !d.vis.is_empty() => {
                 dents = d.apply(&b.entities, &crate::dynblock::DynInst::default());
                 &dents
             }
@@ -520,7 +531,58 @@ impl Document {
         }
         let m = tess::insert_matrix(*p, *sx, *sy, *rot, b.base);
         let ext = (!bb.is_empty()).then_some(bb);
-        d.grips(ext, b.base, &inst).into_iter().map(|(k, q)| (k, m.apply(q))).collect()
+        let quick = d.sx.is_some() || d.sy.is_some() || d.fx.is_some() || d.fy.is_some() || d.ar.is_some() || !d.states.is_empty();
+        let mut v: Vec<(char, P2)> = if quick { d.grips(ext, b.base, &inst) } else { vec![] };
+        v.extend(d.param_grips(&inst).into_iter().map(|(k, q, _)| (k, q)));
+        v.into_iter().map(|(k, q)| (k, m.apply(q))).collect()
+    }
+
+    /// La maniglia `i` apre un elenco (stati di visibilità, righe di una tabella di consultazione)?
+    /// Dà (proprietà, scelte, valore corrente), come il menu a discesa delle maniglie di AutoCAD.
+    pub fn dyn_grip_menu(&self, g: &Geom, i: usize) -> Option<(String, Vec<String>, String)> {
+        let n0 = crate::grips::grips(g).len();
+        let dg = self.dyn_grips(g);
+        let (kind, _) = *dg.get(i.checked_sub(n0)?)?;
+        if kind != 'S' && kind != 'K' {
+            return None;
+        }
+        let Geom::Insert { name, dynv, .. } = g else { return None };
+        let d = self.blocks.get(name)?.dynamic.as_ref()?;
+        let inst = dynv.as_deref().cloned().unwrap_or_default();
+        let pg = d.param_grips(&inst);
+        let quick_n = dg.len() - pg.len();
+        if i - n0 < quick_n {
+            let cur = d.state(&inst.st).map(|s| s.0.clone()).unwrap_or_default();
+            return Some(("Visibilità".into(), d.states.iter().map(|s| s.0.clone()).collect(), cur));
+        }
+        let (_, _, k) = pg[i - n0 - quick_n];
+        let p = &d.params[k];
+        let opts: Vec<String> = match &p.kind {
+            crate::dynblock::ParamKind::Visibility { .. } => d.vis.iter().map(|v| v.name.clone()).collect(),
+            _ => d.lookups.iter().find(|t| t.param.eq_ignore_ascii_case(&p.name)).map(|t| t.rows.iter().map(|r| r.0.clone()).collect()).unwrap_or_default(),
+        };
+        let cur = d.custom_props(&inst).into_iter().find(|x| x.0 == p.name).map(|x| x.1).unwrap_or_default();
+        Some((p.name.clone(), opts, cur))
+    }
+
+    /// Sceglie `choice` nel menu della maniglia `i`.
+    pub fn dyn_grip_choose(&self, g: &Geom, i: usize, choice: &str) -> Geom {
+        let Some((prop, _, _)) = self.dyn_grip_menu(g, i) else { return g.clone() };
+        let Geom::Insert { name, dynv, .. } = g else { return g.clone() };
+        let Some(d) = self.blocks.get(name).and_then(|b| b.dynamic.as_ref()) else { return g.clone() };
+        let mut inst = dynv.as_deref().cloned().unwrap_or_default();
+        if d.param(&prop).is_some() {
+            if d.set_custom(&mut inst, &prop, choice).is_err() {
+                return g.clone();
+            }
+        } else {
+            inst.st = choice.to_string();
+        }
+        let mut out = g.clone();
+        if let Geom::Insert { dynv, .. } = &mut out {
+            *dynv = (!inst.is_default()).then(|| Box::new(inst));
+        }
+        out
     }
 
     /// Tutte le maniglie di un oggetto: quelle normali e, per i blocchi dinamici, quelle dei parametri.
@@ -551,6 +613,19 @@ impl Document {
         let Some(inv) = m.invert() else { return g.clone() };
         let (lo, ln) = (inv.apply(old), inv.apply(np));
         let mut inst = dynv.as_deref().cloned().unwrap_or_default();
+        // le maniglie dei parametri «come AutoCAD» vengono dopo quelle rapide
+        let pg = d.param_grips(&inst);
+        let quick_n = dg.len() - pg.len();
+        if i - n0 >= quick_n {
+            if let Some(&(_, _, k)) = pg.get(i - n0 - quick_n) {
+                d.drag_param(k, &mut inst, ln);
+            }
+            let mut out = g.clone();
+            if let Geom::Insert { dynv, .. } = &mut out {
+                *dynv = (!inst.is_default()).then(|| Box::new(inst));
+            }
+            return out;
+        }
         match kind {
             'X' => inst.dx += ln.x - lo.x,
             'Y' => inst.dy += ln.y - lo.y,
@@ -760,6 +835,18 @@ impl Document {
         for e in self.space_ents(s) {
             if self.is_visible(e) {
                 bb.union(&self.entity_bbox(e));
+            }
+        }
+        // nell'editor di blocchi anche i parametri, che si devono vedere
+        if let (Space::Model, Some(d)) = (s, self.bedit.as_ref().and_then(|b| b.dynamic.as_ref())) {
+            for p in d.params.iter().flat_map(crate::dynblock::DynDef::param_points) {
+                bb.add(p);
+            }
+            if !d.params.is_empty() && !bb.is_empty() {
+                // spazio per i nomi dei parametri e delle azioni
+                let m = (bb.max - bb.min) * 0.12;
+                bb.add(bb.max + m);
+                bb.add(bb.min - m);
             }
         }
         bb
