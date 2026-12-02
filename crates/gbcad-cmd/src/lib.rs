@@ -131,6 +131,8 @@ pub enum FileRequest {
     DimImport,
     /// INSERISCIPDF: scegliere un PDF, la pagina, e passare l'immagine a `Engine::attach_pdf`
     PdfAttach,
+    /// PDFIMPORT: scegliere un PDF e la pagina, poi `Engine::import_pdf`
+    PdfImport,
     /// REVERT: riaprire il file corrente senza salvare
     Revert,
     /// BLOCKTOXREF: scegliere il DXF da collegare e passarlo a `express::block_to_xref`
@@ -290,6 +292,8 @@ pub struct State {
     pub msgbox: Option<vba::MsgBox>,
     /// comando VBA da eseguire a comando finito (-VBARUN, VBASTMT…)
     pub vba_request: Option<vba::VbaRequest>,
+    /// finestra di stampa scelta con «Finestra<» (la legge la finestra Stampa)
+    pub plot_window: Option<BBox>,
 }
 
 impl State {
@@ -405,6 +409,7 @@ impl Engine {
                 vpmax_box: None,
                 msgbox: None,
                 vba_request: None,
+                plot_window: None,
             },
             active: None,
             last_cmd: None,

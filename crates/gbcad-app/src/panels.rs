@@ -69,6 +69,8 @@ pub fn layers(ui: &mut egui::Ui, eng: &mut Engine) {
         ui.label(RichText::new("Bloc.").small()).on_hover_text("Bloccato");
         ui.label(RichText::new("Colore").small());
         ui.label(RichText::new("Tipo linea").small());
+        ui.label(RichText::new("Stile di stampa").small()).on_hover_text("Stile denominato usato dalle tabelle STB");
+        ui.label(RichText::new("Stampa").small()).on_hover_text("Il layer si stampa");
         ui.label("");
         ui.end_row();
         for (i, l) in layers.iter_mut().enumerate() {
@@ -103,6 +105,8 @@ pub fn layers(ui: &mut egui::Ui, eng: &mut Engine) {
                     ui.selectable_value(&mut l.linetype, n.clone(), n);
                 }
             });
+            ui.add(egui::TextEdit::singleline(&mut l.plot_style).desired_width(70.0)).on_hover_text("Nome dello stile nella tabella .stb (Normal = predefinito)");
+            ui.checkbox(&mut l.plot, "");
             if !is_cur && l.name != "0" && ui.small_button("🗑").on_hover_text("Elimina il livello (se vuoto)").clicked() {
                 delete = Some(i);
             }

@@ -94,6 +94,8 @@ pub struct App {
     ts_sel: String,
     text_buf: Option<String>,
     plot_dlg: Option<crate::plotdlg::PlotDlg>,
+    /// la finestra Stampa nascosta mentre si indica la finestra di stampa nel disegno
+    plot_pick: Option<crate::plotdlg::PlotDlg>,
     plot_tables: Option<(Vec<gbcad_plot::PenTable>, Option<usize>)>,
     pdf_dlg: Option<crate::pdfunder::PdfDlg>,
     /// schermo pulito (Ctrl+0): senza barra multifunzione e pannelli
@@ -228,6 +230,7 @@ impl App {
             ts_sel: String::new(),
             text_buf: None,
             plot_dlg: None,
+            plot_pick: None,
             plot_tables: None,
             pdf_dlg: None,
             clean: false,
@@ -782,6 +785,11 @@ impl App {
                         d.tables = tables.clone();
                         d.table = *sel;
                     }
+                    if self.space() == Space::Model && self.canvas.is_positive() {
+                        let v = self.view();
+                        let (a, b) = (v.to_world(self.canvas, self.canvas.left_top()), v.to_world(self.canvas, self.canvas.right_bottom()));
+                        d.display = Some(BBox::from_pts(a, b));
+                    }
                     self.plot_dlg = Some(d);
                 }
                 FileRequest::AppLoad => {
@@ -855,11 +863,12 @@ impl App {
                         }
                     }
                 }
-                FileRequest::PdfAttach => {
+                FileRequest::PdfAttach | FileRequest::PdfImport => {
+                    let import = matches!(r, FileRequest::PdfImport);
                     if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("PDF", &["pdf", "PDF"]).set_title("Seleziona il file PDF")) {
                         match crate::pdfunder::PdfDlg::open(path) {
-                            Ok(d) => self.pdf_dlg = Some(d),
-                            Err(e) => self.eng.st.alert = Some(format!("PDF non inserito: {e}")),
+                            Ok(d) => self.pdf_dlg = Some(crate::pdfunder::PdfDlg { import, ..d }),
+                            Err(e) => self.eng.st.alert = Some(format!("PDF non {}: {e}", if import { "importato" } else { "inserito" })),
                         }
                     }
                 }
@@ -1071,6 +1080,11 @@ impl App {
             self.eng.st.msg("Vista in pianta.");
         }
         if esc {
+            // Esc chiude l'anteprima di stampa (la finestra Stampa resta)
+            if let Some(d) = self.plot_dlg.as_mut().filter(|d| d.preview.is_some()) {
+                d.preview = None;
+                return;
+            }
             self.grip = None;
             self.box_start = None;
             self.cmd_input.clear();
@@ -1746,6 +1760,7 @@ impl App {
                                 b(ui, "pdfattach", "PDF", "Allega PDF come sottofondo (PDFATTACH)");
                             });
                             rb::panel(ui, "Importa", |ui| {
+                                b(ui, "pdfimport", "Importa\nPDF", "Le linee di una pagina PDF diventano oggetti (PDFIMPORT)");
                                 b(ui, "open", "Apri", "Apri DXF/DWG (Ctrl+O)");
                             });
                         }
@@ -4175,12 +4190,27 @@ impl eframe::App for App {
         if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
             self.eng.st.msg(m);
         }
+        // «Finestra<»: finito il comando, la finestra Stampa torna con l'area scelta
+        if self.plot_pick.is_some() && self.eng.is_idle() {
+            let mut d = self.plot_pick.take().unwrap();
+            if let Some(b) = self.eng.st.plot_window.take() {
+                d.window = Some(b);
+                d.what = 2;
+            }
+            self.plot_dlg = Some(d);
+        }
         if let Some(dlg) = &mut self.plot_dlg {
-            if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {
+            if let Some(r) = dlg.show(ctx, &self.eng.st.doc) {
                 let (fmt, settings) = (dlg.fmt, dlg.settings.clone());
                 self.plot_tables = Some((dlg.tables.clone(), dlg.table));
+                if matches!(r, crate::plotdlg::PlotResult::PickWindow) {
+                    self.plot_pick = self.plot_dlg.take();
+                    self.eng.st.plot_window = None;
+                    self.run("plotwindow");
+                    return;
+                }
                 self.plot_dlg = None;
-                if ok {
+                if matches!(r, crate::plotdlg::PlotResult::Ok) {
                     let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
                     if let Some(path) = rfd::FileDialog::new().add_filter(fmt.to_uppercase(), &[fmt]).set_file_name(format!("{base}.{fmt}")).save_file() {
                         let sheet = gbcad_plot::plot(&self.eng.st.doc, &settings);
@@ -4195,6 +4225,21 @@ impl eframe::App for App {
         }
         if let Some(dlg) = &mut self.pdf_dlg {
             match dlg.show(ctx) {
+                Some(true) if dlg.import => {
+                    let (path, page) = (dlg.path.clone(), dlg.page);
+                    let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                    let res = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| {
+                        let (w, h) = gbcad_plot::pdfin::page_sizes(&b)?.get(page as usize - 1).copied().unwrap_or((0.0, 0.0));
+                        gbcad_plot::pdfin::page_paths(&b, page as usize).map(|p| (p, w, h))
+                    });
+                    match res {
+                        Ok((paths, w, h)) => {
+                            self.pdf_dlg = None;
+                            self.eng.import_pdf(paths, &name, w, h);
+                        }
+                        Err(e) => dlg.err = Some(format!("Pagina non letta: {e}")),
+                    }
+                }
                 Some(true) => {
                     let (path, page, q) = (dlg.path.clone(), dlg.page, dlg.quality);
                     let res = crate::pdfunder::info(&path, Some(page)).and_then(|(_, w, _)| crate::pdfunder::render(&path, page, q).map(|png| (png, w)));

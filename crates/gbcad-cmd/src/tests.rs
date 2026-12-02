@@ -1459,3 +1459,31 @@ fn raccordo_e_smusso_degli_spigoli_dei_solidi() {
     e.submit("U");
     assert!((vol(&e) - v1).abs() < 1e-9);
 }
+
+#[test]
+fn pdfimport_e_finestra_di_stampa() {
+    let mut d = Document::new();
+    d.add(Geom::Line { a: p2(0.0, 0.0), b: p2(100.0, 0.0) });
+    d.add_with(Geom::Circle { c: p2(50.0, 50.0), r: 20.0 }, Props { color: Color::Rgb(255, 0, 0), ..Default::default() });
+    let s = gbcad_plot::PlotSettings { scale: Some(1.0), ..Default::default() };
+    let pdf = gbcad_plot::write_pdf(&gbcad_plot::plot(&d, &s));
+    let paths = gbcad_plot::pdfin::page_paths(&pdf, 1).unwrap();
+    let mut e = eng();
+    e.import_pdf(paths, "prova.pdf", 420.0, 297.0);
+    type_all(&mut e, &["0,0", "", ""]);
+    assert!(e.is_idle());
+    let lines: Vec<&Entity> = e.st.doc.model.iter().filter(|x| x.props.layer == "PDF_Geometria").collect();
+    assert!(lines.len() >= 2, "{:?}", e.st.log);
+    // la linea di 100 mm, nera → colore del layer
+    assert!(lines.iter().any(|x| matches!(x.geom, Geom::Line { a, b } if (a.dist(b) - 100.0).abs() < 0.1) && x.props.color == Color::ByLayer));
+    assert!(lines.iter().any(|x| x.props.color == Color::Rgb(255, 0, 0)));
+    // FINESTRA< della finestra Stampa
+    type_all(&mut e, &["-FINESTRASTAMPA", "10,10", "50,30"]);
+    assert_eq!(e.st.plot_window, Some(BBox::from_pts(p2(10.0, 10.0), p2(50.0, 30.0))));
+    // -LAYER stile di stampa
+    type_all(&mut e, &["-LAYER", "SS", "Spesso PDF_Geometria", "NS", "PDF_Riempimenti", ""]);
+    assert_eq!(e.st.doc.layer("PDF_Geometria").unwrap().plot_style, "Spesso");
+    assert!(!e.st.doc.layer("PDF_Riempimenti").unwrap().plot);
+    let back = gbcad_dxf::read_dxf(&gbcad_dxf::write_dxf_2000(&e.st.doc)).unwrap().0;
+    assert_eq!(back.layer("PDF_Geometria").unwrap().plot_style, "Spesso");
+}

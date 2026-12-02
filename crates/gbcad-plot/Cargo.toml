@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 gbcad-core.workspace = true
 miniz_oxide = "0.8"
+# lettura dei PDF (sottoposti e PDFIMPORT), in Rust puro: niente Poppler da installare
+hayro = "0.9"
 
 [dev-dependencies]
 gbcad-dxf.workspace = true

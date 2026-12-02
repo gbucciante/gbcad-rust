@@ -17,11 +17,13 @@ pub struct Layer {
     pub frozen: bool,
     pub locked: bool,
     pub plot: bool,
+    /// stile di stampa denominato (tabelle STB), «Normal» se non assegnato
+    pub plot_style: String,
 }
 
 impl Layer {
     pub fn new(name: &str, color: u8) -> Self {
-        Layer { name: name.into(), color: Color::Aci(color), linetype: "CONTINUOUS".into(), lineweight: LineWeight::Default, on: true, frozen: false, locked: false, plot: true }
+        Layer { name: name.into(), color: Color::Aci(color), linetype: "CONTINUOUS".into(), lineweight: LineWeight::Default, on: true, frozen: false, locked: false, plot: true, plot_style: "Normal".into() }
     }
     pub fn visible(&self) -> bool {
         self.on && !self.frozen
