@@ -731,6 +731,47 @@ fn icon_raw(p: &Painter, r: Rect, id: &str) {
             ln((0.05, 0.8), (0.55, 0.65), G);
             ln((0.55, 0.65), (0.95, 0.5), G);
         }
+        "field" | "updatefield" => {
+            p.rect_filled(Rect::from_min_max(q(0.1, 0.32), q(0.9, 0.68)), 2.0, Color32::from_gray(110));
+            p.text(q(0.5, 0.5), egui::Align2::CENTER_CENTER, "#", egui::FontId::monospace(s * 0.36), W);
+            if id == "updatefield" {
+                arc(0.78, 0.25, 0.14, 0.3, 5.0, GR);
+            }
+        }
+        "dataextraction" | "dataextractionupdate" => {
+            p.rect_stroke(Rect::from_min_max(q(0.32, 0.15), q(0.92, 0.85)), 0.0, Stroke::new(w, W));
+            ln((0.32, 0.38), (0.92, 0.38), W);
+            ln((0.32, 0.61), (0.92, 0.61), G);
+            ln((0.62, 0.38), (0.62, 0.85), G);
+            arrow((0.05, 0.5), (0.3, 0.5), Y);
+        }
+        "dwgprops" => {
+            fill(&[(0.2, 0.1), (0.65, 0.1), (0.8, 0.25), (0.8, 0.9), (0.2, 0.9)], W);
+            p.text(q(0.5, 0.55), egui::Align2::CENTER_CENTER, "i", egui::FontId::proportional(s * 0.4), B);
+        }
+        "xrefmgr" => {
+            p.rect_stroke(Rect::from_min_max(q(0.1, 0.1), q(0.9, 0.9)), 0.0, Stroke::new(w, W));
+            for (i, y) in [0.3f32, 0.5, 0.7].iter().enumerate() {
+                p.circle_filled(q(0.22, *y), s * 0.05, if i == 1 { Y } else { GR });
+                ln((0.34, *y), (0.82, *y), W);
+            }
+        }
+        "compare" => {
+            p.rect_stroke(Rect::from_min_max(q(0.08, 0.15), q(0.55, 0.85)), 0.0, Stroke::new(w, Color32::from_rgb(80, 200, 80)));
+            p.rect_stroke(Rect::from_min_max(q(0.45, 0.25), q(0.92, 0.92)), 0.0, Stroke::new(w, R));
+            circ(0.5, 0.55, 0.12, Y);
+        }
+        "publish" => {
+            for k in 0..3 {
+                let o = k as f32 * 0.1;
+                fill(&[(0.1 + o, 0.3 - o), (0.6 + o, 0.3 - o), (0.6 + o, 0.9 - o), (0.1 + o, 0.9 - o)], if k == 2 { W } else { G });
+            }
+            p.text(q(0.55, 0.55), egui::Align2::CENTER_CENTER, "PDF", egui::FontId::proportional(s * 0.18), R);
+        }
+        "sheetset" => {
+            fill(&[(0.1, 0.25), (0.35, 0.25), (0.4, 0.32), (0.9, 0.32), (0.9, 0.85), (0.1, 0.85)], Y);
+            p.rect_stroke(Rect::from_min_max(q(0.3, 0.42), q(0.75, 0.78)), 0.0, Stroke::new(w, W));
+        }
         "xref" | "image" | "pdfattach" => {
             p.rect_stroke(Rect::from_min_max(q(0.1, 0.15), q(0.9, 0.85)), 0.0, Stroke::new(w, W));
             fill(&[(0.15, 0.8), (0.4, 0.45), (0.6, 0.7), (0.72, 0.55), (0.85, 0.8)], GR);

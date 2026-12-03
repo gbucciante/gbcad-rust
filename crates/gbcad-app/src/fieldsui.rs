@@ -173,7 +173,7 @@ impl FieldDlg {
                         }
                     });
                 });
-                ui.separator();
+                ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.set_min_width(260.0);
                     let (_, _, kind, arg) = NAMES[self.name];
@@ -511,7 +511,7 @@ impl DxDlg {
                         }
                     });
                 });
-                ui.separator();
+                ui.add_space(12.0);
                 ui.vertical(|ui| {
                     ui.strong("Proprietà (colonne)");
                     for p in &mut self.props {
