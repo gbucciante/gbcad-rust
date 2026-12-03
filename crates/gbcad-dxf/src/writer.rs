@@ -186,6 +186,12 @@ fn write_entity(w: &mut W, doc: &Document, e: &Entity, paper: bool) {
             w.ptz(10, *a, pr.z_at(0));
             w.ptz(11, *b, pr.z_at(1));
         }
+        Geom::XLine { p, dir, ray } => {
+            // R12 non ha XLINE/RAY: si scrive una linea molto lunga
+            w.common("LINE", pr, paper);
+            w.ptz(10, if *ray { *p } else { *p - *dir * 1.0e6 }, pr.elev);
+            w.ptz(11, *p + *dir * 1.0e6, pr.elev);
+        }
         Geom::Circle { c, r } => {
             w.common("CIRCLE", pr, paper);
             w.ptz(10, *c, pr.elev);

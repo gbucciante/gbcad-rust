@@ -11,6 +11,7 @@ use crate::form::{form, Step};
 use crate::{Command, FileRequest, Flow, Input, State, Want};
 
 thread_local! {
+    static LAST_TAPER: Cell<f64> = const { Cell::new(5.0) };
     static LAST_H: Cell<f64> = const { Cell::new(10.0) };
     static LAST_R: Cell<f64> = const { Cell::new(10.0) };
     static LAST_T: Cell<f64> = const { Cell::new(2.0) };
@@ -36,8 +37,27 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "pyramid" => Box::new(Prim::new(Kind::Pyramid)),
         "extrude" => form(
             "extrude",
-            vec![Step::Sel("Selezionare gli oggetti da estrudere:", is_profile), Step::Lazy(|_, _| Some(Step::Num("Specificare altezza di estrusione".into(), LAST_H.get())))],
-            |st, a| extrude(st, a[0].sel(), a[1].num()),
+            vec![
+                Step::Sel("Selezionare gli oggetti da estrudere:", is_profile),
+                Step::Lazy(|_, _| Some(Step::Text("Specificare l'altezza di estrusione o [Percorso/angolo di Rastremazione]".into(), fmt(LAST_H.get())))),
+                Step::Lazy(|_, a| match a[1].text().trim().to_uppercase().as_str() {
+                    "P" | "PERCORSO" => Some(Step::Pick("Selezionare il percorso di estrusione:", |g| matches!(g, Geom::Line { .. } | Geom::Polyline { .. } | Geom::Arc { .. } | Geom::Spline { .. } | Geom::Circle { .. } | Geom::Ellipse { .. }))),
+                    "R" | "RASTREMAZIONE" => Some(Step::Num("Specificare l'angolo di rastremazione per l'estrusione".into(), LAST_TAPER.get())),
+                    _ => None,
+                }),
+                Step::Lazy(|_, a| matches!(a[1].text().trim().to_uppercase().as_str(), "R" | "RASTREMAZIONE").then(|| Step::Num("Specificare l'altezza di estrusione".into(), LAST_H.get()))),
+            ],
+            |st, a| match a[1].text().trim().to_uppercase().as_str() {
+                "P" | "PERCORSO" => crate::solidplus::sweep_ids(st, a[0].sel(), a[2].id(), 1.0, 0.0),
+                "R" | "RASTREMAZIONE" => {
+                    LAST_TAPER.set(a[2].num());
+                    extrude_taper(st, a[0].sel(), a[3].num(), a[2].num())
+                }
+                t => match t.replace(',', ".").parse::<f64>() {
+                    Ok(h) => extrude(st, a[0].sel(), h),
+                    Err(_) => st.msg("Valore non valido: un'altezza, P (Percorso) o R (Rastremazione)."),
+                },
+            },
         ),
         "revolve" => Box::new(Revolve::default()),
         "slice" => Box::new(Slice::default()),
@@ -478,6 +498,18 @@ pub(crate) fn solid_from_loops(polys: &[Vec<P2>], mut make: impl FnMut(&[P2]) ->
 }
 
 fn extrude(st: &mut State, ids: &[EntityId], h: f64) {
+    extrude_with(st, ids, h, None)
+}
+
+fn extrude_taper(st: &mut State, ids: &[EntityId], h: f64, deg: f64) {
+    if deg.abs() >= 90.0 {
+        st.msg("L'angolo di rastremazione deve stare fra -90 e 90 gradi.");
+        return;
+    }
+    extrude_with(st, ids, h, Some(deg.to_radians()))
+}
+
+fn extrude_with(st: &mut State, ids: &[EntityId], h: f64, taper: Option<f64>) {
     if h == 0.0 {
         st.msg("L'altezza di estrusione non può essere nulla.");
         return;
@@ -487,7 +519,17 @@ fn extrude(st: &mut State, ids: &[EntityId], h: f64) {
     let mut used: Vec<EntityId> = vec![];
     for id in ids {
         let Some((polys, z0)) = profiles(st, *id) else { continue };
-        let m = solid_from_loops(&polys, |l| solid::extrude(l, z0, h));
+        let mut err = None;
+        let m = solid_from_loops(&polys, |l| match taper {
+            None => solid::extrude(l, z0, h),
+            Some(a) => gbcad_core::solidops::extrude_taper(l, z0, h, a).unwrap_or_else(|e| {
+                err = Some(e);
+                Mesh3::default()
+            }),
+        });
+        if let Some(e) = err {
+            st.msg(format!("Rastremazione non riuscita: {e}."));
+        }
         if !m.is_empty() {
             let mut pr = st.doc.get(*id).map(|e| e.props.clone()).unwrap_or_default();
             pr.elev = 0.0;

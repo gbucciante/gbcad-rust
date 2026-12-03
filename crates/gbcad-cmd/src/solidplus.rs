@@ -81,6 +81,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 Step::Lazy(|_, a| (a[1].text() == "R" && a[3].num() > 1.0).then(|| Step::Num("Specificare la distanza fra le colonne (|||)".into(), 10.0))),
                 Step::Lazy(|_, a| (a[1].text() == "R" && a[4].num() > 1.0).then(|| Step::Num("Specificare la distanza fra i livelli (...)".into(), 10.0))),
                 Step::Lazy(|_, a| (a[1].text() == "P").then(|| Step::Kw("Ruotare gli oggetti nella serie? [Sì/No]".into(), vec![("S", "Sì"), ("N", "No")], "S"))),
+                Step::Lazy(|_, a| (a[1].text() == "P").then(|| Step::Num("Altezza della serie a elica, salita totale in Z (0 = piana)".into(), 0.0))),
             ],
             array3d,
         ),
@@ -193,12 +194,16 @@ fn path_of(st: &State, id: EntityId) -> Option<(Vec<[f64; 3]>, bool)> {
 }
 
 fn sweep(st: &mut State, a: &[Ans]) {
-    let ids: Vec<EntityId> = a[0].sel().to_vec();
     let path_id = match &a[1] {
         Ans::Pick(id, _) => *id,
         _ => return,
     };
-    let (scale, twist) = (a[2].num(), a[3].num());
+    sweep_ids(st, a[0].sel(), path_id, a[2].num(), a[3].num())
+}
+
+/// SWEEP (anche ESTRUDI con l'opzione Percorso).
+pub(crate) fn sweep_ids(st: &mut State, ids: &[EntityId], path_id: EntityId, scale: f64, twist: f64) {
+    let ids: Vec<EntityId> = ids.to_vec();
     if scale <= 0.0 {
         st.msg("Il fattore di scala deve essere positivo.");
         return;
@@ -364,7 +369,9 @@ fn array3d(st: &mut State, a: &[Ans]) {
                     let r = st.doc.entity_bbox(e).center();
                     Affine::translate(r.rotate_about(c, ang) - r)
                 };
-                copies.push(copy_moved(e, &m, 0.0));
+                // serie a elica (come G-BIM): ogni copia sale di una parte dell'altezza totale
+                let rise = if let Ans::Num(h) = a[9] { h * k as f64 / (n - 1) as f64 } else { 0.0 };
+                copies.push(copy_moved(e, &m, rise));
             }
         }
     } else {

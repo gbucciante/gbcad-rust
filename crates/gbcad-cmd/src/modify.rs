@@ -17,8 +17,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "offset" => Box::new(OffsetCmd::default()),
         "trim" => Box::new(TrimCmd { extend: false }),
         "extend" => Box::new(TrimCmd { extend: true }),
-        "fillet" => Box::new(CornerCmd { chamfer: false, first: None, step: 0 }),
-        "chamfer" => Box::new(CornerCmd { chamfer: true, first: None, step: 0 }),
+        "fillet" => Box::new(CornerCmd::new(false)),
+        "chamfer" => Box::new(CornerCmd::new(true)),
         "explode" => Box::new(ExplodeCmd),
         "array" => Box::new(ArrayCmd::default()),
         "arraypath" => Box::new(ArrayPathCmd::default()),
@@ -463,20 +463,148 @@ impl Command for TrimCmd {
 struct CornerCmd {
     chamfer: bool,
     first: Option<(EntityId, P2)>,
-    step: u8, // 0 oggetti, 1 raggio/distanza 1, 2 distanza 2
+    step: u8, // 0 oggetti, 1 raggio/distanza 1, 2 distanza 2, 3 polilinea, 4 modalità taglio
+    multiple: bool,
 }
 
 impl CornerCmd {
+    fn new(chamfer: bool) -> Self {
+        CornerCmd { chamfer, first: None, step: 0, multiple: false }
+    }
     fn ask_first(&self, st: &mut State) {
+        let tm = if st.vars.trimmode { "TAGLIA" } else { "NON TAGLIARE" };
         if self.chamfer {
-            st.msg(format!("(Modalità CIMA) Distanza1 = {}, Distanza2 = {}", fmt(st.vars.chamfer_d1), fmt(st.vars.chamfer_d2)));
-            st.ask(Want::Entity, "Selezionare prima linea:");
-            st.kw(&[("D", "Distanza")]);
+            st.msg(format!("(Modalità {tm}) Distanza1 cima corrente = {}, Distanza2 = {}", fmt(st.vars.chamfer_d1), fmt(st.vars.chamfer_d2)));
+            st.ask(Want::Entity, "Selezionare la prima linea:");
+            st.kw(&[("P", "Polilinea"), ("D", "Distanza"), ("T", "Taglia"), ("M", "Multiplo")]);
         } else {
-            st.msg(format!("Impostazioni correnti: Raggio = {}", fmt(st.vars.fillet_r)));
-            st.ask(Want::Entity, "Selezionare primo oggetto:");
-            st.kw(&[("R", "Raggio")]);
+            st.msg(format!("Impostazioni correnti: Modalità = {tm}, Raggio = {}", fmt(st.vars.fillet_r)));
+            st.ask(Want::Entity, "Selezionare il primo oggetto:");
+            st.kw(&[("P", "Polilinea"), ("R", "Raggio"), ("T", "Taglia"), ("M", "Multiplo")]);
         }
+    }
+    fn chamfer_d(&self, st: &State) -> Option<(f64, f64)> {
+        self.chamfer.then_some((st.vars.chamfer_d1, st.vars.chamfer_d2))
+    }
+    /// Fine di un raccordo: col Multiplo si ricomincia.
+    fn next(&mut self, st: &mut State) -> Flow {
+        self.first = None;
+        st.sel.clear();
+        if self.multiple {
+            self.step = 0;
+            self.ask_first(st);
+            Flow::Continue
+        } else {
+            Flow::Done
+        }
+    }
+    /// Il lato di polilinea cliccato come linea o arco, se è il primo o l'ultimo di una aperta
+    /// (l'indice del vertice di testa da spostare: 0 o n-1).
+    fn pline_end(g: &Geom, p: P2) -> Option<(Geom, usize)> {
+        let Geom::Polyline { verts, closed: false, .. } = g else { return None };
+        let n = verts.len();
+        let k = gbcad_core::constraint::nearest_seg(g, p);
+        if n < 2 || (k != 0 && k + 2 != n) || verts[k].bulge.abs() > 1e-12 {
+            return None;
+        }
+        let (a, b) = (verts[k].p, verts[k + 1].p);
+        // la linea va dall'estremo libero verso l'interno: «a» è l'estremo che si sposta
+        if k == 0 && (n == 2 || p.dist(a) <= p.dist(b) || k + 2 != n) {
+            Some((Geom::Line { a: b, b: a }, 0))
+        } else {
+            Some((Geom::Line { a, b }, n - 1))
+        }
+    }
+    fn corner(&mut self, st: &mut State, id1: EntityId, p1: P2, id: EntityId, p: P2) -> Flow {
+        let g1 = st.doc.get(id1).unwrap().geom.clone();
+        let g2 = st.doc.get(id).unwrap().geom.clone();
+        let label = if self.chamfer { "Cima" } else { "Raccordo" };
+        // due lati vicini della stessa polilinea: si lavora il vertice in comune
+        if id1 == id {
+            let Geom::Polyline { verts, closed, width } = &g1 else { return Flow::Continue };
+            let n = verts.len();
+            let (a, b) = (gbcad_core::constraint::nearest_seg(&g1, p1), gbcad_core::constraint::nearest_seg(&g1, p));
+            let v = if (a + 1) % n == b { Some(b) } else if (b + 1) % n == a { Some(a) } else { None };
+            let Some(v) = v else {
+                st.msg("I due lati della polilinea non sono vicini.");
+                return Flow::Continue;
+            };
+            match gbcad_core::corner::poly_corner(verts, *closed, v, st.vars.fillet_r, self.chamfer_d(st)) {
+                Some(nv) => {
+                    st.checkpoint(label);
+                    st.doc.get_mut(id).unwrap().geom = Geom::Polyline { verts: nv, closed: *closed, width: *width };
+                }
+                None => st.msg(if self.chamfer { "Distanze troppo grandi o lati curvi." } else { "Raggio troppo grande, raggio nullo o lati curvi." }),
+            }
+            return self.next(st);
+        }
+        // lato di testa di una polilinea aperta: si sposta il suo vertice di estremità
+        let e1 = Self::pline_end(&g1, p1);
+        let e2 = Self::pline_end(&g2, p);
+        if (matches!(g1, Geom::Polyline { .. }) && e1.is_none()) || (matches!(g2, Geom::Polyline { .. }) && e2.is_none()) {
+            st.msg("Della polilinea si raccordano il primo o l'ultimo lato diritto, oppure due lati vicini (opzione Polilinea per tutti).");
+            return Flow::Continue;
+        }
+        let a = e1.as_ref().map(|x| x.0.clone()).unwrap_or(g1.clone());
+        let b = e2.as_ref().map(|x| x.0.clone()).unwrap_or(g2.clone());
+        let res = if self.chamfer {
+            match (as_line(&a), as_line(&b)) {
+                (Some(l1), Some(l2)) => m::chamfer_lines(l1, p1, l2, p, st.vars.chamfer_d1, st.vars.chamfer_d2),
+                _ => {
+                    st.msg("CIMA lavora su linee e lati diritti di polilinee.");
+                    return Flow::Continue;
+                }
+            }
+        } else {
+            gbcad_core::corner::fillet(&a, p1, &b, p, st.vars.fillet_r, true)
+        };
+        let Some(r) = res else {
+            st.msg(if self.chamfer { "Le linee sono parallele." } else { "Nessun raccordo possibile con questo raggio (oggetti paralleli o troppo lontani)." });
+            return Flow::Continue;
+        };
+        st.checkpoint(label);
+        let trim = st.vars.trimmode;
+        let props = st.doc.get(id1).unwrap().props.clone();
+        let mut join = r.join;
+        for (id, g, e, new) in [(id1, &g1, &e1, r.first), (id, &g2, &e2, r.second)] {
+            if !trim {
+                continue;
+            }
+            match (e, g) {
+                (Some((_, vi)), Geom::Polyline { verts, closed, width }) => {
+                    // il nuovo estremo è l'estremo «b» della linea accorciata (il punto di tangenza)
+                    let Geom::Line { b: t, .. } = new else { continue };
+                    let mut nv = verts.clone();
+                    // una polilinea di un solo lato: si sposta l'estremo più vicino al raccordo
+                    let vi = &if nv.len() == 2 { if nv[0].p.dist(t) <= nv[1].p.dist(t) { 0 } else { 1 } } else { *vi };
+                    nv[*vi].p = t;
+                    // l'arco del raccordo entra nella polilinea se tocca l'estremo
+                    if let (Some(Geom::Arc { c, r: rr, a0, a1 }), false) = (&join, self.chamfer) {
+                        let arc = ArcGeom { c: *c, r: *rr, a0: *a0, a1: *a1 };
+                        let (s, e) = (arc.start(), arc.end());
+                        let other = if s.approx_eq(t, 1e-7) { Some((e, true)) } else if e.approx_eq(t, 1e-7) { Some((s, false)) } else { None };
+                        if let Some((o, fwd)) = other {
+                            let bu = (arc.sweep() / 4.0).tan();
+                            if *vi == 0 {
+                                // si aggiunge in testa: dall'altro estremo dell'arco al vertice 0
+                                nv.insert(0, Vertex { p: o, bulge: if fwd { -bu } else { bu } });
+                            } else {
+                                let last = nv.len() - 1;
+                                nv[last].bulge = if fwd { bu } else { -bu };
+                                nv.push(Vertex { p: o, bulge: 0.0 });
+                            }
+                            join = None;
+                        }
+                    }
+                    st.doc.get_mut(id).unwrap().geom = Geom::Polyline { verts: nv, closed: *closed, width: *width };
+                }
+                _ => st.doc.get_mut(id).unwrap().geom = new,
+            }
+        }
+        if let Some(j) = join {
+            st.doc.add_with(j, props);
+        }
+        self.next(st)
     }
 }
 
@@ -502,20 +630,53 @@ impl Command for CornerCmd {
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
         match (self.step, inp) {
-            (0, Input::Keyword(_)) => {
-                self.step = 1;
-                if self.chamfer {
-                    st.ask(Want::Value, &format!("Specificare prima distanza di cimatura <{}>:", fmt(st.vars.chamfer_d1)));
-                } else {
-                    st.ask(Want::Value, &format!("Specificare raggio di raccordo <{}>:", fmt(st.vars.fillet_r)));
+            (0, Input::Keyword(k)) => match k.as_str() {
+                "P" => {
+                    self.step = 3;
+                    st.ask(Want::Entity, "Selezionare la polilinea 2D:");
                 }
+                "T" => {
+                    self.step = 4;
+                    st.ask(Want::Value, &format!("Immettere l'opzione Modalità di taglio <{}>:", if st.vars.trimmode { "Taglia" } else { "Non tagliare" }));
+                    st.kw(&[("T", "Taglia"), ("N", "Non tagliare")]);
+                }
+                "M" => {
+                    self.multiple = true;
+                    self.ask_first(st);
+                }
+                _ => {
+                    self.step = 1;
+                    if self.chamfer {
+                        st.ask(Want::Value, &format!("Specificare la prima distanza di cimatura <{}>:", fmt(st.vars.chamfer_d1)));
+                    } else {
+                        st.ask(Want::Value, &format!("Specificare il raggio di raccordo <{}>:", fmt(st.vars.fillet_r)));
+                    }
+                }
+            },
+            (4, Input::Keyword(k)) => {
+                st.vars.trimmode = k != "N";
+                self.step = 0;
+                self.ask_first(st);
+            }
+            (3, Input::Pick(id, _)) => {
+                let Some(Geom::Polyline { verts, closed, width }) = st.doc.get(id).map(|e| e.geom.clone()) else {
+                    st.msg("L'oggetto selezionato non è una polilinea.");
+                    return Flow::Continue;
+                };
+                let (nv, n) = gbcad_core::corner::poly_all(&verts, closed, st.vars.fillet_r, self.chamfer_d(st));
+                if n > 0 {
+                    st.checkpoint(if self.chamfer { "Cima polilinea" } else { "Raccordo polilinea" });
+                    st.doc.get_mut(id).unwrap().geom = Geom::Polyline { verts: nv, closed, width };
+                }
+                st.msg(format!("{n} linee {}.", if self.chamfer { "cimate" } else { "raccordate" }));
+                return self.next(st);
             }
             (1, Input::Value(v)) if v >= 0.0 => {
                 if self.chamfer {
                     st.vars.chamfer_d1 = v;
                     st.vars.chamfer_d2 = v;
                     self.step = 2;
-                    st.ask(Want::Value, &format!("Specificare seconda distanza di cimatura <{}>:", fmt(v)));
+                    st.ask(Want::Value, &format!("Specificare la seconda distanza di cimatura <{}>:", fmt(v)));
                 } else {
                     st.vars.fillet_r = v;
                     self.step = 0;
@@ -527,42 +688,24 @@ impl Command for CornerCmd {
                 self.step = 0;
                 self.ask_first(st);
             }
-            (1 | 2, Input::Enter) => {
+            (1 | 2 | 4, Input::Enter) => {
                 self.step = 0;
                 self.ask_first(st);
             }
             (0, Input::Pick(id, p)) => {
                 let Some(e) = st.doc.get(id) else { return Flow::Continue };
-                if as_line(&e.geom).is_none() {
-                    st.msg("In questa versione RACCORDO e CIMA lavorano su due linee.");
+                let ok = if self.chamfer { matches!(e.geom, Geom::Line { .. } | Geom::Polyline { .. }) } else { matches!(e.geom, Geom::Line { .. } | Geom::Arc { .. } | Geom::Circle { .. } | Geom::Polyline { .. }) };
+                if !ok {
+                    st.msg(if self.chamfer { "CIMA lavora su linee e polilinee." } else { "RACCORDO lavora su linee, archi, cerchi e polilinee." });
                     return Flow::Continue;
                 }
                 match self.first {
                     None => {
                         self.first = Some((id, p));
                         st.sel = vec![id];
-                        st.ask(Want::Entity, if self.chamfer { "Selezionare seconda linea:" } else { "Selezionare secondo oggetto:" });
+                        st.ask(Want::Entity, if self.chamfer { "Selezionare la seconda linea:" } else { "Selezionare il secondo oggetto:" });
                     }
-                    Some((id1, p1)) if id1 != id => {
-                        let l1 = as_line(&st.doc.get(id1).unwrap().geom).unwrap();
-                        let l2 = as_line(&st.doc.get(id).unwrap().geom).unwrap();
-                        let res = if self.chamfer { m::chamfer_lines(l1, p1, l2, p, st.vars.chamfer_d1, st.vars.chamfer_d2) } else { m::fillet_lines(l1, p1, l2, p, st.vars.fillet_r) };
-                        st.sel.clear();
-                        match res {
-                            Some(r) => {
-                                st.checkpoint(if self.chamfer { "Cima" } else { "Raccordo" });
-                                let props = st.doc.get(id1).unwrap().props.clone();
-                                st.doc.get_mut(id1).unwrap().geom = r.first;
-                                st.doc.get_mut(id).unwrap().geom = r.second;
-                                if let Some(j) = r.join {
-                                    st.doc.add_with(j, props);
-                                }
-                            }
-                            None => st.msg("Le linee sono parallele."),
-                        }
-                        return Flow::Done;
-                    }
-                    _ => {}
+                    Some((id1, p1)) => return self.corner(st, id1, p1, id, p),
                 }
             }
             (_, Input::Enter) => {

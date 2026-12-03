@@ -8,6 +8,8 @@ use std::f64::consts::FRAC_PI_2;
 pub fn grips(g: &Geom) -> Vec<P2> {
     match g {
         Geom::Line { a, b } => vec![*a, *b, a.mid(*b)],
+        // come in AutoCAD: il punto base e due punti sulla direzione
+        Geom::XLine { p, dir, ray } => if *ray { vec![*p, *p + *dir * 10.0] } else { vec![*p, *p + *dir * 10.0, *p - *dir * 10.0] },
         Geom::Hatch { loops, .. } | Geom::Region { loops } => {
             // il grip centrale del tratteggio, come in AutoCAD
             let polys = crate::hatch::loop_polys(loops, 0.0);

@@ -259,9 +259,13 @@ pub fn text_frame(g: &Geom) -> Option<[P2; 4]> {
 }
 
 /// Spezzate che approssimano la geometria (senza INSERT, che richiede il documento).
+/// Mezza lunghezza con cui si disegnano le linee di costruzione infinite (XLINE/RAY).
+pub const XLEN: f64 = 1.0e7;
+
 pub fn tessellate(g: &Geom, tol: f64) -> Vec<Vec<P2>> {
     match g {
         Geom::Line { a, b } => vec![vec![*a, *b]],
+        Geom::XLine { p, dir, ray } => vec![vec![if *ray { *p } else { *p - *dir * XLEN }, *p + *dir * XLEN]],
         Geom::Hatch { loops, .. } | Geom::Region { loops } => crate::hatch::loop_polys(loops, tol)
             .into_iter()
             .map(|mut l| {
@@ -345,6 +349,7 @@ impl Geom {
         let mir = m.is_mirror();
         match self {
             Geom::Line { a, b } => Geom::Line { a: m.apply(*a), b: m.apply(*b) },
+            Geom::XLine { p, dir, ray } => Geom::XLine { p: m.apply(*p), dir: m.apply_vec(*dir).normalized_or(*dir), ray: *ray },
             Geom::Circle { c, r } => {
                 let ax = m.apply_vec(p2(*r, 0.0));
                 let ay = m.apply_vec(p2(0.0, *r));

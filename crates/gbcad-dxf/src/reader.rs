@@ -555,6 +555,10 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 }
                 push(Geom::Line { a: r.p(10), b: r.p(11) }, props)
             }
+            "XLINE" | "RAY" => {
+                let d = r.p(11).normalized_or(p2(1.0, 0.0));
+                push(Geom::XLine { p: r.p(10), dir: d, ray: t == "RAY" }, Props { elev: r.fd(30, 0.0), ..props })
+            }
             "CIRCLE" => push(Geom::Circle { c: r.p(10), r: r.fd(40, 0.0) }, props),
             "ARC" => push(Geom::Arc { c: r.p(10), r: r.fd(40, 0.0), a0: rad(r.fd(50, 0.0)), a1: rad(r.fd(51, 360.0)) }, props),
             "POINT" => push(Geom::Point { p: r.p(10), z: r.fd(30, 0.0) }, Props { elev: 0.0, ..props }),

@@ -162,6 +162,7 @@ fn geom_points(g: &Geom, modes: &SnapModes, out: &mut Vec<SnapHit>) {
     };
     match g {
         Geom::Hatch { .. } => {}
+        Geom::XLine { p, .. } => push(SnapKind::Mid, *p),
         Geom::AttDef { p, .. } => push(SnapKind::Insertion, *p),
         Geom::Surface { pts, .. } => {
             for q in pts {

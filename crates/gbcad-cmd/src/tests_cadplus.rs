@@ -141,7 +141,7 @@ fn serie3d_sposta3d_sezione_esporta() {
     type_all(&mut e, &["L", "10,0", "20,0", ""]);
     let id = e.st.doc.model[0].id;
     e.add_to_selection(&[id]);
-    type_all(&mut e, &["SERIE3D", "P", "4", "360", "0,0", "S"]);
+    type_all(&mut e, &["SERIE3D", "P", "4", "360", "0,0", "S", ""]);
     assert_eq!(e.st.doc.model.len(), 4);
     assert!(e.st.doc.model.iter().any(|x| matches!(x.geom, Geom::Line { a, .. } if a.approx_eq(p2(0.0, 10.0), 1e-9))));
     // SPOSTA3D: pianta e quota

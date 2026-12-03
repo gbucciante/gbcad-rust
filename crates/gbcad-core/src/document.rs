@@ -759,6 +759,11 @@ impl Document {
         let mut bb = BBox::EMPTY;
         for e in self.space_ents(s) {
             if self.is_visible(e) {
+                // le linee di costruzione infinite non contano per le estensioni (come in AutoCAD)
+                if let Geom::XLine { p, .. } = &e.geom {
+                    bb.add(*p);
+                    continue;
+                }
                 bb.union(&self.entity_bbox(e));
             }
         }
