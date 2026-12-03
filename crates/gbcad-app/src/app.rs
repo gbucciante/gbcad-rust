@@ -3647,9 +3647,16 @@ impl App {
 
             // selezione evidenziata e grip
             let accent = Color32::from_rgb(90, 160, 255);
+            // senza comando: blu pieno con i grip; durante un comando (COPIA, SPOSTA…): tratteggiati come in AutoCAD
+            let in_cmd = !self.eng.is_idle();
+            let sel_bg = if paper { Color32::WHITE } else if doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
             for id in &self.eng.st.sel {
                 if let Some(e) = doc.get(*id) {
-                    render::draw_entity(&painter, doc, e, &m, &style, Some((accent, 2.0)));
+                    if in_cmd {
+                        render::draw_entity_dashed(&painter, doc, e, &m, accent, 2.0, sel_bg);
+                    } else {
+                        render::draw_entity(&painter, doc, e, &m, &style, Some((accent, 2.0)));
+                    }
                 }
             }
             if let Some(h) = hover_id {
@@ -3773,7 +3780,9 @@ impl App {
                 // CURSORSIZE: percentuale dello schermo (100 = a tutto schermo)
                 let (ax, ay) = (pf.cursor_size / 100.0 * rect.width(), pf.cursor_size / 100.0 * rect.height());
                 let (ax, ay) = if pf.cursor_size >= 100.0 { (rect.width() * 2.0, rect.height() * 2.0) } else { (ax.max(8.0), ay.max(8.0)) };
-                if !(idle && pf.idle == crate::prefs::IdleCursor::Box) {
+                // «Selezionare oggetti» / «Selezionare oggetto»: solo il quadratino di selezione, come in AutoCAD
+                let picking_objects = matches!(want, Want::Selection | Want::Entity) && self.grip.is_none() && hit.is_none();
+                if !(idle && pf.idle == crate::prefs::IdleCursor::Box) && !picking_objects {
                     let clip = painter.with_clip_rect(rect);
                     clip.line_segment([sp - egui::vec2(ax, 0.0), sp + egui::vec2(ax, 0.0)], Stroke::new(1.0_f32, cc));
                     clip.line_segment([sp - egui::vec2(0.0, ay), sp + egui::vec2(0.0, ay)], Stroke::new(1.0_f32, cc));
