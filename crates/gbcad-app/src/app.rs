@@ -14,6 +14,8 @@ use std::time::Instant;
 enum Pending {
     New,
     Open,
+    /// apre `App::open_after` (Apri dalla palette dei riferimenti)
+    OpenFile,
     Quit,
 }
 
@@ -154,6 +156,10 @@ pub struct App {
     props_dlg: Option<crate::fieldsui::PropsDlg>,
     dx_dlg: Option<crate::fieldsui::DxDlg>,
     dx_picking: bool,
+    show_xrefs: bool,
+    xref_sel: Option<String>,
+    xwatch: crate::xrefui::Watch,
+    open_after: Option<PathBuf>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -282,6 +288,10 @@ impl App {
             props_dlg: None,
             dx_dlg: None,
             dx_picking: false,
+            show_xrefs: false,
+            xref_sel: None,
+            xwatch: Default::default(),
+            open_after: None,
         };
         app.eng.st.field_info.tz = crate::fieldsui::tz_offset();
         app.show_recover = !app.recover_list.is_empty();
@@ -658,6 +668,7 @@ impl App {
                     }
                     self.file = Some(path);
                     self.file_dwg = None;
+                    self.xwatch.forget_all();
                     self.reload_xrefs();
                     self.images.clear();
                     self.views.clear();
@@ -689,15 +700,98 @@ impl App {
     }
 
     fn reload_xrefs(&mut self) {
-        let dir_res: Vec<(String, PathBuf)> = self.eng.st.doc.blocks.values().filter_map(|b| b.xref.clone()).map(|p| (p.clone(), self.resolve(&p))).collect();
-        if dir_res.is_empty() {
+        if self.eng.st.doc.blocks.values().any(|b| b.xref.is_some()) {
+            self.reload_xrefs_only(None);
+        }
+    }
+
+    /// Ricarica un riferimento (o tutti), da DWG o DXF; la data del file si ricorda per l'avviso.
+    fn reload_xrefs_only(&mut self, only: Option<&str>) {
+        let res: Vec<(String, String, PathBuf)> = self.eng.st.doc.blocks.values().filter_map(|b| b.xref.clone().map(|p| (b.name.clone(), p))).map(|(n, p)| {
+            let r = self.resolve(&p);
+            (n, p, r)
+        }).collect();
+        let mut done = vec![];
+        self.eng.reload_xrefs_named(only, |p| {
+            let real = res.iter().find(|(_, a, _)| a == p).map(|(_, _, r)| r.clone()).unwrap_or_else(|| PathBuf::from(p));
+            let d = crate::xrefui::load_doc(&real)?;
+            done.push(real);
+            Ok(d)
+        });
+        for (n, _, r) in &res {
+            if done.contains(r) {
+                self.xwatch.loaded(n, r);
+            }
+        }
+    }
+
+    /// I riferimenti con il file trovato (per l'avviso delle modifiche).
+    fn xref_files(&self) -> Vec<(String, PathBuf)> {
+        self.eng.st.doc.blocks.values().filter(|b| !self.eng.st.xref_unloaded.contains(&b.name)).filter_map(|b| b.xref.as_ref().map(|p| (b.name.clone(), self.resolve(p)))).collect()
+    }
+
+    fn xref_ui(&mut self, ctx: &egui::Context) {
+        if !self.eng.st.doc.blocks.is_empty() {
+            let list = self.xref_files();
+            if !list.is_empty() {
+                self.xwatch.tick(&list);
+            }
+        }
+        if crate::xrefui::bubble(ctx, &mut self.xwatch) {
+            let ch = std::mem::take(&mut self.xwatch.changed);
+            for n in ch {
+                self.reload_xrefs_only(Some(&n));
+            }
+        }
+        if !self.show_xrefs {
             return;
         }
-        self.eng.reload_xrefs(|p| {
-            let real = dir_res.iter().find(|(a, _)| a == p).map(|(_, r)| r.clone()).unwrap_or_else(|| PathBuf::from(p));
-            let b = std::fs::read(&real).map_err(|e| e.to_string())?;
-            gbcad_dxf::read_dxf_bytes(&b).map(|(d, _)| d).map_err(|e| e.to_string())
-        });
+        let rows = {
+            let me = &*self;
+            crate::xrefui::rows(&me.eng, &me.xwatch, &|p| me.resolve(p))
+        };
+        let mut open = true;
+        let act = crate::xrefui::palette(ctx, &mut open, &mut self.xref_sel, &rows, self.file.as_deref());
+        self.show_xrefs = open;
+        use crate::xrefui::Act;
+        match act {
+            Some(Act::AttachDwg) => self.eng.st.file_request = Some(gbcad_cmd::FileRequest::XrefAttach),
+            Some(Act::AttachImage) => self.run("imageattach"),
+            Some(Act::AttachPdf) => self.run("pdfattach"),
+            Some(Act::ReloadAll) => {
+                self.eng.st.xref_unloaded.clear();
+                self.reload_xrefs_only(None);
+                self.xwatch.changed.clear();
+            }
+            Some(Act::Reload(n)) => self.reload_xrefs_only(Some(&n)),
+            Some(Act::Unload(n)) => {
+                self.run("xref");
+                self.eng.submit("C");
+                self.eng.submit(&n);
+            }
+            Some(Act::Detach(n)) => {
+                self.run("xref");
+                self.eng.submit("S");
+                self.eng.submit(&n);
+            }
+            Some(Act::Bind(n)) => {
+                self.run("xref");
+                self.eng.submit("U");
+                self.eng.submit(&n);
+            }
+            Some(Act::Open(p)) => {
+                self.open_after = Some(p);
+                self.request(ctx, Pending::OpenFile);
+            }
+            Some(Act::Repath(n)) => {
+                if let Some(path) = rfd::FileDialog::new().add_filter("Disegni", &["dwg", "DWG", "dxf", "DXF"]).set_title("Nuovo percorso del riferimento").pick_file() {
+                    self.eng.st.checkpoint("Percorso riferimento");
+                    self.eng.st.doc.repath_xref(&n, &path.to_string_lossy());
+                    self.reload_xrefs_only(Some(&n));
+                }
+            }
+            None => {}
+        }
     }
 
     /// Texture di un'immagine collegata (caricata una volta; None se il file manca).
@@ -799,6 +893,11 @@ impl App {
                     self.load(path);
                 }
             }
+            Pending::OpenFile => {
+                if let Some(p) = self.open_after.take() {
+                    self.load(p);
+                }
+            }
             Pending::Quit => {
                 self.allow_close = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -857,9 +956,9 @@ impl App {
                     }
                 }
                 FileRequest::XrefAttach => {
-                    if let Some(path) = rfd::FileDialog::new().add_filter("Disegno DXF", &["dxf", "DXF"]).set_title("Seleziona file di riferimento").pick_file() {
-                        match std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| gbcad_dxf::read_dxf_bytes(&b).map_err(|e| e.to_string())) {
-                            Ok((x, _)) => self.eng.attach_xref(&path.to_string_lossy(), &x),
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Disegno (DWG, DXF)", &["dwg", "DWG", "dxf", "DXF"]).set_title("Seleziona file di riferimento")) {
+                        match crate::xrefui::load_doc(&path) {
+                            Ok(x) => self.eng.attach_xref(&path.to_string_lossy(), &x),
                             Err(e) => self.eng.st.msg(format!("Impossibile caricare il riferimento: {e}")),
                         }
                     }
@@ -1093,6 +1192,7 @@ impl App {
                         self.dx_dlg = Some(crate::fieldsui::DxDlg::new(&self.eng, ids));
                     }
                 }
+                "xrefs" => self.show_xrefs = true,
                 "dwgprops" => self.props_dlg = Some(crate::fieldsui::PropsDlg::new(&self.eng)),
                 "recover" => {
                     self.recover_list = crate::recover::orphans();
@@ -1904,7 +2004,8 @@ impl App {
                                 go.set(g2);
                             }
                             rb::panel(ui, "Riferimento", |ui| {
-                                b(ui, "xref", "Allega", "Allega riferimento esterno DXF (XA)");
+                                b(ui, "xref", "Allega", "Allega riferimento esterno DWG o DXF (XA)");
+                                b(ui, "xrefmgr", "Riferimenti\nesterni", "Palette dei riferimenti esterni: stato, ricarica, scarica, stacca, unisci (RIFESTERNI)");
                                 b(ui, "image", "Immagine", "Allega immagine raster (IMAGEATTACH)");
                                 b(ui, "pdfattach", "PDF", "Allega PDF come sottofondo (PDFATTACH)");
                             });
@@ -2512,6 +2613,7 @@ impl App {
             "zoomwin" => self.run("zoomwin"),
             "pdf" => self.run("exportpdf"),
             "xref" => self.run("xattach"),
+            "xrefmgr" => self.run("externalreferences"),
             "image" => self.run("imageattach"),
             "vs_shade" => self.eng.st.panel_request = Some("vs_shade"),
             "vs_wire" => self.eng.st.panel_request = Some("vs_wire"),
@@ -4444,6 +4546,7 @@ impl App {
         self.links_window(ctx);
         self.recover_window(ctx);
         self.fields_windows(ctx);
+        self.xref_ui(ctx);
         if let Some(ps) = &mut self.page_setup {
             match ps.show(ctx, &self.eng.st.doc) {
                 Some(Some((w, h))) => {

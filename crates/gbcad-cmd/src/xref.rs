@@ -9,6 +9,7 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
         "imageattach" => Box::new(Req(FileRequest::ImageAttach)),
         "xattach" => Box::new(Req(FileRequest::XrefAttach)),
         "xref" => Box::<XrefCmd>::default(),
+        "externalreferences" => crate::form::form("externalreferences", vec![], |st, _| st.panel_request = Some("xrefs")),
         _ => return None,
     })
 }
@@ -259,7 +260,8 @@ impl XrefPlace {
 
 #[derive(Default)]
 struct XrefCmd {
-    detach: bool,
+    /// opzione che aspetta il nome del riferimento: S stacca, C scarica, U unisci
+    mode: Option<char>,
 }
 
 pub fn xref_list(doc: &Document) -> Vec<(String, String)> {
@@ -273,23 +275,38 @@ impl Command for XrefCmd {
     fn start(&mut self, st: &mut State) -> Flow {
         st.ask(Want::Text, "Riferimenti esterni");
         st.prompt.want = Want::Value;
-        st.kw(&[("A", "Allega"), ("E", "Elenco"), ("R", "Ricarica"), ("S", "Stacca")]);
+        st.kw(&[("A", "Allega"), ("E", "Elenco"), ("R", "Ricarica"), ("S", "Stacca"), ("C", "sCarica"), ("U", "Unisci")]);
         Flow::Continue
     }
     fn input(&mut self, st: &mut State, inp: Input) -> Flow {
-        if self.detach {
+        if let Some(mode) = self.mode {
             let name = match inp {
                 Input::Text(t) => t.trim().to_string(),
                 _ => return Flow::Done,
             };
             let real = st.doc.blocks.values().find(|b| b.xref.is_some() && b.name.eq_ignore_ascii_case(&name)).map(|b| b.name.clone());
-            match real {
-                Some(n) => {
+            let Some(n) = real else {
+                st.msg(format!("Nessun riferimento esterno \"{name}\"."));
+                return Flow::Done;
+            };
+            match mode {
+                'S' => {
                     st.checkpoint("Stacca riferimento");
                     let k = st.doc.detach_xref(&n);
                     st.msg(format!("Riferimento {n} staccato ({k} inserimenti rimossi)."));
                 }
-                None => st.msg(format!("Nessun riferimento esterno \"{name}\".")),
+                'C' => {
+                    st.checkpoint("Scarica riferimento");
+                    st.doc.unload_xref(&n);
+                    st.xref_unloaded.insert(n.clone());
+                    st.msg(format!("Riferimento {n} scaricato: resta collegato, si rivede con Ricarica."));
+                }
+                _ => {
+                    st.checkpoint("Unisci riferimento");
+                    st.doc.bind_xref_into(&n);
+                    st.xref_unloaded.remove(&n);
+                    st.msg(format!("Riferimento {n} unito al disegno: ora è un blocco normale."));
+                }
             }
             return Flow::Done;
         }
@@ -300,35 +317,44 @@ impl Command for XrefCmd {
                     Flow::Done
                 }
                 "R" => {
+                    st.xref_unloaded.clear();
                     st.file_request = Some(FileRequest::XrefReload);
                     Flow::Done
                 }
-                "S" => {
-                    self.detach = true;
-                    st.ask(Want::Text, "Nome del riferimento da staccare:");
+                "S" | "C" | "U" => {
+                    self.mode = k.chars().next();
+                    let what = match k.as_str() {
+                        "S" => "staccare",
+                        "C" => "scaricare",
+                        _ => "unire al disegno",
+                    };
+                    st.ask(Want::Text, &format!("Nome del riferimento da {what}:"));
                     Flow::Continue
                 }
                 _ => {
-                    let l = xref_list(&st.doc);
-                    if l.is_empty() {
-                        st.msg("Nessun riferimento esterno nel disegno.");
-                    }
-                    for (n, p) in l {
-                        st.msg(format!("  {n}  →  {p}"));
-                    }
+                    list(st);
                     Flow::Done
                 }
             },
             Input::Enter => {
-                let l = xref_list(&st.doc);
-                st.msg(format!("{} riferimenti esterni.", l.len()));
-                for (n, p) in l {
-                    st.msg(format!("  {n}  →  {p}"));
-                }
+                list(st);
                 Flow::Done
             }
             _ => Flow::Continue,
         }
+    }
+}
+
+fn list(st: &mut State) {
+    let l = xref_list(&st.doc);
+    if l.is_empty() {
+        st.msg("Nessun riferimento esterno nel disegno.");
+    } else {
+        st.msg(format!("{} riferimenti esterni.", l.len()));
+    }
+    for (n, p) in l {
+        let stato = if st.xref_unloaded.contains(&n) { "scaricato" } else { "caricato" };
+        st.msg(format!("  {n}  →  {p}  ({stato})"));
     }
 }
 
@@ -372,8 +398,19 @@ impl Engine {
     }
 
     /// Ricarica tutti i riferimenti esterni con la funzione data (percorso → documento).
-    pub fn reload_xrefs(&mut self, mut load: impl FnMut(&str) -> Result<Document, String>) -> usize {
-        let list = xref_list(&self.st.doc);
+    pub fn reload_xrefs(&mut self, load: impl FnMut(&str) -> Result<Document, String>) -> usize {
+        self.reload_xrefs_named(None, load)
+    }
+
+    /// Ricarica un riferimento (o tutti con None), tranne quelli scaricati se non nominati.
+    pub fn reload_xrefs_named(&mut self, only: Option<&str>, mut load: impl FnMut(&str) -> Result<Document, String>) -> usize {
+        let list: Vec<(String, String)> = xref_list(&self.st.doc).into_iter().filter(|(n, _)| match only {
+            Some(o) => n.eq_ignore_ascii_case(o),
+            None => !self.st.xref_unloaded.contains(n),
+        }).collect();
+        if let Some(o) = only {
+            self.st.xref_unloaded.retain(|n| !n.eq_ignore_ascii_case(o));
+        }
         let mut ok = 0;
         for (name, path) in list {
             match load(&path) {
