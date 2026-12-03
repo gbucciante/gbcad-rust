@@ -24,6 +24,9 @@ pub struct ReadReport {
     /// finestre sagomate: (finestra, contorno relativo)
     #[doc(hidden)]
     pub vpclip: Vec<(EntityId, Vec<P2>)>,
+    /// tabelle di estrazione dati: (tabella, cosa estrae), numeri del file
+    #[doc(hidden)]
+    pub dx: Vec<(EntityId, String)>,
 }
 
 struct Pairs<'t> {
@@ -195,6 +198,16 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
         let a = gbcad_core::assoc::HatchAssoc::new(&doc, ns, by_point);
         doc.space = saved;
         doc.hatch_assoc.insert(nh, a);
+    }
+    for (t, spec) in std::mem::take(&mut rep.dx) {
+        let id = match any_pos.get(&t) {
+            Some((None, i)) => doc.model[*i].id,
+            Some((Some(l), i)) => doc.layouts[*l].entities[*i].id,
+            None => continue,
+        };
+        if let Some(x) = gbcad_core::dataext::Extract::decode(&spec) {
+            doc.data_links.insert(id, x);
+        }
     }
     for (v, pts) in std::mem::take(&mut rep.vpclip) {
         if let Some((Some(l), i)) = any_pos.get(&v) {
@@ -772,6 +785,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
         read_constraints(&r, rep, n_before);
         read_assoc(&r, rep, n_before);
         read_vpclip(&r, rep, n_before);
+        read_dx(&r, rep, n_before);
         let mut push = |g: Geom, pr: Props| out.push((Entity::with_props(g, pr), paper));
         match t.as_str() {
             "LINE" => {
@@ -1482,6 +1496,21 @@ fn apply_fields(r: &Rec, out: &mut [(Entity, bool)], index: usize) {
         }
     }
     put(slot, &mut acc, e);
+}
+
+/// Tabelle di estrazione dati: GBCAD_DX con il numero della tabella e cosa estrae.
+fn read_dx(r: &Rec, rep: &mut ReadReport, index: usize) {
+    let Some(start) = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD_DX") else { return };
+    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).take_while(|(c, _)| **c != 1001).map(|(c, v)| (*c, v.trim_end_matches(['\r', '\n']))).collect();
+    let Some(own) = xd.iter().find(|x| x.0 == 1071).and_then(|x| x.1.trim().parse::<EntityId>().ok()) else { return };
+    let mut spec = String::new();
+    for (k, (_, v)) in xd.iter().filter(|x| x.0 == 1000).enumerate() {
+        spec.push_str(if k > 0 { v.strip_prefix('+').unwrap_or(v) } else { v });
+    }
+    if !rep.con_ids.iter().any(|(i, _)| *i == index) {
+        rep.con_ids.push((index, own));
+    }
+    rep.dx.push((own, spec));
 }
 
 /// Finestre sagomate: GBCAD_VPCLIP con il numero della finestra e i punti del contorno.

@@ -129,3 +129,49 @@ fn tabella_con_formule() {
     let Geom::Table { cells, .. } = &e.st.doc.get(t).unwrap().geom else { panic!() };
     assert_eq!(cells[4], "50.00");
 }
+
+fn porte(e: &mut Engine) {
+    let b = Block { name: "PORTA".into(), base: P2::ZERO, entities: vec![Entity::new(Geom::Line { a: P2::ZERO, b: P2::new(90.0, 0.0) })], xref: None, dynamic: None };
+    e.st.doc.blocks.insert("PORTA".into(), b);
+    let b = Block { name: "FINESTRA".into(), base: P2::ZERO, entities: vec![Entity::new(Geom::Line { a: P2::ZERO, b: P2::new(120.0, 0.0) })], xref: None, dynamic: None };
+    e.st.doc.blocks.insert("FINESTRA".into(), b);
+    for (i, (n, l)) in [("PORTA", "90"), ("PORTA", "90"), ("PORTA", "80"), ("FINESTRA", "120")].iter().enumerate() {
+        e.st.doc.add(Geom::Insert { name: n.to_string(), p: P2::new(i as f64 * 200.0, 0.0), sx: 1.0, sy: 1.0, rot: 0.0, attrs: vec![("LARGHEZZA".into(), l.to_string())], dynv: None });
+    }
+}
+
+#[test]
+fn estrazione_dati_tabella_collegata_e_csv() {
+    let mut e = eng();
+    porte(&mut e);
+    type_all(&mut e, &["-ESTRAIDATI", "D", "*", "S", "T", "0,-100"]);
+    assert!(e.is_idle());
+    let t = e.st.doc.model.last().unwrap().id;
+    assert!(e.st.doc.data_links.contains_key(&t));
+    let Geom::Table { cells, cols, .. } = &e.st.doc.get(t).unwrap().geom else { panic!() };
+    assert_eq!(cols.len(), 3);
+    assert_eq!(&cells[3..6], &["Conteggio", "Nome", "LARGHEZZA"]);
+    // FINESTRA ×1, PORTA 80 ×1, PORTA 90 ×2
+    assert_eq!(&cells[6..], &["1", "FINESTRA", "120", "1", "PORTA", "80", "2", "PORTA", "90"]);
+    // si cancella una porta: la tabella segue al comando dopo
+    let first = e.st.doc.model[0].id;
+    e.st.sel = vec![first];
+    type_all(&mut e, &["CANCELLA"]);
+    let Geom::Table { cells, .. } = &e.st.doc.get(t).unwrap().geom else { panic!() };
+    assert_eq!(&cells[12..], &["1", "PORTA", "90"]);
+    // il collegamento resta nel DXF
+    let dxf = gbcad_dxf::write_dxf_2000(&e.st.doc);
+    let (d2, _) = gbcad_dxf::read_dxf(&dxf).unwrap();
+    assert_eq!(d2.data_links.len(), 1);
+    let (tid, x) = d2.data_links.iter().next().unwrap();
+    assert!(matches!(d2.model.iter().find(|q| q.id == *tid).unwrap().geom, Geom::Table { .. }));
+    assert!(x.group);
+    // CSV
+    let mut e2 = eng();
+    porte(&mut e2);
+    type_all(&mut e2, &["-DX", "D", "PORTA", "N", "F"]);
+    let (name, csv) = e2.st.export_text.clone().unwrap();
+    assert_eq!(name, "estrazione-dati.csv");
+    assert_eq!(csv.lines().count(), 4, "{csv}");
+    assert!(csv.starts_with("Conteggio;Nome;LARGHEZZA"));
+}

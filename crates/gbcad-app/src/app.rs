@@ -152,6 +152,8 @@ pub struct App {
     field_dlg: Option<crate::fieldsui::FieldDlg>,
     field_picking: bool,
     props_dlg: Option<crate::fieldsui::PropsDlg>,
+    dx_dlg: Option<crate::fieldsui::DxDlg>,
+    dx_picking: bool,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -278,6 +280,8 @@ impl App {
             field_dlg: None,
             field_picking: false,
             props_dlg: None,
+            dx_dlg: None,
+            dx_picking: false,
         };
         app.eng.st.field_info.tz = crate::fieldsui::tz_offset();
         app.show_recover = !app.recover_list.is_empty();
@@ -1070,6 +1074,23 @@ impl App {
                         }
                     } else {
                         self.field_dlg = Some(Default::default());
+                    }
+                }
+                "dataextraction" => {
+                    if self.dx_picking {
+                        self.dx_picking = false;
+                        let ids = std::mem::take(&mut self.eng.st.sel);
+                        match &mut self.dx_dlg {
+                            Some(d) if !ids.is_empty() => {
+                                d.ids = ids;
+                                d.refresh(&self.eng);
+                            }
+                            Some(_) => {}
+                            None => self.dx_dlg = Some(crate::fieldsui::DxDlg::new(&self.eng, ids)),
+                        }
+                    } else {
+                        let ids = std::mem::take(&mut self.eng.st.sel);
+                        self.dx_dlg = Some(crate::fieldsui::DxDlg::new(&self.eng, ids));
                     }
                 }
                 "dwgprops" => self.props_dlg = Some(crate::fieldsui::PropsDlg::new(&self.eng)),
@@ -4794,6 +4815,24 @@ impl App {
         if self.field_picking && self.eng.is_idle() && self.eng.st.panel_request.is_none() {
             // scelta annullata con Esc: torna la finestra
             self.field_picking = false;
+        }
+        if let (Some(d), false) = (&mut self.dx_dlg, self.dx_picking) {
+            match d.show(ctx, &self.eng) {
+                Some(crate::fieldsui::DxAction::Ok(x, table, csv)) => {
+                    self.dx_dlg = None;
+                    self.eng.data_extract(x, table, csv);
+                }
+                Some(crate::fieldsui::DxAction::PickObjects) => {
+                    self.dx_picking = true;
+                    self.eng.st.sel.clear();
+                    self.run("dxpick");
+                }
+                Some(crate::fieldsui::DxAction::Cancel) => self.dx_dlg = None,
+                None => {}
+            }
+        }
+        if self.dx_picking && self.eng.is_idle() && self.eng.st.panel_request.is_none() {
+            self.dx_picking = false;
         }
         if let Some(d) = &mut self.props_dlg {
             if let Some(r) = d.show(ctx, &self.eng) {

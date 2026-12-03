@@ -6,6 +6,7 @@
 pub mod annot;
 pub mod assoc;
 pub mod color;
+pub mod dataext;
 pub mod dim;
 pub mod dynblock;
 pub mod document;

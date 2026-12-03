@@ -420,3 +420,159 @@ impl PropsDlg {
         res
     }
 }
+
+/* ---------------- Estrazione dati ---------------- */
+
+/// La finestra «Estrazione dati» (ESTRAIDATI): origine, blocchi, colonne e uscita in una pagina.
+pub struct DxDlg {
+    /// oggetti scelti (vuoto = tutto il disegno)
+    pub ids: Vec<gbcad_core::EntityId>,
+    blocks: Vec<(String, usize, Vec<String>, bool)>,
+    props: Vec<(&'static str, &'static str, bool)>,
+    atts: Vec<(String, bool)>,
+    group: bool,
+    table: bool,
+    csv: bool,
+    title: String,
+}
+
+pub enum DxAction {
+    Ok(gbcad_core::dataext::Extract, bool, bool),
+    PickObjects,
+    Cancel,
+}
+
+impl DxDlg {
+    pub fn new(eng: &Engine, ids: Vec<gbcad_core::EntityId>) -> Self {
+        let mut d = DxDlg { ids, blocks: vec![], props: gbcad_core::dataext::PROPS.iter().map(|(k, n)| (*k, *n, *k == "count" || *k == "name")).collect(), atts: vec![], group: true, table: true, csv: false, title: "Estrazione dati".into() };
+        d.refresh(eng);
+        d
+    }
+
+    pub fn refresh(&mut self, eng: &Engine) {
+        let sv = gbcad_core::dataext::survey(&eng.st.doc, &self.ids);
+        self.blocks = sv.into_iter().map(|(n, c, t)| (n, c, t, true)).collect();
+        self.refresh_atts();
+    }
+
+    fn refresh_atts(&mut self) {
+        let mut atts: Vec<(String, bool)> = vec![];
+        for (_, _, tags, on) in &self.blocks {
+            if !on {
+                continue;
+            }
+            for t in tags {
+                if !atts.iter().any(|a| a.0.eq_ignore_ascii_case(t)) {
+                    let was = self.atts.iter().find(|a| a.0.eq_ignore_ascii_case(t)).map(|a| a.1).unwrap_or(true);
+                    atts.push((t.clone(), was));
+                }
+            }
+        }
+        self.atts = atts;
+    }
+
+    fn extract(&self) -> gbcad_core::dataext::Extract {
+        let all = self.blocks.iter().all(|b| b.3);
+        let blocks = if all { vec![] } else { self.blocks.iter().filter(|b| b.3).map(|b| b.0.clone()).collect() };
+        let mut cols: Vec<String> = self.props.iter().filter(|p| p.2).map(|p| p.0.to_string()).collect();
+        cols.extend(self.atts.iter().filter(|a| a.1).map(|a| format!("att:{}", a.0)));
+        gbcad_core::dataext::Extract { blocks, cols, ids: self.ids.clone(), group: self.group, title: self.title.clone() }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, eng: &Engine) -> Option<DxAction> {
+        let mut act = None;
+        let mut open = true;
+        let mut changed = false;
+        egui::Window::new("Estrazione dati").open(&mut open).collapsible(false).resizable(false).default_pos(egui::pos2(240.0, 100.0)).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Origine dei dati:");
+                ui.label(egui::RichText::new(if self.ids.is_empty() { "tutto il disegno".to_string() } else { format!("{} oggetti selezionati", self.ids.len()) }).strong());
+                if ui.button("Seleziona oggetti ⊕").clicked() {
+                    act = Some(DxAction::PickObjects);
+                }
+                if !self.ids.is_empty() && ui.button("Tutto il disegno").clicked() {
+                    self.ids.clear();
+                    self.refresh(eng);
+                }
+            });
+            ui.separator();
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.strong("Blocchi");
+                    egui::ScrollArea::vertical().id_salt("dx_blocks").max_height(220.0).min_scrolled_height(220.0).show(ui, |ui| {
+                        ui.set_min_width(200.0);
+                        if self.blocks.is_empty() {
+                            ui.label(egui::RichText::new("Nessun blocco inserito.").weak());
+                        }
+                        for b in &mut self.blocks {
+                            if ui.checkbox(&mut b.3, format!("{}  ({})", b.0, b.1)).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.strong("Proprietà (colonne)");
+                    for p in &mut self.props {
+                        ui.checkbox(&mut p.2, p.1);
+                    }
+                    ui.add_space(4.0);
+                    ui.strong("Attributi");
+                    if self.atts.is_empty() {
+                        ui.label(egui::RichText::new("I blocchi scelti non hanno attributi.").weak());
+                    }
+                    for a in &mut self.atts {
+                        ui.checkbox(&mut a.1, &a.0);
+                    }
+                });
+            });
+            ui.separator();
+            ui.checkbox(&mut self.group, "Unisci le righe uguali (colonna Conteggio)");
+            ui.horizontal(|ui| {
+                ui.label("Titolo:");
+                ui.add(egui::TextEdit::singleline(&mut self.title).desired_width(260.0));
+            });
+            ui.horizontal(|ui| {
+                ui.label("Uscita:");
+                ui.checkbox(&mut self.table, "Tabella nel disegno (collegata)");
+                ui.checkbox(&mut self.csv, "File CSV");
+            });
+            // anteprima delle prime righe
+            let x = self.extract();
+            let rows = gbcad_core::dataext::rows(&eng.st.doc, &x);
+            ui.label(format!("Anteprima: {} righe", rows.len()));
+            egui::ScrollArea::both().id_salt("dx_prev").max_height(140.0).show(ui, |ui| {
+                egui::Grid::new("dx_grid").striped(true).spacing([12.0, 2.0]).show(ui, |ui| {
+                    for c in &x.cols {
+                        ui.strong(gbcad_core::dataext::Extract::col_title(c));
+                    }
+                    ui.end_row();
+                    for r in rows.iter().take(30) {
+                        for v in r {
+                            ui.label(v);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Annulla").clicked() {
+                    act = Some(DxAction::Cancel);
+                }
+                let ok = !rows.is_empty() && !x.cols.is_empty() && (self.table || self.csv);
+                if ui.add_enabled(ok, egui::Button::new("  OK  ")).clicked() {
+                    act = Some(DxAction::Ok(x.clone(), self.table, self.csv));
+                }
+            });
+        });
+        if changed {
+            self.refresh_atts();
+        }
+        if !open {
+            act = Some(DxAction::Cancel);
+        }
+        act
+    }
+}
