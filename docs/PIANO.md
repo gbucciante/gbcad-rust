@@ -101,7 +101,7 @@ dalla finestra, zoom e pan dentro la finestra, scala standard 1:N dalla tavolozz
   (reticolo, bordo, quota, pendenza, sezione 3D, drappeggio), quote (livella, da testi, annota, frecce, pendenze),
   griglia e disegno da coordinate, progressive, blocchi/testi a progressiva, scarpate, chevron, attraversamenti,
   piste ciclabili, traiettoria di 30 veicoli (trattrice), esportazioni CSV.
-- File e stampa: tabelle stili di stampa CTB/STB (dati zlib) e PCP, DIMEX/DIMIM (`.dim`), INSERISCIPDF con Poppler, DWG con LibreDWG allegato.
+- File e stampa: tabelle stili di stampa CTB/STB (dati zlib) e PCP, DIMEX/DIMIM (`.dim`), INSERISCIPDF e PDFIMPORT con hayro (Rust puro), DWG con LibreDWG allegato.
 - Interfaccia: alias personali (`gbcad.pgp`), barra di accesso rapido personalizzabile, schermo pulito (Ctrl+0),
   input dinamico (F12), ZI/ZO/ZP/ZS, C2/C3, XOR, UCSG, MODELLO, LAYOUT, UNITA, LWDISPLAY, SCALAVP, SCALADIS.
 
@@ -127,7 +127,7 @@ parametrico in casa, truck come nucleo intercambiabile, Fornjot chiuso, SolidCra
 | **booleane 2D** (`geo`, che usa `i_overlay`) | **integrato**: UNIONE/SOTTRAI/INTERSEZIONE fra regioni | fatto |
 | **ezpz** (risolutore di vincoli di Zoo) | non usato: per i vincoli geometrici è bastato un risolutore iterativo nostro; resta il candidato per i vincoli dimensionali | dopo |
 | **spade** | **integrato**: triangolazione delle superfici TIN | fatto |
-| **pdfium-render / krilla / printpdf** | la stampa PDF è scritta in casa (crate `gbcad-plot`, nessuna dipendenza); il PDF sottoposto usa Poppler come processo esterno | fatto |
+| **pdfium-render / krilla / printpdf** | la stampa PDF è scritta in casa (crate `gbcad-plot`, nessuna dipendenza); il PDF sottoposto e PDFIMPORT usano `hayro` (Rust puro) | fatto |
 | **manifold, truck, stl_io, threemf, gltf** | servono solo se si apre la fase 3D: nucleo dietro un'interfaccia nostra, come raccomandato | fase 5 |
 | **SolidCraft** | è 3D parametrico, non un clone di AutoCAD: non è una base, ma il suo codice MIT/Apache per vista e camera wgpu si può studiare | fase 5 |
 | **Fornjot** | archiviato: non usarlo | — |

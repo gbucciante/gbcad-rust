@@ -344,6 +344,9 @@ fn read_tables(p: &Pairs, s: usize, e: usize, doc: &mut Document) {
                 l.linetype = r.s(6).unwrap_or("CONTINUOUS").to_string();
                 l.lineweight = r.i(370).map(LineWeight::from_code).unwrap_or(LineWeight::Default);
                 l.plot = r.i(290).map(|v| v != 0).unwrap_or(true);
+                if let Some(ps) = gbcad_strings(&r, "PSTYLE").and_then(|v| v.into_iter().next()).filter(|s| !s.trim().is_empty()) {
+                    l.plot_style = ps;
+                }
                 if doc.layer(name).is_none() {
                     doc.layers.push(l);
                 }

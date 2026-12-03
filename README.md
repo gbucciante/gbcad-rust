@@ -54,12 +54,10 @@ Su Windows si compila con la toolchain GNU di Rust (`x86_64-pc-windows-gnu`) e M
 
 | funzione | programmi | dove li cerca |
 |---|---|---|
-| **INSERISCIPDF** (PDF sottoposto) | `pdfinfo`, `pdftoppm` di Poppler | `GBCAD_POPPLER`, poi `poppler/bin` (o `poppler/Library/bin`) accanto a `gbcad`, poi il PATH |
 | DWG nelle versioni dopo la 2000 | ODA File Converter | `GBCAD_ODA`, poi i percorsi d'installazione abituali |
 
-- Poppler: su Linux è il pacchetto `poppler-utils`, su macOS `brew install poppler`; su Windows si
-  scompatta lo zip delle release di *poppler-windows* in una cartella `poppler` accanto a `gbcad.exe`
-  (dentro ci sarà `Library\bin\pdftoppm.exe`).
+- I PDF (INSERISCIPDF, PDFIMPORT) si leggono dentro GB-CAD con la libreria `hayro` (Rust puro):
+  Poppler non serve più.
 
 ## Impostazioni dell'utente
 
@@ -212,7 +210,10 @@ Dalla versione web di GB-CAD sono arrivate anche:
 - grip a metà dei segmenti delle polilinee e menu del tasto destro sul grip: aggiungi o rimuovi
   vertice, converti in arco o in linea;
 - grip sui quattro angoli delle immagini, che le ridimensionano a proporzioni bloccate;
-- snap ad oggetto sulle linee dei PDF sottoposti (servono `pdftocairo` di Poppler);
+- snap ad oggetto sulle linee dei PDF sottoposti, e PDFIMPORT che le trasforma in oggetti;
+- finestra Stampa come quella di AutoCAD (area Estensioni/Visualizza/Finestra, offset, scala,
+  orientamento, capovolta, anteprima) ed editor delle tabelle stili di stampa CTB e STB; gli stili
+  denominati si assegnano ai layer (colonna «Stile di stampa», o -LAYER → Stile di stampa);
 - finestre di layout sagomate: MVIEW → Oggetto o Poligonale, e VPCLIP (RITAGLIAFINESTRA); si
   stampano ritagliate e si salvano nel DXF;
 - FINMUL con tutte le disposizioni (1, 2, 3 con una grande, 4, griglia), distanza fra le finestre
@@ -231,4 +232,4 @@ Rust esistenti sono in [docs/PIANO.md](docs/PIANO.md).
 GB-CAD è software libero, distribuito con la **GNU General Public License versione 3 o successiva**
 (file [LICENSE](LICENSE)). La licenza è GPL perché il programma collega LibreDWG, che è GPL-3.
 Chi distribuisce `gbcad` deve renderne disponibili i sorgenti alle stesse condizioni.
-ODA File Converter e Poppler restano programmi separati, ognuno con la sua licenza.
+ODA File Converter resta un programma separato, con la sua licenza.

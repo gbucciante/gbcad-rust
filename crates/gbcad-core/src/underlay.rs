@@ -1,5 +1,5 @@
 //! Snap ai sottoposti PDF (come PDFOSNAP di AutoCAD): le linee vettoriali della pagina, lette
-//! dall'SVG che Poppler (`pdftocairo -svg`) ricava dal PDF, restano in memoria accanto all'immagine
+//! dal PDF (`gbcad_plot::pdfin`, salvate anche in un SVG accanto), restano in memoria accanto all'immagine
 //! della pagina, e lo snap ad oggetto le usa come se fossero linee del disegno.
 
 use crate::entity::Geom;
@@ -344,3 +344,16 @@ mod tests {
         assert!(world_lines(&g, &BBox::from_pts(p2(0.0, 50.0), p2(1.0, 51.0))).is_empty());
     }
 }
+
+/// Un tracciato vettoriale della pagina, in mm con l'origine in basso a sinistra.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VPath {
+    /// le parti del tracciato (ogni «moveto» ne comincia una), curve già spezzate
+    pub parts: Vec<(Vec<P2>, bool)>,
+    pub stroke: bool,
+    pub fill: bool,
+    pub rgb: [u8; 3],
+    /// spessore della linea in mm (0 = il più sottile)
+    pub width: f64,
+}
+
