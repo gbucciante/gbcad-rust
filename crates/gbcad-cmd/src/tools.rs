@@ -765,11 +765,12 @@ pub fn overkill(doc: &mut Document, ids: &[EntityId], tol: f64, merge: bool) -> 
     }
     if merge {
         // linee collineari che si toccano o si sovrappongono
+        let set: std::collections::HashSet<EntityId> = ids.iter().copied().collect();
         loop {
             let lines: Vec<(EntityId, P2, P2, String)> = doc
                 .ents()
                 .iter()
-                .filter(|e| ids.is_empty() || ids.contains(&e.id))
+                .filter(|e| ids.is_empty() || set.contains(&e.id))
                 .filter_map(|e| match e.geom {
                     Geom::Line { a, b } => Some((e.id, a, b, e.props.layer.clone())),
                     _ => None,

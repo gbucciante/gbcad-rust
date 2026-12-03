@@ -61,9 +61,11 @@ pub struct App {
     /// tutta l'area di disegno (con le finestre affiancate `canvas` è solo quella corrente)
     canvas_full: Rect,
     /// GBCAD_BENCH=N: misura N fotogrammi di zoom e pan automatici, scrive i tempi ed esce
-    bench: Option<(usize, Vec<f64>, Instant)>,
+    bench: Option<(usize, Vec<f64>, Instant, Vec<f64>)>,
     /// Disegno in cache dello spazio modello (linee nella scheda grafica, riquadri per lo scarto).
     dcache: crate::display::Cache,
+    /// evidenziazione delle selezioni grandi nella scheda grafica
+    scache: crate::display::SelCache,
     /// Ultima vista disegnata e quando è cambiata: a vista ferma la cache si ritessella allo zoom giusto.
     last_view: (View, Instant),
     fit_pending: bool,
@@ -208,8 +210,9 @@ impl App {
             canvas: Rect::NOTHING,
             canvas_full: Rect::NOTHING,
             dcache: crate::display::Cache::new(),
+            scache: crate::display::SelCache::new(),
             last_view: (View::default(), Instant::now()),
-            bench: std::env::var("GBCAD_BENCH").ok().and_then(|v| v.parse().ok()).map(|n| (n, vec![], Instant::now())),
+            bench: std::env::var("GBCAD_BENCH").ok().and_then(|v| v.parse().ok()).map(|n| (n, vec![], Instant::now(), vec![])),
             fit_pending: false,
             confirm: None,
             allow_close: false,
@@ -3298,20 +3301,36 @@ impl App {
     /// vista si sposta e si ingrandisce un poco, come con la rotella e il pan; alla fine scrive la
     /// durata media e mediana di un fotogramma ed esce.
     fn bench_step(&mut self, ctx: &egui::Context) {
-        let Some((n, times, last)) = &mut self.bench else { return };
+        let Some((n, times, last, cpu)) = &mut self.bench else { return };
         let now = Instant::now();
         times.push(now.duration_since(*last).as_secs_f64() * 1000.0);
         *last = now;
         let i = times.len();
+        if i == 1 {
+            if let Some(t0) = crate::AVVIO.get() {
+                eprintln!("GBCAD_BENCH primo fotogramma dopo {:.0} ms dall'avvio", t0.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
         if i > 20 + *n {
             let mut t: Vec<f64> = times[21..].to_vec();
             let avg = t.iter().sum::<f64>() / t.len() as f64;
             t.sort_by(|a, b| a.total_cmp(b));
             let med = t[t.len() / 2];
-            eprintln!("GBCAD_BENCH {} oggetti: {} fotogrammi, media {avg:.1} ms, mediana {med:.1} ms, {:.1} fps (cache: {} costruzioni, ultima {:.0} ms)", self.eng.st.doc.model.len(), t.len(), 1000.0 / avg, self.dcache.builds, self.dcache.build_ms);
+            // tempo del programma (senza il disegno della scheda grafica e di egui)
+            let c: Vec<f64> = cpu.iter().skip(20).copied().collect();
+            let cavg = c.iter().sum::<f64>() / c.len().max(1) as f64;
+            eprintln!("GBCAD_BENCH {} oggetti: {} fotogrammi, media {avg:.1} ms, mediana {med:.1} ms, {:.1} fps, GB-CAD {cavg:.1} ms per fotogramma (cache: {} costruzioni, ultima {:.0} ms)", self.eng.st.doc.model.len(), t.len(), 1000.0 / avg, self.dcache.builds, self.dcache.build_ms);
             std::process::exit(0);
         }
         if i == 20 {
+            // GBCAD_BENCH_SEL=1: tutto selezionato (=2: e un comando SPOSTA aperto, oggetti tratteggiati)
+            if let Some(k) = std::env::var("GBCAD_BENCH_SEL").ok().and_then(|z| z.parse::<u32>().ok()).filter(|k| *k > 0) {
+                let ids: Vec<EntityId> = self.eng.st.doc.ents().iter().map(|e| e.id).collect();
+                if k == 2 {
+                    self.eng.submit("SPOSTA");
+                }
+                self.eng.add_to_selection(&ids);
+            }
             // GBCAD_BENCH_ZOOM=k: si parte da uno zoom k volte più vicino della vista estesa
             if let Some(z) = std::env::var("GBCAD_BENCH_ZOOM").ok().and_then(|z| z.parse::<f64>().ok()) {
                 let mut v = self.view();
@@ -3624,29 +3643,35 @@ impl App {
             let want = self.eng.want();
             let aperture = 9.0 / px;
             let picktol = (self.prefs.pickbox as f64 / 2.0) / px;
+            // gli oggetti vicini al cursore, una volta sola per snap e scelta
+            let in_model = self.space() == Space::Model;
+            let cand = near_in(&self.dcache, &self.eng.st.doc, self.eng.st.modes.lwt, in_model, raw, aperture.max(picktol));
             let (eff, hit) = if self.grip.is_some() {
                 // con un grip attivo lo snap ad oggetto vale come in un comando
-                if let Some(h) = gbcad_core::snap::find_snap(doc, &self.near(raw, aperture), raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
+                if let Some(h) = gbcad_core::snap::find_snap(doc, &cand, raw, aperture, &self.eng.st.modes.snap_modes, None).filter(|_| self.eng.st.modes.osnap) {
                     (h.p, Some(h))
                 } else {
                     (self.eng.constrained(raw), None)
                 }
             } else {
-                self.eng.effective_point_among(raw, aperture, &self.near(raw, aperture))
+                self.eng.effective_point_among(raw, aperture, &cand)
             };
             self.snap_hit = hit;
             if inside {
                 self.cursor_world = eff;
                 self.eng.st.cursor = eff;
             }
-            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &self.near(raw, picktol), raw, picktol) } else { None };
+            let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &cand, raw, picktol) } else { None };
+            drop(cand);
 
             // selezione evidenziata e grip
             let accent = Color32::from_rgb(90, 160, 255);
             // senza comando: blu pieno con i grip; durante un comando (COPIA, SPOSTA…): tratteggiati come in AutoCAD
             let in_cmd = !self.eng.is_idle();
             let sel_bg = if paper { Color32::WHITE } else if doc.bedit.is_some() { Color32::from_rgb(36, 43, 38) } else { Color32::from_rgb(33, 40, 48) };
-            for id in &self.eng.st.sel {
+            // selezioni grandi: dalla scheda grafica, tessellate una volta sola
+            let sel_gpu = !paper && vp_now.is_none() && self.eng.st.sel.len() >= crate::display::sel_gpu_min() && self.scache.paint(&painter, doc, &self.eng.st.sel, &m, rect, view.c, accent, in_cmd);
+            for id in self.eng.st.sel.iter().filter(|_| !sel_gpu) {
                 if let Some(e) = doc.get(*id) {
                     if in_cmd {
                         render::draw_entity_dashed(&painter, doc, e, &m, accent, 2.0, sel_bg);
@@ -4280,15 +4305,8 @@ fn gbcad_dxf_default_viewport(doc: &mut Document) {
     doc.layouts[0].entities.push(e);
 }
 
-impl eframe::App for App {
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        // posizione delle finestre sugli altri monitor
-        self.scr.save();
-        // uscita normale: la copia di sicurezza non serve più
-        self.autosave.clear();
-    }
-
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    fn update_app(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.bench_step(ctx);
         if ctx.input(|i| i.viewport().close_requested()) && self.eng.st.modified && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -4572,6 +4590,23 @@ impl eframe::App for App {
         if t != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
             self.last_title = t;
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // posizione delle finestre sugli altri monitor
+        self.scr.save();
+        // uscita normale: la copia di sicurezza non serve più
+        self.autosave.clear();
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let t0 = Instant::now();
+        self.update_app(ctx, frame);
+        if let Some(b) = &mut self.bench {
+            b.3.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
     }
 }

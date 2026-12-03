@@ -20,7 +20,11 @@ mod toolbars;
 mod vbaui;
 mod view3d;
 
+/// Istante di avvio del programma (per misurare quanto ci mette ad aprirsi, GBCAD_BENCH).
+pub static AVVIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn main() -> eframe::Result<()> {
+    AVVIO.get_or_init(std::time::Instant::now);
     let args: Vec<String> = std::env::args().collect();
     // conversione DWG in un processo figlio (vedi dwg.rs)
     if let Some(code) = dwg::child_main(&args) {
