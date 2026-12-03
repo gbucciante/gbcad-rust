@@ -307,7 +307,7 @@ impl State {
     }
     /// Da chiamare prima di ogni modifica al documento (per ANNULLA).
     pub fn checkpoint(&mut self, label: &str) {
-        self.history.push(label, &self.doc);
+        self.history.push(label, &mut self.doc);
         // dopo un punto di ripristino il documento cambia: il disegno in cache va rifatto
         self.doc.touch();
         self.modified = true;
@@ -776,14 +776,21 @@ impl Engine {
             }
             ids.extend(extra);
         }
+        // con selezioni grandi (Ctrl+A su un disegno grande) si controllano i doppioni con un insieme
+        let mut have: std::collections::HashSet<EntityId> = self.st.sel.iter().copied().collect();
         for id in &ids {
-            if !self.st.sel.contains(id) {
+            if have.insert(*id) {
                 self.st.sel.push(*id);
             }
         }
     }
     pub fn remove_from_selection(&mut self, ids: &[EntityId]) {
-        self.st.sel.retain(|i| !ids.contains(i));
+        if ids.len() > 16 {
+            let set: std::collections::HashSet<EntityId> = ids.iter().copied().collect();
+            self.st.sel.retain(|i| !set.contains(i));
+        } else {
+            self.st.sel.retain(|i| !ids.contains(i));
+        }
     }
 
     /// Anteprima del comando attivo.

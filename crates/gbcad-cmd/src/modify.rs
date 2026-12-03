@@ -286,7 +286,9 @@ impl Command for Xform {
         let mut out: Vec<Geom> = Vec::new();
         let p = self.mirror_b.unwrap_or(c);
         if let Some(mtx) = self.matrix(p) {
-            for id in &self.ids {
+            // con selezioni enormi l'anteprima mostra solo una parte degli oggetti, così il
+            // trascinamento resta fluido (come fa AutoCAD); il comando li sposta poi tutti
+            for id in self.ids.iter().take(PREVIEW_MAX) {
                 if let Some(e) = st.doc.get(*id) {
                     out.push(e.geom.transformed(&mtx));
                 }
@@ -296,6 +298,9 @@ impl Command for Xform {
         out
     }
 }
+
+/// Oggetti al massimo nell'anteprima di SPOSTA, COPIA, RUOTA, SCALA, SPECCHIO.
+const PREVIEW_MAX: usize = 3000;
 
 /* ---------------- OFFSET ---------------- */
 
@@ -1325,7 +1330,8 @@ struct OrderCmd {
 fn reorder(st: &mut State, ids: &[EntityId], f: impl FnOnce(Vec<Entity>, Vec<Entity>) -> Vec<Entity>) {
     st.checkpoint("Ordine");
     let all = std::mem::take(st.doc.ents_mut());
-    let (moved, rest): (Vec<Entity>, Vec<Entity>) = all.into_iter().partition(|e| ids.contains(&e.id));
+    let set: std::collections::HashSet<EntityId> = ids.iter().copied().collect();
+    let (moved, rest): (Vec<Entity>, Vec<Entity>) = all.into_iter().partition(|e| set.contains(&e.id));
     *st.doc.ents_mut() = f(moved, rest);
 }
 

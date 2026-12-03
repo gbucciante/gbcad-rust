@@ -240,6 +240,86 @@ pub struct Document {
     /// altezza della finestra attorno al suo centro (così segue spostamenti e ridimensionamenti).
     pub vp_clip: BTreeMap<EntityId, Vec<P2>>,
     next_id: EntityId,
+    /// Indice dei livelli per nome (si rifà da solo quando i livelli cambiano).
+    layer_ix: NameIndex,
+}
+
+/// Indice nome → posizione, senza distinguere maiuscole e minuscole. Ogni risposta si verifica
+/// sul vettore vero, quindi un indice vecchio non dà mai un livello sbagliato: al più si cerca
+/// per scorrimento e si rifà l'indice. Non conta nei confronti e non si copia con il documento.
+#[derive(Default)]
+struct NameIndex(std::cell::RefCell<std::collections::HashMap<u64, u32>>);
+
+impl Clone for NameIndex {
+    fn clone(&self) -> Self {
+        NameIndex(std::cell::RefCell::new(self.0.borrow().clone()))
+    }
+}
+impl PartialEq for NameIndex {
+    fn eq(&self, _: &NameIndex) -> bool {
+        true
+    }
+}
+impl std::fmt::Debug for NameIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NameIndex")
+    }
+}
+
+/// Impronta di un nome senza maiuscole/minuscole (FNV-1a).
+fn name_hash(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.bytes() {
+        h ^= b.to_ascii_lowercase() as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+impl NameIndex {
+    /// Posizione di `name` in `names`.
+    fn find<'a>(&self, names: impl ExactSizeIterator<Item = &'a str> + Clone, name: &str) -> Option<usize> {
+        let h = name_hash(name);
+        if let Some(&i) = self.0.borrow().get(&h) {
+            if names.clone().nth(i as usize).is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+                return Some(i as usize);
+            }
+        }
+        let found = names.clone().position(|n| n.eq_ignore_ascii_case(name));
+        if found.is_some() {
+            // indice vecchio (livello aggiunto, rinominato o tolto): si rifà
+            let mut m = self.0.borrow_mut();
+            m.clear();
+            for (i, n) in names.enumerate() {
+                m.entry(name_hash(n)).or_insert(i as u32);
+            }
+        }
+        found
+    }
+}
+
+/// Aggiunge al riquadro gli estremi di un arco e i suoi punti a 0°, 90°, 180°, 270°.
+fn arc_bbox(bb: &mut BBox, a: &ArcGeom) {
+    bb.add(a.start());
+    bb.add(a.end());
+    for k in 0..4 {
+        let t = k as f64 * std::f64::consts::FRAC_PI_2;
+        if a.contains_angle(t) {
+            bb.add(a.point_at(t));
+        }
+    }
+}
+
+/// Posizione dell'oggetto `id` in `v`. Gli id crescono nell'ordine in cui gli oggetti si
+/// aggiungono, quindi di solito basta una ricerca binaria; se l'ordine è stato cambiato
+/// (ORDINEVIS, blocchi dinamici…) si scorre tutto, come prima.
+pub fn find_id(v: &[Entity], id: EntityId) -> Option<usize> {
+    if let Ok(i) = v.binary_search_by_key(&id, |e| e.id) {
+        if v[i].id == id {
+            return Some(i);
+        }
+    }
+    v.iter().position(|e| e.id == id)
 }
 
 /// Numero di revisione unico in tutto il programma; non conta nei confronti fra documenti.
@@ -298,6 +378,7 @@ impl Document {
             hatch_assoc: Default::default(),
             vp_clip: Default::default(),
             next_id: 1,
+            layer_ix: NameIndex::default(),
         }
     }
 
@@ -309,10 +390,12 @@ impl Document {
 
     /* ----- livelli ----- */
     pub fn layer(&self, name: &str) -> Option<&Layer> {
-        self.layers.iter().find(|l| l.name.eq_ignore_ascii_case(name))
+        let i = self.layer_ix.find(self.layers.iter().map(|l| l.name.as_str()), name)?;
+        self.layers.get(i)
     }
     pub fn layer_mut(&mut self, name: &str) -> Option<&mut Layer> {
-        self.layers.iter_mut().find(|l| l.name.eq_ignore_ascii_case(name))
+        let i = self.layer_ix.find(self.layers.iter().map(|l| l.name.as_str()), name)?;
+        self.layers.get_mut(i)
     }
     pub fn ensure_layer(&mut self, name: &str) -> &mut Layer {
         if self.layer(name).is_none() {
@@ -414,14 +497,25 @@ impl Document {
         id
     }
     pub fn get(&self, id: EntityId) -> Option<&Entity> {
-        self.ents().iter().find(|e| e.id == id)
+        let v = self.ents();
+        v.get(find_id(v, id)?)
     }
     pub fn get_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
-        self.ents_mut().iter_mut().find(|e| e.id == id)
+        let i = find_id(self.ents(), id)?;
+        self.ents_mut().get_mut(i)
+    }
+    /// Posizione dell'oggetto `id` nello spazio corrente.
+    pub fn index_of(&self, id: EntityId) -> Option<usize> {
+        find_id(self.ents(), id)
     }
     pub fn remove(&mut self, ids: &[EntityId]) -> usize {
         let before = self.ents().len();
-        self.ents_mut().retain(|e| !ids.contains(&e.id));
+        if ids.len() > 16 {
+            let set: std::collections::HashSet<EntityId> = ids.iter().copied().collect();
+            self.ents_mut().retain(|e| !set.contains(&e.id));
+        } else {
+            self.ents_mut().retain(|e| !ids.contains(&e.id));
+        }
         before - self.ents().len()
     }
     /// Riassegna gli id dopo una lettura da file.
@@ -744,6 +838,21 @@ impl Document {
                     bb.add(*c - p2(*r, *r));
                     bb.add(*c + p2(*r, *r));
                 }
+                // segmenti, archi e polilinee: riquadro esatto senza tessellare
+                Geom::Line { a, b } => {
+                    bb.add(*a);
+                    bb.add(*b);
+                }
+                Geom::Arc { c, r, a0, a1 } => arc_bbox(&mut bb, &ArcGeom { c: *c, r: *r, a0: *a0, a1: *a1 }),
+                Geom::Polyline { verts, closed, .. } if verts.len() > 1 => {
+                    for (a, b, bu) in Geom::poly_segments(verts, *closed) {
+                        bb.add(a);
+                        bb.add(b);
+                        if let Some((arc, _)) = bulge_arc(a, b, bu) {
+                            arc_bbox(&mut bb, &arc);
+                        }
+                    }
+                }
                 g => {
                     for pl in tess::tessellate(g, 0.0) {
                         for p in pl {
@@ -799,46 +908,344 @@ impl Document {
     }
 }
 
-/// Annulla/ripristina per istantanee del documento (semplice e sicuro; la versione a differenze è nella fase 2).
+/// Annulla/ripristina per istantanee del documento. Solo l'ultima istantanea di ogni pila è
+/// intera: le altre tengono le differenze rispetto a quella sopra (gli oggetti cambiati, l'ordine
+/// se è cambiato, blocchi e layout solo se diversi). Su un disegno grande 200 passi di ANNULLA
+/// non tengono più 200 copie del disegno in memoria.
 #[derive(Default, Clone)]
 pub struct History {
-    undo: Vec<(String, Document)>,
-    redo: Vec<(String, Document)>,
+    undo: Pila,
+    redo: Pila,
     pub limit: usize,
+}
+
+/// Una pila di istantanee: la cima è sempre intera.
+#[derive(Default, Clone)]
+struct Pila(Vec<(String, Snap)>);
+
+#[derive(Clone)]
+enum Snap {
+    Full(Box<Document>),
+    Delta(Box<Delta>),
+}
+
+/// Un documento come differenza rispetto al documento "sopra" nella pila.
+#[derive(Clone)]
+struct Delta {
+    /// il documento senza le entità del modello (e senza blocchi e layout se uguali a quelli sopra)
+    rest: Document,
+    blocks_same: bool,
+    layouts_same: bool,
+    order: Order,
+    /// oggetti del modello diversi da quelli del documento sopra, per posizione
+    changed: Vec<(u32, Entity)>,
+}
+
+#[derive(Clone)]
+enum Order {
+    /// i primi `n` oggetti di quello sopra (sopra se ne sono aggiunti in fondo, o nessuno)
+    Prefix(usize),
+    /// per ogni oggetto, la sua posizione nel documento sopra (`u32::MAX`: è fra i cambiati)
+    Pos(Vec<u32>),
+}
+
+/// Oggetto vuoto che tiene il posto di uno spostato altrove (non alloca memoria).
+fn hole() -> Entity {
+    Entity { id: 0, props: Props { layer: String::new(), color: crate::color::Color::ByLayer, linetype: None, lineweight: LineWeight::ByLayer, ltscale: 1.0, annotative: false, elev: 0.0, zs: Vec::new() }, geom: Geom::Point { p: P2::ZERO, z: 0.0 } }
+}
+
+/// Dal documento intero `old` (la cima della pila) e dal documento attuale `doc`: le differenze
+/// per ricostruire `old` e la nuova cima, copia di `doc`. Gli oggetti uguali passano da `old`
+/// alla nuova cima senza copiarli né liberarli: su un disegno grande è questo che costa.
+fn advance(mut old: Document, doc: &mut Document) -> (Delta, Document) {
+    let dm = std::mem::take(&mut doc.model);
+    let db = std::mem::take(&mut doc.blocks);
+    let dl = std::mem::take(&mut doc.layouts);
+    let mut nf = doc.clone();
+    let blocks_same = old.blocks == db;
+    nf.blocks = if blocks_same { std::mem::take(&mut old.blocks) } else { db.clone() };
+    let layouts_same = old.layouts == dl;
+    nf.layouts = if layouts_same { std::mem::take(&mut old.layouts) } else { dl.clone() };
+    let mut om = std::mem::take(&mut old.model);
+    let mut changed = Vec::new();
+    let prefix = om.len() <= dm.len() && om.iter().zip(dm.iter()).all(|(a, b)| a.id == b.id);
+    let order = if prefix {
+        for (i, (a, b)) in om.iter_mut().zip(dm.iter()).enumerate() {
+            if a != b {
+                changed.push((i as u32, std::mem::replace(a, b.clone())));
+            }
+        }
+        let n = om.len();
+        om.extend_from_slice(&dm[n..]);
+        nf.model = om;
+        Order::Prefix(n)
+    } else {
+        let mut map = std::collections::HashMap::with_capacity(om.len());
+        for (j, e) in om.iter().enumerate() {
+            map.entry(e.id).or_insert(j);
+        }
+        let mut pos = vec![u32::MAX; om.len()];
+        let mut nm = Vec::with_capacity(dm.len());
+        for (k, e) in dm.iter().enumerate() {
+            match map.get(&e.id) {
+                Some(&j) if pos[j] == u32::MAX && om[j] == *e => {
+                    pos[j] = k as u32;
+                    nm.push(std::mem::replace(&mut om[j], hole()));
+                }
+                _ => nm.push(e.clone()),
+            }
+        }
+        for (j, p) in pos.iter().enumerate() {
+            if *p == u32::MAX {
+                changed.push((j as u32, std::mem::replace(&mut om[j], hole())));
+            }
+        }
+        nf.model = nm;
+        Order::Pos(pos)
+    };
+    doc.model = dm;
+    doc.blocks = db;
+    doc.layouts = dl;
+    (Delta { rest: old, blocks_same, layouts_same, order, changed }, nf)
+}
+
+impl Delta {
+    fn rebuild(self, new: &Document) -> Document {
+        let Delta { mut rest, blocks_same, layouts_same, order, changed } = self;
+        if blocks_same {
+            rest.blocks = new.blocks.clone();
+        }
+        if layouts_same {
+            rest.layouts = new.layouts.clone();
+        }
+        let nm = &new.model;
+        let mut model: Vec<Entity> = match order {
+            Order::Prefix(n) => nm[..n.min(nm.len())].to_vec(),
+            Order::Pos(pos) => pos.iter().map(|&p| if p == u32::MAX { hole() } else { nm[p as usize].clone() }).collect(),
+        };
+        for (i, e) in changed {
+            model[i as usize] = e;
+        }
+        rest.model = model;
+        rest
+    }
+}
+
+impl Pila {
+    /// Mette in cima una copia di `doc`.
+    fn push(&mut self, label: String, doc: &mut Document) {
+        let full = match self.0.last_mut() {
+            Some((_, top @ Snap::Full(_))) => {
+                let Snap::Full(prev) = std::mem::replace(top, Snap::Full(Box::default())) else { unreachable!() };
+                let (delta, full) = advance(*prev, doc);
+                *top = Snap::Delta(Box::new(delta));
+                full
+            }
+            _ => doc.clone(),
+        };
+        self.0.push((label, Snap::Full(Box::new(full))));
+    }
+    /// Mette in cima `doc` stesso (già una copia).
+    fn push_owned(&mut self, label: String, mut doc: Document) {
+        self.push(label, &mut doc);
+    }
+    fn pop(&mut self) -> Option<(String, Document)> {
+        let (label, top) = self.0.pop()?;
+        let Snap::Full(doc) = top else { unreachable!("la cima della pila è sempre intera") };
+        if let Some((_, below)) = self.0.last_mut() {
+            if let Snap::Delta(_) = below {
+                let Snap::Delta(d) = std::mem::replace(below, Snap::Full(Box::default())) else { unreachable!() };
+                *below = Snap::Full(Box::new(d.rebuild(&doc)));
+            }
+        }
+        Some((label, *doc))
+    }
+    /// Toglie la voce più vecchia (in fondo: è una differenza, nessuno ne dipende).
+    fn drop_oldest(&mut self) {
+        if self.0.len() > 1 {
+            self.0.remove(0);
+        }
+    }
+    fn len(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl History {
     pub fn new() -> Self {
-        History { undo: Vec::new(), redo: Vec::new(), limit: 200 }
+        History { undo: Pila::default(), redo: Pila::default(), limit: 200 }
     }
     /// Da chiamare PRIMA di modificare il documento.
-    pub fn push(&mut self, label: &str, doc: &Document) {
-        self.undo.push((label.into(), doc.clone()));
+    pub fn push(&mut self, label: &str, doc: &mut Document) {
+        self.undo.push(label.into(), doc);
         if self.undo.len() > self.limit.max(1) {
-            self.undo.remove(0);
+            self.undo.drop_oldest();
         }
-        self.redo.clear();
+        self.redo = Pila::default();
     }
     pub fn undo(&mut self, doc: &mut Document) -> Option<String> {
         let (label, prev) = self.undo.pop()?;
         let cur = std::mem::replace(doc, prev);
-        self.redo.push((label.clone(), cur));
+        self.redo.push_owned(label.clone(), cur);
         Some(label)
     }
     pub fn redo(&mut self, doc: &mut Document) -> Option<String> {
         let (label, next) = self.redo.pop()?;
         let cur = std::mem::replace(doc, next);
-        self.undo.push((label.clone(), cur));
+        self.undo.push_owned(label.clone(), cur);
         Some(label)
     }
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.undo.len() > 0
     }
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.redo.len() > 0
     }
     pub fn clear(&mut self) {
-        self.undo.clear();
-        self.redo.clear();
+        self.undo = Pila::default();
+        self.redo = Pila::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Generatore pseudo-casuale semplice (le prove devono ripetersi uguali).
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    /// Una modifica a caso, come farebbe un comando.
+    fn modifica(d: &mut Document, r: &mut Rng) {
+        let n = d.model.len();
+        match r.below(8) {
+            0 | 1 => {
+                let x = r.below(1000) as f64;
+                d.add(Geom::Line { a: p2(x, 0.0), b: p2(x, 5.0) });
+            }
+            2 if n > 0 => {
+                let id = d.model[r.below(n)].id;
+                d.remove(&[id]);
+            }
+            3 if n > 0 => {
+                let id = d.model[r.below(n)].id;
+                d.get_mut(id).unwrap().geom = Geom::Circle { c: p2(r.below(50) as f64, 1.0), r: 2.0 };
+            }
+            4 if n > 1 => {
+                // ORDINEVIS: un oggetto in fondo
+                let e = d.ents_mut().remove(r.below(n));
+                d.ents_mut().insert(0, e);
+            }
+            5 => {
+                d.ensure_layer(&format!("L{}", r.below(5))).color = crate::color::Color::Aci(r.below(200) as u8 + 1);
+            }
+            6 => {
+                let mut b = Block { name: format!("B{}", r.below(3)), base: P2::ZERO, entities: vec![], xref: None, dynamic: None };
+                b.entities.push(Entity::new(Geom::Line { a: P2::ZERO, b: p2(1.0, r.below(9) as f64) }));
+                d.blocks.insert(b.name.clone(), b);
+            }
+            _ => {
+                let id = d.alloc_id();
+                d.layouts[0].entities.push(Entity { id, props: Props::default(), geom: Geom::Circle { c: P2::ZERO, r: 1.0 } });
+            }
+        }
+    }
+
+    #[test]
+    fn annulla_e_ripristina_a_differenze() {
+        let mut r = Rng(0x9e3779b97f4a7c15);
+        let mut d = Document::new();
+        for i in 0..50 {
+            d.add(Geom::Line { a: p2(i as f64, 0.0), b: p2(i as f64, 1.0) });
+        }
+        let mut h = History::new();
+        let mut storia = vec![d.clone()];
+        for _ in 0..120 {
+            h.push("x", &mut d);
+            modifica(&mut d, &mut r);
+            storia.push(d.clone());
+        }
+        // indietro fino all'inizio, ogni passo uguale a com'era
+        for k in (0..storia.len() - 1).rev() {
+            assert!(h.undo(&mut d).is_some());
+            assert!(d == storia[k], "annulla al passo {k}");
+            assert_eq!(d.model.iter().map(|e| e.id).collect::<Vec<_>>(), storia[k].model.iter().map(|e| e.id).collect::<Vec<_>>());
+        }
+        assert!(h.undo(&mut d).is_none());
+        // avanti a metà, poi una modifica nuova cancella i ripristini
+        for k in 1..60 {
+            assert!(h.redo(&mut d).is_some());
+            assert!(d == storia[k], "ripristina al passo {k}");
+        }
+        let prima = d.clone();
+        h.push("y", &mut d);
+        modifica(&mut d, &mut r);
+        assert!(h.redo(&mut d).is_none());
+        h.undo(&mut d);
+        assert!(d == prima);
+        for k in (0..59).rev() {
+            h.undo(&mut d);
+            assert!(d == storia[k], "di nuovo indietro al passo {k}");
+        }
+    }
+
+    #[test]
+    fn limite_dei_passi() {
+        let mut d = Document::new();
+        let mut h = History::new();
+        h.limit = 5;
+        for i in 0..20 {
+            h.push("x", &mut d);
+            d.add(Geom::Line { a: p2(i as f64, 0.0), b: p2(i as f64, 1.0) });
+        }
+        let mut n = 0;
+        while h.undo(&mut d).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, 5);
+        assert_eq!(d.model.len(), 15);
+    }
+
+    #[test]
+    fn ricerca_per_id_anche_fuori_ordine() {
+        let mut d = Document::new();
+        let ids: Vec<EntityId> = (0..100).map(|i| d.add(Geom::Line { a: p2(i as f64, 0.0), b: p2(1.0, 1.0) })).collect();
+        assert!(ids.iter().all(|i| d.get(*i).map(|e| e.id) == Some(*i)));
+        let e = d.ents_mut().remove(70);
+        d.ents_mut().insert(3, e);
+        d.ents_mut().reverse();
+        assert!(ids.iter().all(|i| d.get(*i).map(|e| e.id) == Some(*i)));
+        assert!(d.get(10_000).is_none());
+        assert_eq!(d.remove(&ids[..40]), 40);
+        assert!(ids[..40].iter().all(|i| d.get(*i).is_none()));
+    }
+
+    #[test]
+    fn livelli_per_nome_con_indice() {
+        let mut d = Document::new();
+        for i in 0..50 {
+            d.ensure_layer(&format!("Muri-{i}"));
+        }
+        assert_eq!(d.layer("MURI-7").unwrap().name, "Muri-7");
+        // rinominato: il nome vecchio non si trova più, il nuovo sì
+        d.layer_mut("muri-7").unwrap().name = "Pareti".into();
+        assert!(d.layer("Muri-7").is_none());
+        assert_eq!(d.layer("PARETI").unwrap().name, "Pareti");
+        // tolto un livello in mezzo: gli altri si trovano ancora
+        d.layers.retain(|l| l.name != "Muri-3");
+        assert!(d.layer("muri-3").is_none());
+        assert_eq!(d.layer("Muri-49").unwrap().name, "Muri-49");
+        let c = d.clone();
+        assert_eq!(c.layer("muri-20").unwrap().name, "Muri-20");
     }
 }
