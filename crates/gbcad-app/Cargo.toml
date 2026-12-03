@@ -23,3 +23,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 
 [build-dependencies]
 embed-resource = "3"
+
+# Salva con nome su Windows: la finestra di sistema dice anche quale «Tipo file» si è scelto
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Controls_Dialogs"] }

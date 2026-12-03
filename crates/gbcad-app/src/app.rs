@@ -30,7 +30,7 @@ pub const EXPRESS_MENU: &[(&str, &[(&str, &str)])] = &[
     ("Livelli", &[("Isola livello (LAYISO)", "layiso"), ("Annulla isolamento (LAYUNISO)", "layuniso"), ("Corrispondenza livello (LAYMCH)", "laymove"), ("Livello corrente dall'oggetto (LAYCUR)", "laycur"), ("Copia oggetti su nuovo livello (COPYTOLAYER)", "copytolayer"), ("Disattiva livello (LAYOFF)", "layoff"), ("Attiva tutti i livelli (LAYON)", "layon"), ("Congela livello (LAYFRZ)", "layfrz"), ("Scongela tutti i livelli (LAYTHW)", "laythw"), ("Blocca livello (LAYLCK)", "laylck"), ("Sblocca livello (LAYULK)", "layulk"), ("Esplora livelli (LAYWALK)", "laywalk"), ("Unisci livelli (LAYMRG)", "laymrg"), ("Elimina livello (LAYDEL)", "laydel")]),
     ("Modifica", &[("Stiramento multiplo (MSTRETCH)", "mstretch"), ("Sposta/Copia/Ruota/Scala (MOCORO)", "mocoro"), ("Taglia esteso (EXTRIM)", "extrim"), ("Offset avanzato (EXOFFSET)", "exoffset"), ("Ordine per colore (CDORDER)", "cdorder"), ("Converti in 2D (FLATTEN)", "flatten"), ("Modifica polilinee multiple (MPEDIT)", "mpedit"), ("Elimina oggetti duplicati (OVERKILL)", "overkill"), ("Cambia proprietà (EXCHPROP)", "exchprop")]),
     ("Disegna", &[("Linea di interruzione (BREAKLINE)", "breakline"), ("Super tratteggio (SUPERHATCH)", "superhatch")]),
-    ("Strumenti per file", &[("Ripristina disegno salvato (REVERT)", "revert"), ("Salva tutti i disegni (SAVEALL)", "saveall"), ("Chiudi tutti i disegni (CLOSEALL)", "closeall"), ("Esci rapido (QQUIT)", "qquit"), ("Reindirizza percorsi (REDIR)", "redir"), ("Modalità di reindirizzamento (REDIRMODE)", "redirmode"), ("Converti versione con ODA", "odaponte")]),
+    ("Strumenti per file", &[("Ripristina disegno salvato (REVERT)", "revert"), ("Salva tutti i disegni (SAVEALL)", "saveall"), ("Chiudi tutti i disegni (CLOSEALL)", "closeall"), ("Esci rapido (QQUIT)", "qquit"), ("Reindirizza percorsi (REDIR)", "redir"), ("Modalità di reindirizzamento (REDIRMODE)", "redirmode"), ("Converti versione DWG (CONVERTIVERSIONE)", "odaponte")]),
     ("Strumenti", &[("Ruota UCS (RTUCS)", "rtucs"), ("Vista in pianta (EXPLAN)", "explan"), ("Crea tipo di linea (MKLTYPE)", "mkltype"), ("Crea forma (MKSHAPE)", "mkshape"), ("Modifica alias (ALIASEDIT)", "aliasedit")]),
 ];
 
@@ -79,6 +79,8 @@ pub struct App {
     tab: crate::ribbon::Tab,
     save_r12: bool,
     save_dwg: crate::dwg::DwgVer,
+    /// La versione DWG scelta in Salva con nome per il file aperto: «Salva» la riusa (come AutoCAD).
+    file_dwg: Option<crate::dwg::DwgVer>,
     pub prefs: crate::prefs::Prefs,
     saved_modes: gbcad_cmd::Modes,
     options: Option<crate::options::OptionsUi>,
@@ -221,6 +223,7 @@ impl App {
             tab: crate::ribbon::Tab::Home,
             save_r12: false,
             save_dwg: crate::settings::load_dwg_version(),
+            file_dwg: None,
             prefs: Default::default(),
             saved_modes: Default::default(),
             options: None,
@@ -636,6 +639,7 @@ impl App {
                         self.eng.st.msg(format!("Non ancora gestiti (saltati): {}", s.join(", ")));
                     }
                     self.file = Some(path);
+                    self.file_dwg = None;
                     self.reload_xrefs();
                     self.images.clear();
                     self.views.clear();
@@ -704,14 +708,19 @@ impl App {
     }
 
     fn save_to(&mut self, path: PathBuf) {
+        let ver = self.file_dwg.unwrap_or(self.save_dwg);
+        self.save_to_ver(path, ver);
+    }
+
+    fn save_to_ver(&mut self, path: PathBuf, ver: crate::dwg::DwgVer) {
         let path = if path.extension().is_none() { path.with_extension("dxf") } else { path };
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let r12 = self.save_r12;
         let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
         // il DWG si scrive dal DXF 2000 anche se per il DXF è scelto R12
         let s = if ext == "dwg" && r12 { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) } else { s };
-        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path, self.save_dwg).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
-        let dwg_fmt = format!("DWG {}", self.save_dwg.year());
+        let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path, ver).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
+        let dwg_fmt = format!("DWG {}", ver.year());
         let fmt = if ext == "dwg" { dwg_fmt.as_str() } else if r12 { "DXF R12" } else { "DXF 2000" };
         match res {
             Ok(_) => {
@@ -724,18 +733,31 @@ impl App {
     }
 
     fn save(&mut self, force_ask: bool) -> bool {
-        let target = if force_ask || self.file.is_none() {
-            rfd::FileDialog::new().add_filter("DXF", &["dxf"]).add_filter(&format!("AutoCAD {} Disegno (*.dwg)", self.save_dwg.year()), &["dwg"]).set_file_name(self.file.as_ref().and_then(|p| p.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into())).save_file()
-        } else {
-            self.file.clone()
-        };
-        match target {
-            Some(p) => {
-                self.save_to(p);
-                true
-            }
-            None => false,
+        if !(force_ask || self.file.is_none()) {
+            let p = self.file.clone().unwrap();
+            self.save_to(p);
+            return true;
         }
+        // come AutoCAD: una sola finestra, con il nome e il «Tipo file» (versione DWG o DXF)
+        use crate::savedlg::{self, SaveType};
+        let def_ver = self.file_dwg.unwrap_or(self.save_dwg);
+        let is_dxf = self.file.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf")));
+        let def = if is_dxf { SaveType::Dxf } else { SaveType::Dwg(def_ver) };
+        let name = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
+        let Some((path, chosen)) = savedlg::ask("Salva disegno con nome", &name, def) else { return false };
+        match savedlg::resolve(&path, chosen, def_ver) {
+            SaveType::Dwg(v) => {
+                let path = if path.extension().is_none() { path.with_extension("dwg") } else { path };
+                if !v.writable() {
+                    self.eng.st.msg(format!("Per salvare in DWG {} serve GB-CAD con LibreDWG integrata o ODA File Converter.", v.year()));
+                    return false;
+                }
+                self.file_dwg = Some(v);
+                self.save_to_ver(path, v);
+            }
+            SaveType::Dxf => self.save_to(path),
+        }
+        true
     }
 
     fn do_pending(&mut self, ctx: &egui::Context, p: Pending) {
@@ -746,6 +768,7 @@ impl App {
                 gbcad_dxf_default_viewport(&mut d);
                 self.eng.set_document(d);
                 self.file = None;
+                self.file_dwg = None;
                 self.views.clear();
                 self.eng.st.msg("Nuovo disegno.");
             }
@@ -1342,12 +1365,9 @@ impl App {
                     ui.radio_value(&mut self.save_r12, true, "R12 (massima compatibilità)");
                     ui.separator();
                     ui.label("Formato di salvataggio DWG:");
-                    let oda = crate::dwg::oda_available();
                     let before = self.save_dwg;
-                    for v in crate::dwg::DwgVer::ALL {
-                        let label = if v == crate::dwg::DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };
-                        let ok = v == crate::dwg::DwgVer::R2000 || oda;
-                        ui.add_enabled_ui(ok, |ui| ui.radio_value(&mut self.save_dwg, v, label)).response.on_disabled_hover_text("Serve ODA File Converter installato (o la variabile GBCAD_ODA)");
+                    for v in crate::dwg::DwgVer::ALL.into_iter().rev() {
+                        ui.add_enabled_ui(v.writable(), |ui| ui.radio_value(&mut self.save_dwg, v, v.label())).response.on_disabled_hover_text("Serve GB-CAD con LibreDWG integrata o ODA File Converter (variabile GBCAD_ODA)");
                     }
                     if self.save_dwg != before {
                         crate::settings::save_dwg_version(self.save_dwg);
@@ -4627,8 +4647,8 @@ impl App {
     fn oda_convert(&mut self) {
         let Some((_, args)) = self.eng.st.text_target.take() else { return };
         let ver = crate::dwg::DwgVer::from_year(&args[0]).unwrap_or(crate::dwg::DwgVer::R2018);
-        if ver != crate::dwg::DwgVer::R2000 && !crate::dwg::oda_available() {
-            self.eng.st.alert = Some("Per le versioni dopo la 2000 serve ODA File Converter installato (o la variabile GBCAD_ODA).".into());
+        if !ver.writable() {
+            self.eng.st.alert = Some(format!("Per salvare in DWG {} serve GB-CAD con LibreDWG integrata o ODA File Converter (variabile GBCAD_ODA).", ver.year()));
             return;
         }
         let Some(files) = rfd::FileDialog::new().add_filter("Disegni", &["dwg", "DWG", "dxf", "DXF"]).set_title("File da convertire").pick_files() else { return };

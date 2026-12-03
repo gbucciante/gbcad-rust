@@ -4,7 +4,7 @@
 # dwg2dxf e dxf2dwg in dist/libredwg, utili solo alle versioni di GB-CAD compilate senza LibreDWG.
 #
 #   scripts/libredwg.sh            # versione predefinita
-#   LIBREDWG_VER=0.13.3 scripts/libredwg.sh
+#   LIBREDWG_VER=0.15 scripts/libredwg.sh
 #   LIBREDWG_HOST=x86_64-w64-mingw32 scripts/libredwg.sh   # per Windows, compilando da Linux
 #       (va in target/libredwg-build-x86_64-w64-mingw32; poi LIBREDWG_DIR/LIBREDWG_SRC, vedi
 #       scripts/pacchetto-windows.sh)
@@ -12,7 +12,7 @@
 # Su Windows: lanciarlo dalla shell MINGW64 di MSYS2 (pacchetti mingw-w64-x86_64-gcc, make) e
 # compilare GB-CAD con la toolchain Rust x86_64-pc-windows-gnu.
 set -euo pipefail
-VER="${LIBREDWG_VER:-0.13.3}"
+VER="${LIBREDWG_VER:-0.15}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 HOST="${LIBREDWG_HOST:-}"
 WORK="$ROOT/target/libredwg-build${HOST:+-$HOST}"

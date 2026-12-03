@@ -39,14 +39,18 @@ int gbdwg_dwg_to_dxf (const char *in, const char *out, int do_free)
   return err;
 }
 
-/* DXF -> DWG (LibreDWG scrive bene fino ad AutoCAD 2000). */
-int gbdwg_dxf_to_dwg (const char *in, const char *out, int do_free)
+/* DXF -> DWG nella versione chiesta: "r2000", "r2004", "r2007", "r2010", "r2013", "r2018"
+   (da LibreDWG 0.14 si scrive anche il formato 2004+, dalla 0.15 il 2007). */
+int gbdwg_dxf_to_dwg (const char *in, const char *out, const char *as, int do_free)
 {
   Dwg_Data dwg;
   int err;
+  Dwg_Version_Type ver = dwg_version_as (as && *as ? as : "r2000");
+  if (ver == R_INVALID)
+    return DWG_ERR_INVALIDDWG;
   memset (&dwg, 0, sizeof (Dwg_Data));
   dwg.opts = 0;
-  dwg.header.version = R_2000;
+  dwg.header.version = ver;
   err = dxf_read_file (in, &dwg);
   if (err >= DWG_ERR_CRITICAL)
     {
@@ -54,12 +58,10 @@ int gbdwg_dxf_to_dwg (const char *in, const char *out, int do_free)
         dwg_free (&dwg);
       return err;
     }
-  if (dwg.header.from_version < R_13b1 || dwg.header.from_version >= R_2004)
-    dwg.header.version = R_2000;
+  /* come dxf2dwg --as: la versione d'uscita e' quella chiesta, quella d'origine resta del DXF */
+  dwg.header.version = ver;
   if (dwg.header.from_version == R_INVALID)
-    dwg.header.from_version = dwg.header.version;
-  if (dwg.header.version == R_INVALID)
-    dwg.header.version = dwg.header.from_version;
+    dwg.header.from_version = ver;
   remove (out);
   err |= dwg_write_file (out, &dwg);
   if (do_free)

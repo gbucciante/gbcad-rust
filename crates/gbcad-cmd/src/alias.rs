@@ -415,7 +415,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("theme", "Tema colori chiaro/scuro dell'interfaccia", &["COLORTHEME", "TEMA", "TEMACOLORI"]),
     ("pagesetup", "Imposta pagina: foglio del layout (formati salvati)", &["PAGESETUP", "IMPOSTAPAGINA", "IMPOSTAPAG"]),
     ("drawingrecovery", "Gestione recupero disegni (salvataggi automatici)", &["DRAWINGRECOVERY", "RECUPERODISEGNI", "DRM"]),
-    ("odaponte", "Converte DWG/DXF in un'altra versione con ODA File Converter", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
+    ("odaponte", "Converte DWG/DXF in un'altra versione DWG (2000-2018)", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
     ("fileforget", "Scollega il disegno dal suo file (Salva chiederà dove)", &["SCOLLEGA"]),
     ("xline", "Linea di costruzione infinita", &["XL", "XLINE", "LINEACOSTR", "LINEACOSTRUZIONE", "LC"]),
     ("ray", "Raggio (semiretta di costruzione)", &["RAY", "RAGGIO", "SEMIRETTA"]),

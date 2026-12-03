@@ -6,6 +6,7 @@ mod blockpanels;
 mod display;
 mod dwg;
 mod options;
+mod savedlg;
 mod prefs;
 mod recover;
 mod pdfunder;
