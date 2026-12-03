@@ -18,6 +18,7 @@ mod gc;
 mod xref;
 pub mod fields;
 pub mod dataextract;
+pub mod compare;
 pub mod draw;
 mod form;
 mod tools;
@@ -143,6 +144,8 @@ pub enum FileRequest {
     XrefPick,
     /// VBALOAD: scegliere un progetto VBA (.dvb, .bas) e passarlo a `Engine::vba_load_bytes`
     VbaLoad,
+    /// CONFRONTADWG: scegliere il disegno da confrontare e passarlo a `Engine::start_compare`
+    CompareOpen,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -312,6 +315,8 @@ pub struct State {
     pub pending_extract: Option<gbcad_core::dataext::Extract>,
     /// riferimenti esterni scaricati (restano collegati ma vuoti)
     pub xref_unloaded: std::collections::BTreeSet<String>,
+    /// confronto con un altro disegno in corso (CONFRONTADWG)
+    pub compare: Option<compare::Compare>,
 }
 
 impl State {
@@ -434,6 +439,7 @@ impl Engine {
                 fields_now: false,
                 pending_extract: None,
                 xref_unloaded: Default::default(),
+                compare: None,
             },
             active: None,
             last_cmd: None,
@@ -473,6 +479,7 @@ impl Engine {
         self.st.history.clear();
         self.st.sel.clear();
         self.st.xref_unloaded.clear();
+        self.st.compare = None;
         self.update_fields();
         self.st.assoc_rev = self.st.doc.rev.0;
         self.st.modified = false;
@@ -512,7 +519,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| fields::make(name)).or_else(|| dataextract::make(name)).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| fields::make(name)).or_else(|| dataextract::make(name)).or_else(|| compare::make(name)).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -539,6 +546,7 @@ impl Engine {
             return;
         }
         self.update_fields();
+        self.refresh_compare();
         for m in gbcad_core::assoc::sync_hatches(&mut self.st.doc) {
             self.st.msg(m);
         }
