@@ -81,8 +81,6 @@ pub struct App {
     save_dwg: crate::dwg::DwgVer,
     /// La versione DWG scelta in Salva con nome per il file aperto: «Salva» la riusa (come AutoCAD).
     file_dwg: Option<crate::dwg::DwgVer>,
-    /// Salva con nome di un DWG: la finestra «Tipo file» con la versione, prima di scrivere.
-    saveas_ask: Option<(PathBuf, crate::dwg::DwgVer)>,
     pub prefs: crate::prefs::Prefs,
     saved_modes: gbcad_cmd::Modes,
     options: Option<crate::options::OptionsUi>,
@@ -221,7 +219,6 @@ impl App {
             save_r12: false,
             save_dwg: crate::settings::load_dwg_version(),
             file_dwg: None,
-            saveas_ask: None,
             prefs: Default::default(),
             saved_modes: Default::default(),
             options: None,
@@ -728,32 +725,31 @@ impl App {
     }
 
     fn save(&mut self, force_ask: bool) -> bool {
-        let ask = force_ask || self.file.is_none();
-        let target = if ask {
-            // come AutoCAD: il tipo predefinito (OPZIONI > Apri e salva) per primo, poi gli altri
-            let def = self.file_dwg.unwrap_or(self.save_dwg);
-            let name = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
-            let mut d = rfd::FileDialog::new().set_title("Salva disegno con nome").add_filter(def.label(), &["dwg"]);
-            for v in crate::dwg::DwgVer::ALL.into_iter().rev().filter(|v| *v != def) {
-                d = d.add_filter(v.label(), &["dwg"]);
-            }
-            crate::save_file(d.add_filter("AutoCAD DXF (*.dxf)", &["dxf"]).set_file_name(format!("{name}.dwg")))
-        } else {
-            self.file.clone()
-        };
-        match target {
-            Some(p) => {
-                let is_dwg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dwg"));
-                if ask && is_dwg {
-                    // la finestra di sistema non dice quale tipo è stato scelto: si chiede la versione
-                    self.saveas_ask = Some((p, self.file_dwg.unwrap_or(self.save_dwg)));
-                    return true;
-                }
-                self.save_to(p);
-                true
-            }
-            None => false,
+        if !(force_ask || self.file.is_none()) {
+            let p = self.file.clone().unwrap();
+            self.save_to(p);
+            return true;
         }
+        // come AutoCAD: una sola finestra, con il nome e il «Tipo file» (versione DWG o DXF)
+        use crate::savedlg::{self, SaveType};
+        let def_ver = self.file_dwg.unwrap_or(self.save_dwg);
+        let is_dxf = self.file.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dxf")));
+        let def = if is_dxf { SaveType::Dxf } else { SaveType::Dwg(def_ver) };
+        let name = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
+        let Some((path, chosen)) = savedlg::ask("Salva disegno con nome", &name, def) else { return false };
+        match savedlg::resolve(&path, chosen, def_ver) {
+            SaveType::Dwg(v) => {
+                let path = if path.extension().is_none() { path.with_extension("dwg") } else { path };
+                if !v.writable() {
+                    self.eng.st.msg(format!("Per salvare in DWG {} serve GB-CAD con LibreDWG integrata o ODA File Converter.", v.year()));
+                    return false;
+                }
+                self.file_dwg = Some(v);
+                self.save_to_ver(path, v);
+            }
+            SaveType::Dxf => self.save_to(path),
+        }
+        true
     }
 
     fn do_pending(&mut self, ctx: &egui::Context, p: Pending) {
@@ -4198,40 +4194,6 @@ impl eframe::App for App {
         }
         if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
             self.eng.st.msg(m);
-        }
-        if let Some((path, mut ver)) = self.saveas_ask.take() {
-            let mut go: Option<bool> = None;
-            egui::Window::new("Salva disegno con nome").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-                ui.label(format!("Nome file: {}", path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()));
-                ui.horizontal(|ui| {
-                    ui.label("Tipo file:");
-                    egui::ComboBox::from_id_salt("saveas_dwg_ver").width(260.0).selected_text(ver.label()).show_ui(ui, |ui| {
-                        for v in crate::dwg::DwgVer::ALL.into_iter().rev() {
-                            ui.add_enabled_ui(v.writable(), |ui| ui.selectable_value(&mut ver, v, v.label()));
-                        }
-                    });
-                });
-                if ver != crate::dwg::DwgVer::R2018 {
-                    ui.small("Le versioni precedenti si aprono anche con programmi CAD meno recenti.");
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.button("Salva").clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                        go = Some(true);
-                    }
-                    if ui.button("Annulla").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                        go = Some(false);
-                    }
-                });
-            });
-            match go {
-                Some(true) => {
-                    self.file_dwg = Some(ver);
-                    self.save_to_ver(path, ver);
-                }
-                Some(false) => self.eng.st.msg("Salvataggio annullato."),
-                None => self.saveas_ask = Some((path, ver)),
-            }
         }
         if let Some(dlg) = &mut self.plot_dlg {
             if let Some(ok) = dlg.show(ctx, &self.eng.st.doc) {

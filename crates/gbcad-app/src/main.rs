@@ -6,6 +6,7 @@ mod blockpanels;
 mod display;
 mod dwg;
 mod options;
+mod savedlg;
 mod prefs;
 mod recover;
 mod pdfunder;
@@ -39,13 +40,5 @@ pub fn pick_file(d: rfd::FileDialog) -> Option<std::path::PathBuf> {
     match std::env::var_os("GBCAD_PICK") {
         Some(p) if !p.is_empty() => Some(p.into()),
         _ => d.pick_file(),
-    }
-}
-
-/// Come pick_file, per la finestra «Salva con nome» (GBCAD_SAVE nelle prove).
-pub fn save_file(d: rfd::FileDialog) -> Option<std::path::PathBuf> {
-    match std::env::var_os("GBCAD_SAVE") {
-        Some(p) if !p.is_empty() => Some(p.into()),
-        _ => d.save_file(),
     }
 }

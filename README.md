@@ -32,7 +32,8 @@ dentro il programma (crate `gbcad-dwg`). La conversione gira in un processo figl
   si riprova con quello.
 - **Salvare**: in DWG AutoCAD 2000, 2004, 2007, 2010, 2013 o 2018, tutto con LibreDWG 0.15 integrata
   (dalla 0.14 LibreDWG scrive il formato 2004+, dalla 0.15 anche il 2007). Come in AutoCAD la versione
-  si sceglie in *Salva con nome* (finestra *Tipo file* dopo il nome del file), e quella predefinita in
+  si sceglie in *Salva con nome*, nel *Tipo file* della stessa finestra del nome (su Windows; su Linux e
+  macOS la finestra di sistema non dice il tipo scelto e vale la predefinita), e quella predefinita in
   *OPZIONI > Apri e salva* o nel menu *File*. «Salva» riusa la versione scelta con Salva con nome per quel
   file. La predefinita è AutoCAD 2018, come in AutoCAD. ODA File Converter (facoltativo, `GBCAD_ODA`)
   resta solo il ripiego se LibreDWG non ci riesce.
@@ -104,7 +105,7 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 
 ![Tema chiaro con icone monocromatiche](docs/schermata-tema-chiaro.png)
 
-`GBCAD_PICK=percorso` (aprire) e `GBCAD_SAVE=percorso` (Salva con nome) saltano le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
+`GBCAD_PICK=percorso` (aprire) e `GBCAD_SAVE=percorso` (Salva con nome, con `GBCAD_SAVE_TIPO=2013` o `dxf` per il tipo) saltano le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
 ## Disegni grandi
 
