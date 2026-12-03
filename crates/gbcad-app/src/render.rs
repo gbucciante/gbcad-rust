@@ -143,6 +143,37 @@ pub fn draw_entity(p: &Painter, doc: &Document, e: &Entity, m: &Affine, st: &Sty
     }
 }
 
+/// Oggetti selezionati durante un comando: tratteggiati, come in AutoCAD («Selezionare oggetti»).
+/// Testi, riempimenti e punti restano evidenziati pieni.
+pub fn draw_entity_dashed(p: &Painter, doc: &Document, e: &Entity, m: &Affine, col: Color32, w: f32, bg: Color32) {
+    let mut flat = Vec::new();
+    doc.flatten(e, &mut flat, 0);
+    let k = m.scale_factor().max(1e-12);
+    let tol = 0.35 / k;
+    let stroke = Stroke::new(w, col);
+    for f in &flat {
+        if !doc.is_visible(f) {
+            continue;
+        }
+        match &f.geom {
+            Geom::Text { .. } | Geom::MText { .. } | Geom::Solid { .. } | Geom::Point { .. } | Geom::Hatch { .. } | Geom::Wipeout { .. } | Geom::Viewport { .. } => {
+                draw_entity(p, doc, f, m, &Style { paper_white: false, lwt: false }, Some((col, w)));
+            }
+            g => {
+                for pl in tess::tessellate(g, tol) {
+                    if pl.len() < 2 {
+                        continue;
+                    }
+                    let pts: Vec<Pos2> = pl.iter().map(|q| pos(m, *q)).collect();
+                    // prima si copre l'oggetto con il colore dello sfondo, così i vuoti del tratteggio si vedono
+                    p.add(Shape::line(pts.clone(), Stroke::new(w + 1.5, bg)));
+                    p.extend(Shape::dashed_line(&pts, stroke, 8.0, 5.0));
+                }
+            }
+        }
+    }
+}
+
 /// Tratteggio: si calcola direttamente in pixel (il contorno trasformato sullo schermo); il pieno
 /// è un tratteggio orizzontale con passo di un pixel, così le isole funzionano senza triangolare.
 fn draw_hatch(p: &Painter, g: &Geom, m: &Affine, col: Color32, highlight: bool) {
