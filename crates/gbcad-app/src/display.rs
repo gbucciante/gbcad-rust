@@ -430,6 +430,128 @@ impl Cache {
     }
 }
 
+/// Oltre questo numero di oggetti selezionati l'evidenziazione va nella scheda grafica.
+/// GBCAD_SEL_GPU=n lo cambia.
+pub fn sel_gpu_min() -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("GBCAD_SEL_GPU").ok().and_then(|v| v.parse().ok()).unwrap_or(1500))
+}
+
+/// Evidenziazione delle selezioni grandi (Ctrl+A su un disegno grande): le linee degli oggetti
+/// scelti si tessellano una volta, nel colore di evidenziazione (tratteggiate durante un comando),
+/// e si ridisegnano dalla scheda grafica a ogni fotogramma, come il disegno in cache.
+pub struct SelCache {
+    key: u64,
+    k: f64,
+    origin: P2,
+    max_rel: f64,
+    nv: i32,
+    gpu: Arc<Mutex<Gpu>>,
+    pub build_ms: f64,
+}
+
+impl SelCache {
+    pub fn new() -> Self {
+        SelCache { key: 0, k: 0.0, origin: P2::ZERO, max_rel: 0.0, nv: 0, gpu: Arc::new(Mutex::new(Gpu::default())), build_ms: 0.0 }
+    }
+
+    /// Disegna l'evidenziazione di `ids`; false se non si può (niente scheda grafica, coordinate
+    /// troppo grandi): allora si disegna oggetto per oggetto come prima.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint(&mut self, p: &Painter, doc: &Document, ids: &[EntityId], m: &Affine, rect: Rect, view_c: P2, col: egui::Color32, dashed: bool) -> bool {
+        if self.gpu.lock().unwrap().failed {
+            return false;
+        }
+        let px = m.scale_factor().max(1e-12);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        doc.rev.0.hash(&mut h);
+        (doc.ents().as_ptr() as usize).hash(&mut h);
+        doc.ents().len().hash(&mut h);
+        ids.hash(&mut h);
+        col.to_array().hash(&mut h);
+        dashed.hash(&mut h);
+        let key = h.finish();
+        let r = px / self.k.max(1e-300);
+        if key != self.key || !(0.25..=4.0).contains(&r) {
+            self.build(doc, ids, px, view_c, col, dashed);
+            self.key = key;
+        }
+        if self.max_rel * px * 1.2e-7 >= 0.25 {
+            return false;
+        }
+        if self.nv == 0 {
+            return true;
+        }
+        let q0 = m.apply(self.origin);
+        let (w, hh) = (rect.width().max(1.0) as f64, rect.height().max(1.0) as f64);
+        let ux = [(2.0 * m.a / w) as f32, (2.0 * m.c / w) as f32, (2.0 * (q0.x - rect.min.x as f64) / w - 1.0) as f32];
+        let uy = [(-2.0 * m.b / hh) as f32, (-2.0 * m.d / hh) as f32, (1.0 - 2.0 * (q0.y - rect.min.y as f64) / hh) as f32];
+        let runs = vec![(0, self.nv)];
+        let gpu = self.gpu.clone();
+        let cb = egui_glow::CallbackFn::new(move |_info, painter| {
+            let gl = painter.gl();
+            let mut s = gpu.lock().unwrap();
+            unsafe {
+                if s.ensure(gl) {
+                    s.draw(gl, ux, uy, &runs);
+                }
+            }
+        });
+        p.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+        true
+    }
+
+    fn build(&mut self, doc: &Document, ids: &[EntityId], k: f64, o: P2, col: egui::Color32, dashed: bool) {
+        let t0 = Instant::now();
+        let tol = 0.35 / k;
+        let c = col.to_array();
+        let dash = if dashed { vec![8.0 / k, -5.0 / k] } else { vec![] };
+        let mut data: Vec<u8> = Vec::with_capacity(ids.len() * 48);
+        let mut max_rel = 0.0f64;
+        let mut nv = 0;
+        let mut flat = Vec::new();
+        for id in ids {
+            let Some(e) = doc.get(*id) else { continue };
+            flat.clear();
+            doc.flatten(e, &mut flat, 0);
+            for f in &flat {
+                if matches!(f.geom, Geom::Viewport { .. }) || !doc.is_visible(f) {
+                    continue;
+                }
+                // testi e riempimenti: si evidenzia il contorno
+                let polys = match &f.geom {
+                    g @ (Geom::Text { .. } | Geom::MText { .. }) => tess::text_frame(g).map(|fr| vec![vec![fr[0], fr[1], fr[2], fr[3], fr[0]]]).unwrap_or_default(),
+                    g => tess::tessellate(g, tol),
+                };
+                for pl in polys {
+                    for piece in pattern::apply_pattern(&pl, &dash, 0.0) {
+                        for w in piece.windows(2) {
+                            for q in [w[0], w[1]] {
+                                let (x, y) = (q.x - o.x, q.y - o.y);
+                                max_rel = max_rel.max(x.abs()).max(y.abs());
+                                data.extend_from_slice(&(x as f32).to_le_bytes());
+                                data.extend_from_slice(&(y as f32).to_le_bytes());
+                                data.extend_from_slice(&c);
+                            }
+                            nv += 2;
+                        }
+                    }
+                }
+            }
+        }
+        {
+            let mut g = self.gpu.lock().unwrap();
+            g.data = Arc::new(data);
+            g.gen += 1;
+        }
+        self.k = k;
+        self.origin = o;
+        self.max_rel = max_rel;
+        self.nv = nv;
+        self.build_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,7 +615,7 @@ mod tests {
         d.layer_mut("0").unwrap().on = true;
         // annulla: il documento salvato torna con la sua chiave
         let mut h = History::new();
-        h.push("x", &d);
+        h.push("x", &mut d);
         let k2 = key_of(&d, &st);
         d.touch();
         d.add(Geom::Circle { c: P2::ZERO, r: 1.0 });

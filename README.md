@@ -133,6 +133,20 @@ con 100.000 oggetti, poi `GBCAD_BENCH=60 target/release/gbcad grande.dxf` fa 60 
 automatici e scrive il tempo medio (`GBCAD_BENCH_ZOOM=8` parte da uno zoom più vicino).
 `GBCAD_DIRETTO=0` usa sempre la scheda grafica (per confrontare i due disegni).
 
+Disegni grandi "come quelli veri" (molti livelli, blocchi annidati, quote, tratteggi):
+
+- gli oggetti si trovano per id con una ricerca binaria e i livelli per nome con un indice, invece di
+  scorrere tutto il disegno: SPOSTA, CANCELLA e COPIA di 100.000 oggetti durano decimi di secondo;
+- ANNULLA tiene intera solo l'ultima istantanea; le altre sono differenze (gli oggetti cambiati);
+- le selezioni grandi (più di 1.500 oggetti, `GBCAD_SEL_GPU=n` cambia la soglia) si evidenziano dalla
+  scheda grafica come il disegno in cache; l'anteprima di SPOSTA/COPIA/RUOTA mostra al massimo 3.000 oggetti.
+
+Per misurare: `cargo run --release -p gbcad-dxf --example disegno_reale -- reale.dxf` crea il disegno
+(100.000 oggetti su 300 livelli), `cargo run --release -p gbcad-cmd --example prestazioni -- reale.dxf`
+misura lettura, selezione, SPOSTA, CANCELLA, COPIA, ANNULLA, memoria e salvataggio senza interfaccia;
+con l'interfaccia `GBCAD_BENCH=60 GBCAD_BENCH_SEL=1` misura zoom e pan con tutto selezionato, e scrive
+anche il tempo dall'avvio al primo fotogramma e il tempo di GB-CAD per fotogramma (senza la scheda grafica).
+
 ## Com'è fatto
 
 | crate | cosa contiene | corrisponde nel JS a |

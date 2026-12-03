@@ -26,12 +26,13 @@ pub struct ReadReport {
     pub vpclip: Vec<(EntityId, Vec<P2>)>,
 }
 
-struct Pairs {
+struct Pairs<'t> {
     codes: Vec<i32>,
-    vals: Vec<String>,
+    /// i valori puntano nel testo del file; si copiano solo quelli che vanno ricuciti
+    vals: Vec<std::borrow::Cow<'t, str>>,
 }
 
-impl Pairs {
+impl Pairs<'_> {
     fn len(&self) -> usize {
         self.codes.len()
     }
@@ -40,7 +41,7 @@ impl Pairs {
 /// Un gruppo di coppie (un'entità o un record di tabella).
 struct Rec<'a> {
     codes: &'a [i32],
-    vals: &'a [String],
+    vals: &'a [std::borrow::Cow<'a, str>],
 }
 
 impl<'a> Rec<'a> {
@@ -79,11 +80,11 @@ impl<'a> Rec<'a> {
     }
 }
 
-fn decode_bytes(b: &[u8]) -> String {
+fn decode_bytes(b: &[u8]) -> std::borrow::Cow<'_, str> {
     match std::str::from_utf8(b) {
-        Ok(s) => s.to_string(),
+        Ok(s) => std::borrow::Cow::Borrowed(s),
         // DXF fino al 2004: ANSI_1252 → per i caratteri latini basta Latin-1
-        Err(_) => b.iter().map(|&c| c as char).collect(),
+        Err(_) => std::borrow::Cow::Owned(b.iter().map(|&c| c as char).collect()),
     }
 }
 
@@ -107,6 +108,7 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
             // un a capo dentro un valore (LibreDWG lo scrive così nei testi lunghi): la riga
             // continua il valore precedente, come un a capo di paragrafo
             if let Some(v) = pairs.vals.last_mut() {
+                let v = v.to_mut();
                 v.push_str("\\P");
                 v.push_str(lines[k]);
             }
@@ -114,7 +116,7 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
             continue;
         };
         pairs.codes.push(c);
-        pairs.vals.push(lines[k + 1].to_string());
+        pairs.vals.push(std::borrow::Cow::Borrowed(lines[k + 1]));
         k += 2;
     }
     if !pairs.codes.contains(&0) {
@@ -1339,7 +1341,7 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
     if r.vals[start].trim() != "GBCAD" {
         return None;
     }
-    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).map(|(c, v)| (*c, v.as_str())).collect();
+    let xd: Vec<(i32, &str)> = r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()).map(|(c, v)| (*c, v.as_ref())).collect();
     let kind = xd.first().filter(|x| x.0 == 1000)?.1.trim();
     let num = |v: &str| v.trim().parse::<f64>().unwrap_or(0.0);
     match kind {

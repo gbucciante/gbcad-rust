@@ -114,7 +114,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
                 st.checkpoint("CDORDER");
                 let doc_snapshot = st.doc.clone();
                 let all = std::mem::take(st.doc.ents_mut());
-                let (mut moved, rest): (Vec<Entity>, Vec<Entity>) = all.into_iter().partition(|e| ids.contains(&e.id));
+                let set: std::collections::HashSet<EntityId> = ids.iter().copied().collect();
+                let (mut moved, rest): (Vec<Entity>, Vec<Entity>) = all.into_iter().partition(|e| set.contains(&e.id));
                 // il primo colore va disegnato per ultimo (sta sopra)
                 moved.sort_by_key(|e| std::cmp::Reverse(rank(e, &doc_snapshot)));
                 let n = moved.len();
