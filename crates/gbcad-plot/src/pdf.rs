@@ -46,6 +46,11 @@ fn winansi(s: &str) -> Vec<u8> {
 }
 
 pub fn write_pdf(sheet: &Sheet) -> Vec<u8> {
+    write_pdf_pages(&[(sheet, "Disegno")])
+}
+
+/// Il contenuto di una pagina (operatori PDF) di un foglio.
+fn page_content(sheet: &Sheet) -> Vec<u8> {
     let mut c: Vec<u8> = Vec::new();
     fn line(c: &mut Vec<u8>, s: String) {
         c.extend_from_slice(s.as_bytes());
@@ -94,7 +99,28 @@ pub fn write_pdf(sheet: &Sheet) -> Vec<u8> {
             Prim::ClipEnd => line(&mut c, "Q".into()),
         }
     }
-    let (w, h) = (sheet.w * PT, sheet.h * PT);
+    c
+}
+
+/// Testo PDF fra parentesi (titoli dei segnalibri e delle informazioni).
+fn pdf_str(s: &str) -> Vec<u8> {
+    let mut v = b"(".to_vec();
+    for b in winansi(s) {
+        if b == b'(' || b == b')' || b == b'\\' {
+            v.push(b'\\');
+        }
+        v.push(b);
+    }
+    v.push(b')');
+    v
+}
+
+/// PDF con più pagine (PUBBLICA): una per foglio, ognuna con le sue dimensioni e un segnalibro
+/// col nome del foglio.
+pub fn write_pdf_pages(sheets: &[(&Sheet, &str)]) -> Vec<u8> {
+    // oggetti: 1 catalogo, 2 pagine, 3 font, 4 informazioni, 5 radice dei segnalibri,
+    // poi per ogni foglio: pagina, contenuto, segnalibro
+    let page_obj = |i: usize| 6 + i * 3;
     let mut out: Vec<u8> = Vec::new();
     let mut offs = Vec::new();
     out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
@@ -104,21 +130,43 @@ pub fn write_pdf(sheet: &Sheet) -> Vec<u8> {
         out.extend_from_slice(body);
         out.extend_from_slice(b"\nendobj\n");
     };
-    obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
-    obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", n(w), n(h)).as_bytes());
-    let mut stream = format!("<< /Length {} >>\nstream\n", c.len()).into_bytes();
-    stream.extend_from_slice(&c);
-    stream.extend_from_slice(b"\nendstream");
-    obj(&mut out, &stream);
+    let kids: Vec<String> = (0..sheets.len()).map(|i| format!("{} 0 R", page_obj(i))).collect();
+    obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R /PageMode /UseOutlines >>");
+    obj(&mut out, format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), sheets.len()).as_bytes());
     obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-    obj(&mut out, b"<< /Producer (GB-CAD Rust) /Title (Disegno) >>");
+    let title = if sheets.len() == 1 { sheets[0].1 } else { "Fogli" };
+    let mut info = b"<< /Producer (GB-CAD Rust) /Title ".to_vec();
+    info.extend_from_slice(&pdf_str(title));
+    info.extend_from_slice(b" >>");
+    obj(&mut out, &info);
+    let last = sheets.len().saturating_sub(1);
+    obj(&mut out, format!("<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>", page_obj(0) + 2, page_obj(last) + 2, sheets.len()).as_bytes());
+    for (i, (sheet, name)) in sheets.iter().enumerate() {
+        let (w, h) = (sheet.w * PT, sheet.h * PT);
+        obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>", n(w), n(h), page_obj(i) + 1).as_bytes());
+        let c = page_content(sheet);
+        let mut stream = format!("<< /Length {} >>\nstream\n", c.len()).into_bytes();
+        stream.extend_from_slice(&c);
+        stream.extend_from_slice(b"\nendstream");
+        obj(&mut out, &stream);
+        let mut ol = b"<< /Title ".to_vec();
+        ol.extend_from_slice(&pdf_str(name));
+        ol.extend_from_slice(format!(" /Parent 5 0 R /Dest [{} 0 R /Fit]", page_obj(i)).as_bytes());
+        if i > 0 {
+            ol.extend_from_slice(format!(" /Prev {} 0 R", page_obj(i - 1) + 2).as_bytes());
+        }
+        if i < last {
+            ol.extend_from_slice(format!(" /Next {} 0 R", page_obj(i + 1) + 2).as_bytes());
+        }
+        ol.extend_from_slice(b" >>");
+        obj(&mut out, &ol);
+    }
     let xref = out.len();
     let _ = out.write_fmt(format_args!("xref\n0 {}\n0000000000 65535 f \n", offs.len() + 1));
     for o in &offs {
         let _ = out.write_fmt(format_args!("{:010} 00000 n \n", o));
     }
-    let _ = out.write_fmt(format_args!("trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{}\n%%EOF\n", offs.len() + 1, xref));
+    let _ = out.write_fmt(format_args!("trailer\n<< /Size {} /Root 1 0 R /Info 4 0 R >>\nstartxref\n{}\n%%EOF\n", offs.len() + 1, xref));
     out
 }
 

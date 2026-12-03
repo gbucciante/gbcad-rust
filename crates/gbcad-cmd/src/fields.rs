@@ -75,6 +75,8 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
             st.sel = vec![a[0].id()];
             st.panel_request = Some("field");
         }),
+        "sheetset" => form("sheetset", vec![], |st, _| st.panel_request = Some("sheetset")),
+        "publish" => form("publish", vec![], |st, _| st.panel_request = Some("publish")),
         "dwgprops" => form("dwgprops", vec![], |st, _| st.panel_request = Some("dwgprops")),
         "-dwgprops" => form(
             "-dwgprops",
