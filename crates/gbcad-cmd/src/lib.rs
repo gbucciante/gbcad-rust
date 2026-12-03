@@ -21,6 +21,7 @@ mod form;
 mod tools;
 mod textools;
 pub mod blocks;
+mod dynauthor;
 pub mod terrain;
 pub mod files;
 pub mod uicmds;
@@ -293,6 +294,8 @@ pub struct State {
     pub msgbox: Option<vba::MsgBox>,
     /// comando VBA da eseguire a comando finito (-VBARUN, VBASTMT…)
     pub vba_request: Option<vba::VbaRequest>,
+    /// BVMODE dell'editor blocchi: 1 = gli oggetti nascosti dello stato di visibilità restano visibili (sbiaditi)
+    pub bvmode: bool,
 }
 
 impl State {
@@ -408,6 +411,7 @@ impl Engine {
                 vpmax_box: None,
                 msgbox: None,
                 vba_request: None,
+                bvmode: false,
             },
             active: None,
             last_cmd: None,
@@ -483,7 +487,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = draw::make(name).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -840,3 +844,5 @@ mod tests_web;
 mod tests_acadplus;
 #[cfg(test)]
 mod tests_vba;
+#[cfg(test)]
+mod tests_dynauthor;

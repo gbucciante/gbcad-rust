@@ -724,7 +724,12 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                     None => {
                         // istanza di blocco dinamico: il blocco anonimo *U è la sua forma, il nome vero è nei dati estesi
                         let dy = gbcad_strings(&r, "DYNI");
-                        let dynv = dy.as_ref().and_then(|v| gbcad_core::dynblock::DynInst::decode(v.first()?)).map(Box::new);
+                        let dynv = dy.as_ref().and_then(|v| {
+                            let mut i = gbcad_core::dynblock::DynInst::decode(v.first()?)?;
+                            let vals: String = v.iter().skip(2).map(|t| t.strip_prefix('+').unwrap_or(t)).collect();
+                            i.decode_vals(&vals);
+                            Some(i)
+                        }).map(Box::new);
                         let name = dy.as_ref().and_then(|v| v.get(1)).filter(|_| dynv.is_some()).map(|s| s.trim().to_string()).unwrap_or(name);
                         push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs, dynv }, props)
                     }

@@ -121,6 +121,9 @@ pub struct App {
     orbit: Option<crate::view3d::Orbit>,
     /// l'editor di blocchi era aperto al fotogramma precedente
     bedit_seen: bool,
+    /// menu a discesa di una maniglia dinamica: (blocco, maniglia, posizione, proprietà, scelte, corrente)
+    dyn_menu: Option<(EntityId, usize, Pos2, String, Vec<String>, String)>,
+    dyn_menu_frame: u64,
     blk_mgr: crate::blockpanels::Manager,
     blk_lib: crate::blockpanels::Library,
     /// REVERT: domanda di conferma aperta
@@ -245,6 +248,8 @@ impl App {
             images: HashMap::new(),
             orbit: None,
             bedit_seen: false,
+            dyn_menu: None,
+            dyn_menu_frame: 0,
             blk_mgr: Default::default(),
             blk_lib: Default::default(),
             revert_ask: false,
@@ -1037,6 +1042,45 @@ impl App {
         }
     }
 
+    /// Il menu a discesa delle maniglie degli stati di visibilità e delle tabelle di consultazione.
+    fn dyn_menu_ui(&mut self, ctx: &egui::Context) {
+        let Some((id, gi, pos, prop, opts, cur)) = self.dyn_menu.clone() else { return };
+        let mut chosen: Option<String> = None;
+        let mut close = false;
+        let r = egui::Area::new(egui::Id::new("dyn_grip_menu")).order(egui::Order::Foreground).fixed_pos(pos + egui::vec2(8.0, 8.0)).show(ctx, |ui| {
+            egui::Frame::menu(ui.style()).show(ui, |ui| {
+                ui.set_min_width(150.0);
+                ui.label(egui::RichText::new(&prop).small().color(Color32::from_gray(170)));
+                ui.separator();
+                for o in &opts {
+                    let mark = if *o == cur { "● " } else { "    " };
+                    if ui.add(egui::Button::new(format!("{mark}{o}")).frame(false)).clicked() {
+                        chosen = Some(o.clone());
+                    }
+                }
+            });
+        });
+        if ctx.cumulative_pass_nr() > self.dyn_menu_frame && r.response.clicked_elsewhere() {
+            close = true;
+        }
+        if let Some(c) = chosen {
+            if let Some(e) = self.eng.st.doc.get(id).cloned() {
+                self.eng.st.checkpoint("Proprietà dinamiche");
+                let ng = self.eng.st.doc.dyn_grip_choose(&e.geom, gi, &c);
+                if let Some(x) = self.eng.st.doc.get_mut(id) {
+                    x.geom = ng;
+                }
+                self.eng.st.doc.touch();
+                self.eng.st.modified = true;
+                self.eng.st.msg(format!("{prop}: {c}"));
+            }
+            close = true;
+        }
+        if close {
+            self.dyn_menu = None;
+        }
+    }
+
     pub fn run(&mut self, cmd: &str) {
         self.grip = None;
         self.eng.run(cmd);
@@ -1072,6 +1116,7 @@ impl App {
         }
         if esc {
             self.grip = None;
+            self.dyn_menu = None;
             self.box_start = None;
             self.cmd_input.clear();
             self.eng.cancel();
@@ -1588,6 +1633,8 @@ impl App {
             };
             egui::ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    // le scritte non vanno a capo: se la barra è stretta si scorre
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     let sm = |ui: &mut egui::Ui, go: &mut Option<&'static str>, id: &'static str, label: &str, tip: &str| {
                         if rb::small(ui, id, label, tip, 92.0) {
                             *go = Some(id);
@@ -1878,6 +1925,7 @@ impl App {
                         }
                         Tab::BlockEditor => {
                             let mut g2: Option<&'static str> = None;
+                            let mut vis_pick: Option<String> = None;
                             rb::panel(ui, "Apri/Salva", |ui| {
                                 b(ui, "bedit", "Modifica\nblocco", "Apri un altro blocco (chiude prima questo)");
                                 b(ui, "bsave", "Salva\nblocco", "Riscrive la definizione: tutte le istanze si aggiornano (BSAVE)");
@@ -1894,8 +1942,68 @@ impl App {
                                     sm(ui, &mut g2, "gcvertical", "Verticale", "Vincolo verticale");
                                 });
                             });
-                            rb::panel(ui, "Parametri dinamici", |ui| {
-                                b(ui, "bparam", "Parametri", "Allungamento, ribaltamento, serie e stati di visibilità (BPARAMETER)");
+                            rb::panel(ui, "Parametri", |ui| {
+                                b(ui, "bplinear", "Lineare", "Parametro lineare: una distanza fra due punti (BPARAMETER Lineare)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bppoint", "Punto", "Parametro punto: una posizione (BPARAMETER Punto)");
+                                    sm(ui, &mut g2, "bppolar", "Polare", "Parametro polare: distanza e angolo (BPARAMETER Polare)");
+                                    sm(ui, &mut g2, "bpxy", "XY", "Parametro XY: distanze orizzontale e verticale (BPARAMETER XY)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bprotation", "Rotazione", "Parametro rotazione: un angolo attorno a un centro (BPARAMETER Rotazione)");
+                                    sm(ui, &mut g2, "bpflip", "Ribalta", "Parametro ribalta: specchia attorno a una linea (BPARAMETER Ribalta)");
+                                    sm(ui, &mut g2, "bpbase", "Punto base", "Parametro punto base (BPARAMETER puntoBase)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bpvisibility", "Visibilità", "Parametro visibilità: un menu di stati (BPARAMETER Visibilità)");
+                                    sm(ui, &mut g2, "bplookup", "Consultazione", "Parametro consultazione: un menu di righe di tabella (BPARAMETER Consultazione)");
+                                    sm(ui, &mut g2, "bparam", "Parametri rapidi", "Allungamento, ribaltamento, serie e stati per livello in un solo comando (PARAMETRIDINAMICI)");
+                                });
+                            });
+                            rb::panel(ui, "Azioni", |ui| {
+                                b(ui, "bastretch", "Stira", "Azione stira: la cornice decide cosa si allunga (BACTION Stira)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bamove", "Sposta", "Azione sposta (BACTION Sposta)");
+                                    sm(ui, &mut g2, "bascale", "Scala", "Azione scala (BACTION Scala)");
+                                    sm(ui, &mut g2, "barotate", "Ruota", "Azione ruota (BACTION Ruota)");
+                                });
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "baflip", "Ribalta", "Azione ribalta (BACTION Ribalta)");
+                                    sm(ui, &mut g2, "baarray", "Serie", "Azione serie: copie a passo fisso (BACTION Serie)");
+                                    sm(ui, &mut g2, "baction", "Azione...", "Sceglie parametro e tipo di azione (BACTION)");
+                                });
+                            });
+                            rb::panel(ui, "Visibilità", |ui| {
+                                b(ui, "bvstate", "Stati di\nvisibilità", "Crea, rinomina, elimina o rende corrente uno stato (BVSTATE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bvhide", "Nascondi", "Nasconde gli oggetti nello stato corrente (BVHIDE)");
+                                    sm(ui, &mut g2, "bvshow", "Mostra", "Mostra gli oggetti nello stato corrente (BVSHOW)");
+                                    sm(ui, &mut g2, "bvmode", "Modo visibilità", "Gli oggetti nascosti si vedono sbiaditi o spariscono (BVMODE)");
+                                });
+                                let st = &self.eng.st;
+                                if let Some(d) = st.doc.bedit.as_ref().and_then(|b| b.dynamic.as_ref()).filter(|d| !d.vis.is_empty()) {
+                                    let cur = st.doc.bedit.as_ref().map(|b| b.vis_cur.clone()).filter(|c| !c.is_empty()).unwrap_or_else(|| d.vis[0].name.clone());
+                                    let names: Vec<String> = d.vis.iter().map(|v| v.name.clone()).collect();
+                                    rb::column(ui, |ui| {
+                                        ui.add_space(4.0);
+                                        ui.label(egui::RichText::new("Stato corrente").small());
+                                        egui::ComboBox::from_id_salt("bvstate_cur").width(130.0).selected_text(cur.clone()).show_ui(ui, |ui| {
+                                            for n in &names {
+                                                if ui.selectable_label(*n == cur, n).clicked() && *n != cur {
+                                                    vis_pick = Some(n.clone());
+                                                }
+                                            }
+                                        });
+                                    });
+                                }
+                            });
+                            rb::panel(ui, "Tabella", |ui| {
+                                b(ui, "blookup", "Tabella di\nconsultazione", "Righe con i valori dei parametri (BLOOKUPTABLE)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g2, "bvalueset", "Insieme di valori", "Lista o incremento dei valori ammessi (BVALUESET)");
+                                    sm(ui, &mut g2, "bdelparam", "Elimina", "Elimina un parametro o un'azione");
+                                    sm(ui, &mut g2, "blist", "Elenco", "Elenca parametri, azioni, stati e tabelle");
+                                });
                                 b(ui, "attdef", "Definisci\nattributo", "Aggiunge un attributo al blocco (ATT)");
                             });
                             rb::panel(ui, "Chiudi", |ui| {
@@ -1915,6 +2023,11 @@ impl App {
                             }
                             if g2.is_some() {
                                 go.set(g2);
+                            }
+                            if let Some(n) = vis_pick {
+                                self.eng.submit("BVSTATE");
+                                self.eng.submit("C");
+                                self.eng.submit(&n);
                             }
                         }
                         Tab::Express => {
@@ -3605,6 +3718,7 @@ impl App {
                             }
                         }
                     }
+                    render::draw_block_params(&painter, &m, d);
                 }
                 painter.text(rect.left_top() + egui::vec2(10.0, 8.0), egui::Align2::LEFT_TOP, format!("Editor di blocchi: {}", bd.name), FontId::proportional(13.0), Color32::from_rgb(150, 220, 160));
             }
@@ -3688,7 +3802,14 @@ impl App {
                             self.eng.click(raw, id);
                         }
                         Want::Idle | Want::Selection => {
-                            if want == Want::Idle && grip_under.is_some() && self.box_start.is_none() {
+                            let menu = grip_under.filter(|_| want == Want::Idle && self.box_start.is_none()).and_then(|(id, gi)| {
+                                let e = self.eng.st.doc.get(id)?;
+                                self.eng.st.doc.dyn_grip_menu(&e.geom, gi).map(|(n, o, c)| (id, gi, n, o, c))
+                            });
+                            if let (Some((id, gi, n, o, c)), Some(h)) = (menu, hover) {
+                                self.dyn_menu = Some((id, gi, h, n, o, c));
+                                self.dyn_menu_frame = ui.ctx().cumulative_pass_nr();
+                            } else if want == Want::Idle && grip_under.is_some() && self.box_start.is_none() {
                                 self.grip = grip_under;
                                 self.eng.st.msg("** STIRA ** Specificare punto di stiramento (Esc per annullare):");
                             } else if let Some((sw, _)) = self.box_start.take() {
@@ -4182,6 +4303,7 @@ impl eframe::App for App {
         }
         self.palettes(ctx);
         self.canvas_ui(ctx);
+        self.dyn_menu_ui(ctx);
         // tratteggi associativi: si ricalcolano dopo modifiche con i grip o nelle proprietà
         self.eng.sync_assoc();
         panels::osnap_window(ctx, &mut self.show_osnap, &mut self.eng);
