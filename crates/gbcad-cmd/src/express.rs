@@ -1730,7 +1730,7 @@ fn now() -> (i64, i64, i64, i64, i64, i64) {
     (y, m, d, sec / 3600, sec % 3600 / 60, sec % 60)
 }
 
-fn getvar(st: &State, v: &str) -> String {
+pub(crate) fn getvar(st: &State, v: &str) -> String {
     let (y, mo, d, h, mi, s) = now();
     match v.to_lowercase().as_str() {
         "dwgname" => st.file_name.as_deref().and_then(|f| std::path::Path::new(f).file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1.dxf".into()),

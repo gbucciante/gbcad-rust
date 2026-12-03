@@ -254,7 +254,7 @@ impl Command for TableEdit {
                     return Flow::Continue;
                 };
                 let k = r * cols.len() + c;
-                st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
+                st.text_default = Some(crate::fields::edit_text(st, id, k as u32 + 1, cells.get(k).cloned().unwrap_or_default()));
                 self.cur = Some((id, k));
                 st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
                 Flow::Continue
@@ -262,9 +262,10 @@ impl Command for TableEdit {
             (Input::Text(t), Some((id, k))) => {
                 st.text_default = None;
                 st.checkpoint("Modifica tabella");
+                st.doc.fields.remove(&(id, k as u32 + 1));
                 if let Some(Geom::Table { cells, .. }) = st.doc.get_mut(id).map(|e| &mut e.geom) {
                     if let Some(c) = cells.get_mut(k) {
-                        *c = t.trim_end_matches('\n').replace('\n', " ");
+                        *c = gbcad_core::field::cell_input(&t.trim_end_matches('\n').replace('\n', " "));
                     }
                 }
                 self.cur = None;

@@ -148,6 +148,10 @@ pub struct App {
     recover_list: Vec<crate::recover::Entry>,
     show_recover: bool,
     page_setup: Option<crate::plotdlg::PageSetup>,
+    /// finestra «Campo» (nascosta mentre si sceglie l'oggetto)
+    field_dlg: Option<crate::fieldsui::FieldDlg>,
+    field_picking: bool,
+    props_dlg: Option<crate::fieldsui::PropsDlg>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -271,7 +275,11 @@ impl App {
             recover_list: crate::recover::orphans(),
             show_recover: false,
             page_setup: None,
+            field_dlg: None,
+            field_picking: false,
+            props_dlg: None,
         };
+        app.eng.st.field_info.tz = crate::fieldsui::tz_offset();
         app.show_recover = !app.recover_list.is_empty();
         app.eng.st.user_aliases = crate::settings::load_aliases();
         app.prefs = crate::prefs::Prefs::load(&mut app.eng.st.modes);
@@ -635,6 +643,9 @@ impl App {
             Ok(bytes) => match gbcad_dxf::read_dxf_bytes(&bytes) {
                 Ok((doc, rep)) => {
                     let n = rep.entities;
+                    self.eng.st.file_name = Some(path.to_string_lossy().to_string());
+                    self.eng.st.field_info.save_date = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+                    self.eng.st.field_info.plot_date = None;
                     self.eng.set_document(doc);
                     self.eng.st.msg(format!("Aperto {} ({}): {} oggetti.", path.display(), if rep.version.is_empty() { "DXF".into() } else { rep.version.clone() }, n));
                     if !rep.skipped.is_empty() {
@@ -718,6 +729,10 @@ impl App {
     fn save_to_ver(&mut self, path: PathBuf, ver: crate::dwg::DwgVer) {
         let path = if path.extension().is_none() { path.with_extension("dxf") } else { path };
         let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        // campi: DataSalvataggio e NomeFile prendono i valori nuovi prima di scrivere
+        self.eng.st.file_name = Some(path.to_string_lossy().to_string());
+        self.eng.st.field_info.save_date = Some(gbcad_cmd::fields::now_secs());
+        self.eng.update_fields();
         let r12 = self.save_r12;
         let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
         // il DWG si scrive dal DXF 2000 anche se per il DXF è scelto R12
@@ -1043,6 +1058,21 @@ impl App {
                     Space::Layout(i) => self.page_setup = Some(crate::plotdlg::PageSetup::new(&self.eng.st.doc, i)),
                     Space::Model => self.eng.st.msg("IMPOSTAPAGINA: passare a un layout per sceglierne il foglio."),
                 },
+                "field" => {
+                    // dopo «Seleziona oggetto» la finestra torna con l'oggetto scelto
+                    if self.field_picking {
+                        self.field_picking = false;
+                        let id = self.eng.st.sel.first().copied();
+                        self.eng.st.sel.clear();
+                        let d = self.field_dlg.get_or_insert_with(Default::default);
+                        if id.is_some() {
+                            d.obj = id;
+                        }
+                    } else {
+                        self.field_dlg = Some(Default::default());
+                    }
+                }
+                "dwgprops" => self.props_dlg = Some(crate::fieldsui::PropsDlg::new(&self.eng)),
                 "recover" => {
                     self.recover_list = crate::recover::orphans();
                     self.show_recover = true;
@@ -3664,6 +3694,26 @@ impl App {
             let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &cand, raw, picktol) } else { None };
             drop(cand);
 
+            // campi: sfondo grigio come in AutoCAD (FIELDDISPLAY), solo a video
+            if !doc.fields.is_empty() {
+                let mut last = 0;
+                for (id, _) in doc.fields.keys() {
+                    if *id == last {
+                        continue;
+                    }
+                    last = *id;
+                    if let Some(e) = disp_ents.iter().find(|e| e.id == *id) {
+                        let bb = doc.entity_bbox(e);
+                        if !bb.is_empty() {
+                            let r = Rect::from_two_pos(render::pos(&m, bb.min), render::pos(&m, bb.max)).expand(1.0);
+                            if r.intersects(rect) {
+                                painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(128, 128, 128, 70));
+                            }
+                        }
+                    }
+                }
+            }
+
             // selezione evidenziata e grip
             let accent = Color32::from_rgb(90, 160, 255);
             // senza comando: blu pieno con i grip; durante un comando (COPIA, SPOSTA…): tratteggiati come in AutoCAD
@@ -4372,6 +4422,7 @@ impl App {
         panels::help_window(ctx, &mut self.show_help, &mut self.eng);
         self.links_window(ctx);
         self.recover_window(ctx);
+        self.fields_windows(ctx);
         if let Some(ps) = &mut self.page_setup {
             match ps.show(ctx, &self.eng.st.doc) {
                 Some(Some((w, h))) => {
@@ -4415,6 +4466,8 @@ impl App {
                 if matches!(r, crate::plotdlg::PlotResult::Ok) {
                     let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Disegno1".into());
                     if let Some(path) = rfd::FileDialog::new().add_filter(fmt.to_uppercase(), &[fmt]).set_file_name(format!("{base}.{fmt}")).save_file() {
+                        self.eng.st.field_info.plot_date = Some(gbcad_cmd::fields::now_secs());
+                        self.eng.update_fields();
                         let sheet = gbcad_plot::plot(&self.eng.st.doc, &settings);
                         let res = if fmt == "svg" { std::fs::write(&path, gbcad_plot::write_svg(&sheet)) } else { std::fs::write(&path, gbcad_plot::write_pdf(&sheet)) };
                         match res {
@@ -4722,6 +4775,41 @@ impl App {
 
     /// COLLEGAMENTI: manuale e video.
     /// Gestione recupero disegni: apre o elimina i salvataggi automatici rimasti.
+    fn fields_windows(&mut self, ctx: &egui::Context) {
+        if let (Some(d), false) = (&mut self.field_dlg, self.field_picking) {
+            match d.show(ctx, &self.eng) {
+                Some(crate::fieldsui::FieldAction::Insert(c)) => {
+                    self.field_dlg = None;
+                    self.eng.insert_field(&c);
+                }
+                Some(crate::fieldsui::FieldAction::PickObject) => {
+                    self.field_picking = true;
+                    self.eng.st.sel.clear();
+                    self.run("fieldpick");
+                }
+                Some(crate::fieldsui::FieldAction::Cancel) => self.field_dlg = None,
+                None => {}
+            }
+        }
+        if self.field_picking && self.eng.is_idle() && self.eng.st.panel_request.is_none() {
+            // scelta annullata con Esc: torna la finestra
+            self.field_picking = false;
+        }
+        if let Some(d) = &mut self.props_dlg {
+            if let Some(r) = d.show(ctx, &self.eng) {
+                self.props_dlg = None;
+                if let Some(p) = r {
+                    if p != self.eng.st.doc.props {
+                        self.eng.st.checkpoint("Proprietà disegno");
+                        self.eng.st.doc.props = p;
+                        self.eng.st.fields_now = true;
+                        self.eng.sync_assoc();
+                    }
+                }
+            }
+        }
+    }
+
     fn recover_window(&mut self, ctx: &egui::Context) {
         if !self.show_recover {
             return;

@@ -16,6 +16,7 @@ mod civil;
 pub mod express;
 mod gc;
 mod xref;
+pub mod fields;
 pub mod draw;
 mod form;
 mod tools;
@@ -300,6 +301,12 @@ pub struct State {
     pub bvmode: bool,
     /// finestra di stampa scelta con «Finestra<» (la legge la finestra Stampa)
     pub plot_window: Option<BBox>,
+    /// dati esterni per i campi (date, file, fogli): li aggiorna l'interfaccia
+    pub field_info: gbcad_core::field::FieldInfo,
+    /// campo scelto nella finestra «Campo», in attesa del punto
+    pub pending_field: Option<String>,
+    /// ricalcolare i campi a comando finito anche se il disegno non è cambiato
+    pub fields_now: bool,
 }
 
 impl State {
@@ -417,6 +424,9 @@ impl Engine {
                 vba_request: None,
                 bvmode: false,
                 plot_window: None,
+                field_info: Default::default(),
+                pending_field: None,
+                fields_now: false,
             },
             active: None,
             last_cmd: None,
@@ -455,6 +465,8 @@ impl Engine {
         self.st.doc = doc;
         self.st.history.clear();
         self.st.sel.clear();
+        self.update_fields();
+        self.st.assoc_rev = self.st.doc.rev.0;
         self.st.modified = false;
     }
 
@@ -492,7 +504,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| fields::make(name)).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;
@@ -515,9 +527,10 @@ impl Engine {
 
     /// Ricalcola i tratteggi associativi se il disegno è cambiato (da chiamare a comando finito).
     pub fn sync_assoc(&mut self) {
-        if self.active.is_some() || self.st.doc.rev.0 == self.st.assoc_rev {
+        if self.active.is_some() || (self.st.doc.rev.0 == self.st.assoc_rev && !self.st.fields_now) {
             return;
         }
+        self.update_fields();
         for m in gbcad_core::assoc::sync_hatches(&mut self.st.doc) {
             self.st.msg(m);
         }
@@ -846,6 +859,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_fields;
 #[cfg(test)]
 mod tests_cadplus;
 #[cfg(test)]
