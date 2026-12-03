@@ -437,6 +437,7 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("doclinks", "Collegamenti a manuale e video", &["COLLEGAMENTI", "LINK"]),
     ("theme", "Tema colori chiaro/scuro dell'interfaccia", &["COLORTHEME", "TEMA", "TEMACOLORI"]),
     ("pagesetup", "Imposta pagina: foglio del layout (formati salvati)", &["PAGESETUP", "IMPOSTAPAGINA", "IMPOSTAPAG"]),
+    ("savetime", "Intervallo del salvataggio automatico in minuti", &["SAVETIME", "TEMPOSALVATAGGIO", "SALVAAUTOMATICO"]),
     ("drawingrecovery", "Gestione recupero disegni (salvataggi automatici)", &["DRAWINGRECOVERY", "RECUPERODISEGNI", "DRM"]),
     ("odaponte", "Converte DWG/DXF in un'altra versione DWG (2000-2018)", &["CONVERTIVERSIONE", "PONTEODA", "ODA", "ODAFC"]),
     ("fileforget", "Scollega il disegno dal suo file (Salva chiederà dove)", &["SCOLLEGA"]),

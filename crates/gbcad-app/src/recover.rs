@@ -32,6 +32,21 @@ pub fn write(doc: &gbcad_core::Document, sv: &Path, orig: Option<&Path>) -> std:
     std::fs::write(sv.with_extension("txt"), format!("{}\n{}\n", std::process::id(), orig.map(|p| p.display().to_string()).unwrap_or_default()))
 }
 
+/// ISAVEBAK: prima di sovrascrivere un disegno, la versione precedente diventa `nome.bak`.
+pub fn backup(path: &Path) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    let bak = path.with_extension("bak");
+    std::fs::copy(path, &bak).ok().map(|_| bak)
+}
+
+/// La copia .bak di un disegno, se c'è (per la gestione recupero disegni).
+pub fn bak_of(orig: &Path) -> Option<PathBuf> {
+    let b = orig.with_extension("bak");
+    b.is_file().then_some(b)
+}
+
 pub fn remove(sv: &Path) {
     let _ = std::fs::remove_file(sv);
     let _ = std::fs::remove_file(sv.with_extension("txt"));
@@ -139,6 +154,15 @@ impl Autosave {
         }
     }
 
+    /// Copia di sicurezza subito (dopo un errore interno), anche senza modifiche.
+    pub fn write_now(&mut self, doc: &gbcad_core::Document, orig: Option<&Path>) -> Result<PathBuf, String> {
+        let sv = file_for(orig).ok_or("cartella delle impostazioni non trovata")?;
+        write(doc, &sv, orig).map_err(|e| e.to_string())?;
+        self.file = Some(sv.clone());
+        self.last = Instant::now();
+        Ok(sv)
+    }
+
     /// Uscita normale o disegno chiuso: la copia non serve più.
     pub fn clear(&mut self) {
         if let Some(f) = self.file.take() {
@@ -150,6 +174,8 @@ impl Autosave {
 
 pub enum Action {
     Open(Entry),
+    /// apre la copia .bak del disegno originale
+    OpenBak(PathBuf),
     Delete(Entry),
 }
 
@@ -186,6 +212,11 @@ pub fn show(ctx: &egui::Context, list: &[Entry], open: &mut bool) -> Option<Acti
                 ui.horizontal(|ui| {
                     if ui.button("Apri").on_hover_text("Apre la copia recuperata; salvala con un nome per tenerla").clicked() {
                         act = Some(Action::Open(e.clone()));
+                    }
+                    if let Some(b) = e.orig.as_deref().and_then(bak_of) {
+                        if ui.button("Apri .bak").on_hover_text(format!("Versione prima dell'ultimo salvataggio: {}", b.display())).clicked() {
+                            act = Some(Action::OpenBak(b));
+                        }
                     }
                     if ui.button("Elimina").clicked() {
                         act = Some(Action::Delete(e.clone()));
@@ -239,6 +270,27 @@ mod tests {
         assert!(f.exists());
         a.tick(&doc, false, None, 10.0);
         assert!(!f.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn copia_bak_prima_di_sovrascrivere() {
+        let d = std::env::temp_dir().join(format!("gbcad-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("Pianta.dxf");
+        assert!(backup(&f).is_none(), "niente da copiare se il file non c'è");
+        std::fs::write(&f, "vecchio").unwrap();
+        let b = backup(&f).unwrap();
+        std::fs::write(&f, "nuovo").unwrap();
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "vecchio");
+        assert_eq!(bak_of(&f), Some(b));
+        let mut a = Autosave::default();
+        std::env::set_var("GBCAD_CONFIG", &d);
+        let sv = a.write_now(&gbcad_core::Document::new(), Some(&f)).unwrap();
+        assert!(sv.exists());
+        a.clear();
+        assert!(!sv.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

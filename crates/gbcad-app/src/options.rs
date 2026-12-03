@@ -183,7 +183,8 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                             ui.add_enabled(on, egui::DragValue::new(&mut p.savetime).range(1.0..=600.0).speed(1.0).fixed_decimals(0));
                             ui.label("minuti (SAVETIME)");
                         });
-                        note(ui, "Se il programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI).");
+                        ui.checkbox(&mut p.isavebak, "Crea una copia di backup (.bak) a ogni salvataggio (ISAVEBAK)");
+                        note(ui, "Se il programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI). Dopo un errore interno GB-CAD salva subito una copia di sicurezza.");
                     });
                     group(ui, "Salva con nome (tipo predefinito)", |ui| {
                         egui::ComboBox::from_id_salt("opt_dwg_ver").width(260.0).selected_text(u.dwg.label()).show_ui(ui, |ui| {
