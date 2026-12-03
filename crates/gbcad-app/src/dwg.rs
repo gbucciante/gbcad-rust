@@ -97,12 +97,13 @@ fn oda() -> Option<PathBuf> {
 /// Versione del DWG da scrivere (tutte con LibreDWG integrata; ODA File Converter se manca).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum DwgVer {
-    #[default]
     R2000,
     R2004,
     R2007,
     R2010,
     R2013,
+    /// Predefinita, come in AutoCAD (provata da GB: AutoCAD apre i DWG 2018 salvati da GB-CAD).
+    #[default]
     R2018,
 }
 

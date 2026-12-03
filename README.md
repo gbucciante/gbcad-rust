@@ -34,7 +34,8 @@ dentro il programma (crate `gbcad-dwg`). La conversione gira in un processo figl
   (dalla 0.14 LibreDWG scrive il formato 2004+, dalla 0.15 anche il 2007). Come in AutoCAD la versione
   si sceglie in *Salva con nome* (finestra *Tipo file* dopo il nome del file), e quella predefinita in
   *OPZIONI > Apri e salva* o nel menu *File*. «Salva» riusa la versione scelta con Salva con nome per quel
-  file. ODA File Converter (facoltativo, `GBCAD_ODA`) resta solo il ripiego se LibreDWG non ci riesce.
+  file. La predefinita è AutoCAD 2018, come in AutoCAD. ODA File Converter (facoltativo, `GBCAD_ODA`)
+  resta solo il ripiego se LibreDWG non ci riesce.
   Da riga di comando: `gbcad --dxf2dwg disegno.dxf disegno.dwg 2013`.
 
 Per compilare con LibreDWG:
