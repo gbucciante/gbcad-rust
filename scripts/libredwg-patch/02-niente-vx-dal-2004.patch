@@ -1,0 +1,37 @@
+--- a/src/in_dxf.c	2026-12-03 06:06:05.820282116 +0000
++++ b/src/in_dxf.c	2026-12-03 06:06:05.821932156 +0000
+@@ -739,6 +739,9 @@
+ 
+ // Target (dynapi) expects UTF8 strings.
+ // Unicode strings are UTF-8 with quoted \\U+
++/* GB-CAD: la versione DWG d'arrivo chiesta prima di leggere il DXF */
++static Dwg_Version_Type dxf_target_version = R_INVALID;
++
+ // Convert old asian MIF \\M+nxxxx to this \\U+XXXX repr. also.
+ static void
+ dxf_read_string (Bit_Chain *dat, char **string)
+@@ -12853,8 +12856,12 @@
+                            pair->value.u);
+               }
+             // special-case VIEWPORT -> VX.
++            /* GB-CAD: non nei DWG 2004 e successivi, che non hanno la
++               tabella VX (i lettori la trovano orfana e rifiutano il file) */
+             if (strEQc (name, "VIEWPORT") && dwg->header.version < R_2004
+-                && dwg->header.version > R_11 && pair->code == 5)
++                && dwg->header.version > R_11 && pair->code == 5
++                && (dxf_target_version == R_INVALID
++                    || dxf_target_version < R_2004))
+               {
+                 // dwg_add_VX -> API_ADD_TABLE may add object(s) and realloc
+                 // dwg->object[], invalidating obj. Re-fetch by index before
+@@ -18640,6 +18647,10 @@
+   Dxf_Pair *pair = NULL;
+   int error = 0;
+ 
++  /* GB-CAD: la versione chiesta dal chiamante (dxf2dwg --as), prima che
++     $ACADVER di un DXF 2000 la riporti al 2000 */
++  dxf_target_version = dwg->header.version;
++
+   loglevel = dwg->opts & DWG_OPTS_LOGLEVEL;
+   if (!dat->chain && dat->fh)
+     {

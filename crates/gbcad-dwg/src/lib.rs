@@ -1,6 +1,7 @@
 //! LibreDWG collegata dentro GB-CAD (per questo GB-CAD è distribuito con licenza GPL-3).
 //!
-//! Le funzioni convertono fra file: DWG → DXF per aprire, DXF → DWG (AutoCAD 2000) per salvare.
+//! Le funzioni convertono fra file: DWG → DXF per aprire, DXF → DWG per salvare, nelle versioni
+//! AutoCAD 2000, 2004, 2007, 2010, 2013 e 2018 (LibreDWG 0.15 scrive da sola anche il formato 2004+).
 //! LibreDWG lavora su percorsi di file in C: si passa sempre da una cartella temporanea con nomi
 //! semplici, così vanno bene anche percorsi con lettere accentate su Windows.
 
@@ -12,7 +13,7 @@ mod ffi {
     extern "C" {
         pub fn gbdwg_version() -> *const c_char;
         pub fn gbdwg_dwg_to_dxf(inp: *const c_char, out: *const c_char, do_free: c_int) -> c_int;
-        pub fn gbdwg_dxf_to_dwg(inp: *const c_char, out: *const c_char, do_free: c_int) -> c_int;
+        pub fn gbdwg_dxf_to_dwg(inp: *const c_char, out: *const c_char, ver: *const c_char, do_free: c_int) -> c_int;
     }
 }
 
@@ -71,17 +72,37 @@ pub fn dwg_to_dxf_file(dwg: &Path, dxf: &Path, free: bool) -> Result<(), String>
     }
 }
 
-/// Converte un file DXF in DWG AutoCAD 2000.
-pub fn dxf_to_dwg_file(dxf: &Path, dwg: &Path, free: bool) -> Result<(), String> {
+/// Le versioni DWG che LibreDWG collegata sa scrivere, come anni di AutoCAD.
+pub const WRITE_YEARS: [&str; 6] = ["2000", "2004", "2007", "2010", "2013", "2018"];
+
+/// L'intestazione dei file DWG di ogni versione (i primi 6 byte).
+pub fn magic(year: &str) -> Option<&'static str> {
+    Some(match year {
+        "2000" => "AC1015",
+        "2004" => "AC1018",
+        "2007" => "AC1021",
+        "2010" => "AC1024",
+        "2013" => "AC1027",
+        "2018" => "AC1032",
+        _ => return None,
+    })
+}
+
+/// Converte un file DXF in DWG della versione `year` ("2000", "2004", "2007", "2010", "2013", "2018").
+pub fn dxf_to_dwg_file(dxf: &Path, dwg: &Path, year: &str, free: bool) -> Result<(), String> {
     #[cfg(libredwg)]
     {
+        if !WRITE_YEARS.contains(&year) {
+            return Err(format!("versione DWG {year} non prevista"));
+        }
         let (i, o) = (cpath(dxf)?, cpath(dwg)?);
-        let r = unsafe { ffi::gbdwg_dxf_to_dwg(i.as_ptr(), o.as_ptr(), free as i32) };
+        let v = std::ffi::CString::new(format!("r{year}")).unwrap();
+        let r = unsafe { ffi::gbdwg_dxf_to_dwg(i.as_ptr(), o.as_ptr(), v.as_ptr(), free as i32) };
         return if r >= 128 || !dwg.is_file() { Err(format!("LibreDWG non è riuscita a scrivere il DWG ({})", error_text(r))) } else { Ok(()) };
     }
     #[allow(unreachable_code)]
     {
-        let _ = (dxf, dwg, free);
+        let _ = (dxf, dwg, year, free);
         Err("LibreDWG non è collegata in questa versione di GB-CAD".into())
     }
 }
@@ -104,20 +125,23 @@ mod tests {
         doc.add(gbcad_core::Geom::Line { a: gbcad_core::P2::new(0.0, 0.0), b: gbcad_core::P2::new(100.0, 50.0) });
         doc.add(gbcad_core::Geom::Circle { c: gbcad_core::P2::new(50.0, 50.0), r: 25.0 });
         std::fs::write(&a, gbcad_dxf::write_dxf_2000(&doc)).unwrap();
-        dxf_to_dwg_file(&a, &b, true).unwrap();
-        let head = std::fs::read(&b).unwrap();
-        assert_eq!(&head[..6], b"AC1015", "DWG AutoCAD 2000");
-        dwg_to_dxf_file(&b, &c, true).unwrap();
-        let (d2, _) = gbcad_dxf::read_dxf_bytes(&std::fs::read(&c).unwrap()).unwrap();
-        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
-        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)));
+        for year in WRITE_YEARS {
+            dxf_to_dwg_file(&a, &b, year, true).unwrap();
+            let head = std::fs::read(&b).unwrap();
+            assert_eq!(&head[..6], magic(year).unwrap().as_bytes(), "DWG AutoCAD {year}");
+            dwg_to_dxf_file(&b, &c, true).unwrap();
+            let (d2, _) = gbcad_dxf::read_dxf_bytes(&std::fs::read(&c).unwrap()).unwrap();
+            assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })), "linea in {year}");
+            assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)), "cerchio in {year}");
+        }
+        assert!(dxf_to_dwg_file(&a, &b, "1999", true).is_err());
         // le correzioni a LibreDWG (scripts/libredwg-patch): altezza dei testi multilinea,
         // rotazione e blocco delle quote ruotate
         let mut doc = gbcad_core::Document::new();
         doc.add(gbcad_core::Geom::MText { p: gbcad_core::P2::new(0.0, 0.0), height: 3.5, width: 40.0, rot: 0.0, value: "testo".into(), style: "Standard".into(), attach: 1 });
         doc.add(gbcad_core::Geom::Dim { kind: gbcad_core::DimKind::Rotated(std::f64::consts::FRAC_PI_2), p1: gbcad_core::P2::new(0.0, 0.0), p2: gbcad_core::P2::new(0.0, 50.0), dim_pt: gbcad_core::P2::new(-10.0, 0.0), text: String::new(), height: 0.0, style: "Standard".into() });
         std::fs::write(&a, gbcad_dxf::write_dxf_2000(&doc)).unwrap();
-        dxf_to_dwg_file(&a, &b, true).unwrap();
+        dxf_to_dwg_file(&a, &b, "2000", true).unwrap();
         dwg_to_dxf_file(&b, &c, true).unwrap();
         let text = String::from_utf8_lossy(&std::fs::read(&c).unwrap()).replace('\r', "");
         let (d3, _) = gbcad_dxf::read_dxf(&text).unwrap();
