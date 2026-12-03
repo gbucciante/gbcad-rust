@@ -1,0 +1,25 @@
+--- a/src/in_dxf.c
++++ b/src/in_dxf.c
+@@ -10461,6 +10461,22 @@
+               else
+                 goto search_field;
+             }
++          else if (obj->fixedtype == DWG_TYPE_DIMENSION_ALIGNED
++                   && (pair->code == 50 || pair->code == 52))
++            {
++              /* GB-CAD: 50 (rotazione) e 52 (obliquità) vengono prima di
++                 "100 AcDbRotatedDimension": la ricerca generica li metteva
++                 nell'obliquità della quota allineata */
++              BITCODE_BD ang = deg2rad (pair->value.d);
++              UPGRADE_ENTITY (DIMENSION_ALIGNED, DIMENSION_LINEAR)
++              dwg_dynapi_entity_set_value (
++                  _obj, "DIMENSION_LINEAR",
++                  pair->code == 50 ? "dim_rotation" : "oblique_angle", &ang,
++                  1);
++              LOG_TRACE ("%s.%s = %f [BD %d]\n", name,
++                         pair->code == 50 ? "dim_rotation" : "oblique_angle",
++                         ang, pair->code);
++            }
+           else if (obj->fixedtype == DWG_TYPE_MTEXT
+                    && (pair->code == 40 || pair->code == 41))
+             {
