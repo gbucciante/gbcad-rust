@@ -1,6 +1,6 @@
---- a/src/in_dxf.c
-+++ b/src/in_dxf.c
-@@ -10461,6 +10461,22 @@
+--- a/src/in_dxf.c	2026-12-03 05:56:41.867942735 +0000
++++ b/src/in_dxf.c	2026-12-03 05:56:41.871459927 +0000
+@@ -14704,6 +14704,22 @@
                else
                  goto search_field;
              }
@@ -8,7 +8,7 @@
 +                   && (pair->code == 50 || pair->code == 52))
 +            {
 +              /* GB-CAD: 50 (rotazione) e 52 (obliquità) vengono prima di
-+                 "100 AcDbRotatedDimension": la ricerca generica li metteva
++                 "100 AcDbRotatedDimension": la ricerca generica metteva il 50
 +                 nell'obliquità della quota allineata */
 +              BITCODE_BD ang = deg2rad (pair->value.d);
 +              UPGRADE_ENTITY (DIMENSION_ALIGNED, DIMENSION_LINEAR)
@@ -20,6 +20,6 @@
 +                         pair->code == 50 ? "dim_rotation" : "oblique_angle",
 +                         ang, pair->code);
 +            }
-           else if (obj->fixedtype == DWG_TYPE_MTEXT
-                    && (pair->code == 40 || pair->code == 41))
+           else if (obj->fixedtype == DWG_TYPE_MTEXT && pair->code == 46
+                    && in_embedobj)
              {

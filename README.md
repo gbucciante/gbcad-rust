@@ -30,26 +30,32 @@ dentro il programma (crate `gbcad-dwg`). La conversione gira in un processo figl
 
 - **Aprire**: tutte le versioni che LibreDWG legge (R13…2018). Se non ci riesce e c'è ODA File Converter,
   si riprova con quello.
-- **Salvare**: in DWG AutoCAD 2000 con LibreDWG, che scrive bene solo fino a quella versione. Per
-  2004, 2007, 2010, 2013 o 2018 serve **ODA File Converter** (facoltativo, gratuito): si sceglie la versione
-  in *File > Formato di salvataggio DWG*. GB-CAD lo trova nei percorsi d'installazione abituali o con
-  `GBCAD_ODA`.
+- **Salvare**: in DWG AutoCAD 2000, 2004, 2007, 2010, 2013 o 2018, tutto con LibreDWG 0.15 integrata
+  (dalla 0.14 LibreDWG scrive il formato 2004+, dalla 0.15 anche il 2007). Come in AutoCAD la versione
+  si sceglie in *Salva con nome* (finestra *Tipo file* dopo il nome del file), e quella predefinita in
+  *OPZIONI > Apri e salva* o nel menu *File*. «Salva» riusa la versione scelta con Salva con nome per quel
+  file. ODA File Converter (facoltativo, `GBCAD_ODA`) resta solo il ripiego se LibreDWG non ci riesce.
+  Da riga di comando: `gbcad --dxf2dwg disegno.dxf disegno.dwg 2013`.
 
 Per compilare con LibreDWG:
 
-    scripts/libredwg.sh          # scarica e compila LibreDWG 0.13.3 in target/libredwg-build
+    scripts/libredwg.sh          # scarica e compila LibreDWG 0.15 in target/libredwg-build
     cargo build --release        # build.rs la trova e la collega
 
 Lo script applica a LibreDWG le correzioni in `scripts/libredwg-patch` (GPL-3 come LibreDWG):
-altezza dei testi multilinea, rotazione e blocco delle quote nei DWG salvati, e conversione da DXF
-molto più veloce nei disegni grandi (da decine di secondi a meno di uno). Chi compila LibreDWG a
-mano le applica con `patch -p1 < file.patch` nella cartella dei sorgenti.
+rotazione delle quote ruotate nei DWG salvati, e niente tabella VX nei DWG 2004+ fatti da un DXF 2000
+(i lettori la trovano orfana e rifiutano il file). Le altre correzioni fatte per la 0.13.3 (testi
+multilinea, blocco delle quote, velocità coi DXF grandi) sono già dentro la 0.15. Chi compila LibreDWG
+a mano le applica con `patch -p1 < file.patch` nella cartella dei sorgenti.
 
-Prova con DWG veri: `scripts/prova-dwg.py CARTELLA_DWG` apre ogni DWG, lo risalva in DWG, lo
-riapre e confronta oggetti, blocchi, layer ed estensioni (per esempio con i 139 DWG di prova dei
-sorgenti di LibreDWG, `test/test-data`: 137 tornano identici; le due differenze sono i blocchi
-delle frecce che GB-CAD aggiunge). Non si leggono ancora i solidi e le regioni ACIS (3DSOLID,
-REGION), le linee infinite (XLINE, RAY) e le tolleranze geometriche (TOLERANCE).
+Prova con DWG veri: `scripts/prova-dwg.py CARTELLA_DWG` apre ogni DWG, lo risalva in DWG in tutte le
+versioni (o in quelle di `DWG_VERSIONI=2000,2018`), lo riapre e confronta oggetti, blocchi, layer ed
+estensioni. Con `DWG_LETTORE` aggiunge un secondo lettore indipendente da LibreDWG:
+`scripts/dwgstat-libdxfrw.cpp` con la libdxfrw di LibreCAD (con `scripts/libdxfrw-prova.patch`, due
+correzioni alla libdxfrw: i riferimenti relativi agli attributi dei blocchi e le finestre nei DWG 2004).
+Con i 142 DWG di prova dei sorgenti di LibreDWG (`test/test-data`) vedi i risultati nella PR. Non si
+leggono ancora i solidi e le regioni ACIS (3DSOLID, REGION), le linee infinite (XLINE, RAY) e le
+tolleranze geometriche (TOLERANCE).
 
 Si può indicare un'altra installazione con `LIBREDWG_DIR` (cartella con `lib/libredwg.a`) e
 `LIBREDWG_SRC` (sorgenti già configurati, per gli header interni). Se LibreDWG non c'è, GB-CAD si
@@ -76,7 +82,7 @@ Impostazioni > App.
 
 | funzione | programmi | dove li cerca |
 |---|---|---|
-| DWG nelle versioni dopo la 2000 | ODA File Converter | `GBCAD_ODA`, poi i percorsi d'installazione abituali |
+| DWG che LibreDWG non riesce a leggere o scrivere (ripiego) | ODA File Converter | `GBCAD_ODA`, poi i percorsi d'installazione abituali |
 
 - I PDF (INSERISCIPDF, PDFIMPORT) si leggono dentro GB-CAD con la libreria `hayro` (Rust puro):
   Poppler non serve più.
@@ -106,7 +112,7 @@ Nella cartella di configurazione (Windows `%APPDATA%\GB-CAD`, altrove `~/.config
 
 ![Tema chiaro con icone monocromatiche](docs/schermata-tema-chiaro.png)
 
-`GBCAD_PICK=percorso` salta le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
+`GBCAD_PICK=percorso` (aprire) e `GBCAD_SAVE=percorso` (Salva con nome) saltano le finestre di scelta file: serve solo alle prove automatiche dell'interfaccia.
 
 ## Disegni grandi
 
@@ -220,8 +226,8 @@ QQUIT, REDIR/REDIRMODE, VPSYNC, RTUCS, QLATTACH/QLATTACHSET/QLDETACHSET, MKLTYPE
 Le barre **Express** e **CadTools** (topografia e strade, come nella versione web) e il menu **CadTools**
 si accendono dalla barra dei menu. Dalla versione web: AGGIORNAQUOTE, FINESTREMULTIPLE, FINESTRAMAX/VPMIN,
 VISTAG, MOSTRAVINCOLI, WIPEOUTFRAME, BARREFUORI e NASTROFUORI (barre o barra multifunzione in una finestra
-a parte, per il secondo schermo), PULSANTI, MANUALE, VIDEO, COLLEGAMENTI, CONVERTIVERSIONE (con ODA File
-Converter), SCOLLEGA, INVERTIPL.
+a parte, per il secondo schermo), PULSANTI, MANUALE, VIDEO, COLLEGAMENTI, CONVERTIVERSIONE (DWG
+2000-2018), SCOLLEGA, INVERTIPL.
 
 ![Express Tools](docs/schermata-express-tools.png)
 

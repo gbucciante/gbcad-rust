@@ -185,13 +185,16 @@ pub fn show(ctx: &egui::Context, u: &mut OptionsUi, config_dir: &str, dicts: &st
                         });
                         note(ui, "Se il programma si chiude male, al riavvio si apre la Gestione recupero disegni (RECUPERODISEGNI).");
                     });
-                    group(ui, "Salvataggio DWG", |ui| {
-                        for v in DwgVer::ALL {
-                            let label = if v == DwgVer::R2000 { "AutoCAD 2000 (LibreDWG integrata)".to_string() } else { format!("AutoCAD {} (ODA File Converter)", v.year()) };
-                            ui.add_enabled_ui(v == DwgVer::R2000 || oda, |ui| ui.radio_value(&mut u.dwg, v, label));
-                        }
-                        if !oda {
-                            note(ui, "Per le versioni dopo la 2000 serve ODA File Converter (gratuito), trovato nei percorsi abituali o con GBCAD_ODA.");
+                    group(ui, "Salva con nome (tipo predefinito)", |ui| {
+                        egui::ComboBox::from_id_salt("opt_dwg_ver").width(260.0).selected_text(u.dwg.label()).show_ui(ui, |ui| {
+                            for v in DwgVer::ALL.into_iter().rev() {
+                                ui.add_enabled_ui(v.writable(), |ui| ui.selectable_value(&mut u.dwg, v, v.label()));
+                            }
+                        });
+                        if gbcad_dwg::linked() {
+                            note(ui, &format!("Tutte le versioni si scrivono con LibreDWG {} integrata.{}", gbcad_dwg::version().unwrap_or_default(), if oda { " ODA File Converter resta il ripiego se un file non riesce." } else { "" }));
+                        } else if !oda {
+                            note(ui, "Questa versione è senza LibreDWG integrata: per i DWG dopo il 2000 serve ODA File Converter (gratuito), trovato nei percorsi abituali o con GBCAD_ODA.");
                         }
                     });
                 }

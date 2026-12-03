@@ -1,8 +1,8 @@
 //! DWG: LibreDWG è collegata dentro GB-CAD (crate gbcad-dwg, GPL-3) e legge e scrive i DWG da sola.
 //! La conversione gira in un processo figlio dello stesso programma (`gbcad --dwg2dxf …`): se un
 //! DWG danneggiato fa cadere LibreDWG, il disegno aperto resta al sicuro.
-//! ODA File Converter, se installato, resta l'alternativa per salvare nelle versioni DWG più recenti
-//! (LibreDWG scrive bene fino ad AutoCAD 2000) e per i DWG che LibreDWG non riesce a leggere.
+//! LibreDWG 0.15 scrive i DWG AutoCAD 2000, 2004, 2007, 2010, 2013 e 2018. ODA File Converter, se
+//! installato, resta solo il ripiego per i file che LibreDWG non riesce a leggere o a scrivere.
 //! Gli strumenti esterni dwg2dxf/dxf2dwg servono solo alle versioni compilate senza LibreDWG.
 
 use std::path::{Path, PathBuf};
@@ -94,7 +94,7 @@ fn oda() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Versione del DWG da scrivere: AutoCAD 2000 con LibreDWG, le altre con ODA File Converter.
+/// Versione del DWG da scrivere (tutte con LibreDWG integrata; ODA File Converter se manca).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum DwgVer {
     #[default]
@@ -121,6 +121,14 @@ impl DwgVer {
     pub fn from_year(y: &str) -> Option<DwgVer> {
         DwgVer::ALL.into_iter().find(|v| v.year() == y.trim())
     }
+    /// Come nel "Tipo file" di Salva con nome di AutoCAD.
+    pub fn label(self) -> String {
+        format!("AutoCAD {} Disegno (*.dwg)", self.year())
+    }
+    /// Si può scrivere: con LibreDWG integrata tutte, altrimenti serve ODA (o dxf2dwg per il 2000).
+    pub fn writable(self) -> bool {
+        gbcad_dwg::linked() || oda_available() || (self == DwgVer::R2000 && which("dxf2dwg").is_some())
+    }
     fn oda(self) -> String {
         format!("ACAD{}", self.year())
     }
@@ -141,12 +149,14 @@ pub fn available() -> Option<String> {
     which("dwg2dxf").map(|p| format!("LibreDWG ({})", p.display()))
 }
 
-/// Il processo figlio: `gbcad --dwg2dxf IN OUT` o `gbcad --dxf2dwg IN OUT`. Ritorna il codice d'uscita.
+/// Il processo figlio: `gbcad --dwg2dxf IN OUT` o `gbcad --dxf2dwg IN OUT [ANNO]` (ANNO = 2000, 2004,
+/// 2007, 2010, 2013 o 2018; senza, 2018). Ritorna il codice d'uscita.
 pub fn child_main(args: &[String]) -> Option<i32> {
     let (op, inp, out) = (args.get(1)?, args.get(2)?, args.get(3)?);
+    let year = args.get(4).map(|s| s.trim_start_matches(['r', 'R']).to_string()).unwrap_or_else(|| "2018".into());
     let r = match op.as_str() {
         "--dwg2dxf" => gbcad_dwg::dwg_to_dxf_file(Path::new(inp), Path::new(out), false),
-        "--dxf2dwg" => gbcad_dwg::dxf_to_dwg_file(Path::new(inp), Path::new(out), false),
+        "--dxf2dwg" => gbcad_dwg::dxf_to_dwg_file(Path::new(inp), Path::new(out), &year, false),
         _ => return None,
     };
     Some(match r {
@@ -160,17 +170,22 @@ pub fn child_main(args: &[String]) -> Option<i32> {
 
 /// Converte con LibreDWG integrata in un processo figlio. Nelle prove (dove l'eseguibile è quello
 /// delle prove) si converte direttamente.
-fn linked_convert(op: &str, inp: &Path, out: &Path) -> Result<(), String> {
+fn linked_convert(op: &str, inp: &Path, out: &Path, year: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let is_gbcad = exe.file_stem().is_some_and(|s| s == "gbcad");
     if !is_gbcad {
-        return if op == "--dwg2dxf" { gbcad_dwg::dwg_to_dxf_file(inp, out, true) } else { gbcad_dwg::dxf_to_dwg_file(inp, out, true) };
+        return if op == "--dwg2dxf" { gbcad_dwg::dwg_to_dxf_file(inp, out, true) } else { gbcad_dwg::dxf_to_dwg_file(inp, out, year, true) };
     }
     // gli errori del figlio in un file (una pipe piena lo bloccherebbe); se LibreDWG gira a vuoto
     // (succede con alcuni DXF complessi) il figlio si ferma dopo GBCAD_DWG_TIMEOUT secondi (180)
     let errf = out.with_extension("err.txt");
     let ef = std::fs::File::create(&errf).map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe).arg(op).arg(inp).arg(out).stdout(std::process::Stdio::null()).stderr(ef).spawn().map_err(|e| e.to_string())?;
+    let mut c = Command::new(exe);
+    c.arg(op).arg(inp).arg(out);
+    if op == "--dxf2dwg" {
+        c.arg(year);
+    }
+    let mut child = c.stdout(std::process::Stdio::null()).stderr(ef).spawn().map_err(|e| e.to_string())?;
     let limit = std::env::var("GBCAD_DWG_TIMEOUT").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(180);
     let t0 = std::time::Instant::now();
     let status = loop {
@@ -224,7 +239,7 @@ pub fn dwg_to_dxf(dwg: &Path) -> Result<Vec<u8>, String> {
     let mut errs = vec![];
     if gbcad_dwg::linked() {
         let out = tmp.join("disegno.dxf");
-        match linked_convert("--dwg2dxf", &inp, &out) {
+        match linked_convert("--dwg2dxf", &inp, &out, "") {
             Ok(()) => return std::fs::read(out).map_err(|e| e.to_string()),
             Err(e) => errs.push(e),
         }
@@ -255,17 +270,25 @@ pub fn dxf_to_dwg(dxf: &str, dwg: &Path, ver: DwgVer) -> Result<(), String> {
     let inp = tmp.join("disegno.dxf");
     std::fs::write(&inp, dxf).map_err(|e| e.to_string())?;
     let out = tmp.join("disegno.dwg");
-    if ver == DwgVer::R2000 && gbcad_dwg::linked() {
-        linked_convert("--dxf2dwg", &inp, &out)?;
-        std::fs::copy(&out, dwg).map_err(|e| e.to_string())?;
-        return Ok(());
+    let mut errs = vec![];
+    if gbcad_dwg::linked() {
+        match linked_convert("--dxf2dwg", &inp, &out, ver.year()) {
+            Ok(()) => {
+                std::fs::copy(&out, dwg).map_err(|e| e.to_string())?;
+                return Ok(());
+            }
+            Err(e) => errs.push(e),
+        }
     }
     if let Some(conv) = oda() {
-        let b = oda_convert(&conv, &inp, "dxf", "dwg", &ver.oda())?;
+        let b = oda_convert(&conv, &inp, "dxf", "dwg", &ver.oda()).map_err(|e| { errs.push(e); errs.join("; ") })?;
         return std::fs::write(dwg, b).map_err(|e| e.to_string());
     }
+    if !errs.is_empty() {
+        return Err(errs.join("; "));
+    }
     if ver != DwgVer::R2000 {
-        return Err(format!("per salvare in DWG {} serve ODA File Converter (variabile GBCAD_ODA); con LibreDWG integrata si salva in DWG 2000", ver.year()));
+        return Err(format!("per salvare in DWG {} serve GB-CAD con LibreDWG integrata oppure ODA File Converter (variabile GBCAD_ODA)", ver.year()));
     }
     if let Some(conv) = which("dxf2dwg") {
         let o = tool_cmd(&conv).arg("-y").arg("-o").arg(&out).arg(&inp).output().map_err(|e| e.to_string())?;
@@ -294,11 +317,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gbcad-dwgtest-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let dwg = dir.join("prova.dwg");
-        super::dxf_to_dwg(&dxf, &dwg, super::DwgVer::R2000).unwrap();
-        assert!(std::fs::metadata(&dwg).unwrap().len() > 1000);
-        let back = super::dwg_to_dxf(&dwg).unwrap();
-        let (d2, _) = gbcad_dxf::read_dxf_bytes(&back).unwrap();
-        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
-        assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)));
+        let vers: &[super::DwgVer] = if gbcad_dwg::linked() { &super::DwgVer::ALL } else { &[super::DwgVer::R2000] };
+        for &v in vers {
+            super::dxf_to_dwg(&dxf, &dwg, v).unwrap();
+            assert!(std::fs::metadata(&dwg).unwrap().len() > 1000);
+            if let Some(m) = gbcad_dwg::magic(v.year()) {
+                assert_eq!(&std::fs::read(&dwg).unwrap()[..6], m.as_bytes(), "intestazione DWG {}", v.year());
+            }
+            let back = super::dwg_to_dxf(&dwg).unwrap();
+            let (d2, _) = gbcad_dxf::read_dxf_bytes(&back).unwrap();
+            assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Line { .. })));
+            assert!(d2.model.iter().any(|e| matches!(e.geom, gbcad_core::Geom::Circle { r, .. } if (r - 25.0).abs() < 1e-9)));
+        }
     }
 }

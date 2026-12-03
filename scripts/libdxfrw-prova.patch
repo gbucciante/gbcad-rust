@@ -1,0 +1,57 @@
+diff --git a/src/drw_entities.cpp b/src/drw_entities.cpp
+index d4d09cd..7e31503 100644
+--- a/src/drw_entities.cpp
++++ b/src/drw_entities.cpp
+@@ -9770,7 +9770,7 @@ bool DRW_Insert::parseDwg(DRW::Version version, dwgBuffer *buf, std::uint32_t bs
+                                        handleEndBit))
+         return fail();
+     dwgHandle parsedBlockRecH;
+-    if (!readBoundedDwgHandle(handleProbe, handleEndBit, 0, false,
++    if (!readBoundedDwgHandle(handleProbe, handleEndBit, handle, true,
+                               parsedBlockRecH))
+         return fail();
+     dwgHandle parsedSeqendH;
+@@ -9785,12 +9785,12 @@ bool DRW_Insert::parseDwg(DRW::Version version, dwgBuffer *buf, std::uint32_t bs
+             return fail();
+         if (version < DRW::AC1018) {//2000-
+             dwgHandle attH;
+-            if (!readBoundedDwgHandle(handleProbe, handleEndBit, 0, false,
++            if (!readBoundedDwgHandle(handleProbe, handleEndBit, handle, true,
+                                       attH))
+                 return fail();
+             DRW_DBG("first attrib Handle: "); DRW_DBGHL(attH.code, attH.size, attH.ref); DRW_DBG("\n");
+             parsedAttribHandles.push_back(attH);
+-            if (!readBoundedDwgHandle(handleProbe, handleEndBit, 0, false,
++            if (!readBoundedDwgHandle(handleProbe, handleEndBit, handle, true,
+                                       attH))
+                 return fail();
+             DRW_DBG("second attrib Handle: "); DRW_DBGHL(attH.code, attH.size, attH.ref); DRW_DBG("\n");
+@@ -9798,14 +9798,14 @@ bool DRW_Insert::parseDwg(DRW::Version version, dwgBuffer *buf, std::uint32_t bs
+         } else {
+             for (std::int32_t i=0; i < objCount; ++i){
+                 dwgHandle attH;
+-                if (!readBoundedDwgHandle(handleProbe, handleEndBit, 0,
+-                                          false, attH))
++                if (!readBoundedDwgHandle(handleProbe, handleEndBit, handle,
++                                          true, attH))
+                     return fail();
+                 DRW_DBG("attrib Handle #"); DRW_DBG(i); DRW_DBG(": "); DRW_DBGHL(attH.code, attH.size, attH.ref); DRW_DBG("\n");
+                 parsedAttribHandles.push_back(attH);
+             }
+         }
+-        if (!readBoundedDwgHandle(handleProbe, handleEndBit, 0, false,
++        if (!readBoundedDwgHandle(handleProbe, handleEndBit, handle, true,
+                                   parsedSeqendH))
+             return fail();
+         DRW_DBG("seqendH Handle: "); DRW_DBGHL(parsedSeqendH.code, parsedSeqendH.size, parsedSeqendH.ref); DRW_DBG("\n");
+@@ -23151,8 +23151,9 @@ bool DRW_Viewport::parseDwg(DRW::Version version, dwgBuffer *buf, std::uint32_t
+     if (!ret || !buf->isGood() || !sBuf->isGood())
+         return fail();
+ 
++    // up to r2004 sBuf is buf, which is now in the handle stream
+     if (!buf->isGood() || !sBuf->isGood()
+-        || currentDwgBit(sBuf) > stringEndBit)
++        || (sBuf != buf && currentDwgBit(sBuf) > stringEndBit))
+         return fail();
+ 
+     dwgBuffer handleProbe = buf->forkIndependent();
