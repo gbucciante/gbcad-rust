@@ -802,6 +802,74 @@ impl Document {
         self.blocks.insert(name.to_string(), Block { name: name.to_string(), base: P2::ZERO, entities: ents, xref: Some(path.to_string()), dynamic: None });
     }
 
+    /// Scarica un riferimento esterno (SCARICA della gestione riferimenti): resta collegato ma
+    /// non si vede finché non si ricarica.
+    pub fn unload_xref(&mut self, name: &str) -> bool {
+        let dep = format!("{name}|");
+        let Some(b) = self.blocks.get_mut(name).filter(|b| b.xref.is_some()) else { return false };
+        b.entities.clear();
+        self.blocks.retain(|k, _| !k.starts_with(&dep));
+        self.touch();
+        true
+    }
+
+    /// Unisce un riferimento esterno al disegno (UNISCI / XBIND): diventa un blocco normale; i
+    /// blocchi e i livelli "rif|nome" diventano "rif$0$nome" come in AutoCAD.
+    pub fn bind_xref_into(&mut self, name: &str) -> bool {
+        if !self.blocks.get(name).is_some_and(|b| b.xref.is_some()) {
+            return false;
+        }
+        let dep = format!("{name}|");
+        let ren = |n: &str| match n.strip_prefix(&dep) {
+            Some(r) => format!("{name}$0${r}"),
+            None => n.to_string(),
+        };
+        let fix = |e: &mut Entity| {
+            if e.props.layer.starts_with(&dep) {
+                e.props.layer = ren(&e.props.layer);
+            }
+            if let Geom::Insert { name: n, .. } = &mut e.geom {
+                if n.starts_with(&dep) {
+                    *n = ren(n);
+                }
+            }
+        };
+        let old = std::mem::take(&mut self.blocks);
+        for (k, mut b) in old {
+            if k == name {
+                b.xref = None;
+            }
+            let nk = ren(&k);
+            b.name = nk.clone();
+            for e in &mut b.entities {
+                fix(e);
+            }
+            self.blocks.insert(nk, b);
+        }
+        for l in &mut self.layers {
+            if l.name.starts_with(&dep) {
+                l.name = ren(&l.name);
+            }
+        }
+        for e in self.model.iter_mut().chain(self.layouts.iter_mut().flat_map(|l| l.entities.iter_mut())) {
+            fix(e);
+        }
+        self.touch();
+        true
+    }
+
+    /// Cambia il percorso di un riferimento esterno (il contenuto si ricarica dopo).
+    pub fn repath_xref(&mut self, name: &str, path: &str) -> bool {
+        match self.blocks.get_mut(name).filter(|b| b.xref.is_some()) {
+            Some(b) => {
+                b.xref = Some(path.to_string());
+                self.touch();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Stacca un riferimento esterno: via il blocco, i suoi dipendenti, i livelli e gli inserimenti.
     pub fn detach_xref(&mut self, name: &str) -> usize {
         let dep = format!("{name}|");

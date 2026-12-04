@@ -78,7 +78,8 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     // immagini e riferimenti esterni
     ("imageattach", "Collega immagine raster", &["IMMAGINE", "IMAGEATTACH", "IAT", "IMM"]),
     ("xattach", "Collega riferimento esterno", &["XA", "XATTACH", "XRIFALLEGA"]),
-    ("xref", "Gestione riferimenti esterni", &["XR", "XREF", "XRIF", "RIFERIMENTI"]),
+    ("externalreferences", "Palette Riferimenti esterni (gestione riferimenti)", &["EXTERNALREFERENCES", "ER", "XREF", "XR", "RIFESTERNI", "GESTIONERIFERIMENTI"]),
+    ("xref", "Riferimenti esterni dalla riga di comando", &["-XREF", "-XR", "XRIF", "RIFERIMENTI", "-RIFESTERNI"]),
     // vista 3D
     ("3dorbit", "Orbita 3D", &["3DO", "3DORBIT", "3DORBITA", "ORBITA"]),
     ("plan", "Vista in pianta", &["PLAN", "PIANTA"]),

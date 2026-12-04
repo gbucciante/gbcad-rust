@@ -310,6 +310,8 @@ pub struct State {
     pub fields_now: bool,
     /// estrazione dati scelta nella finestra, in attesa del punto della tabella
     pub pending_extract: Option<gbcad_core::dataext::Extract>,
+    /// riferimenti esterni scaricati (restano collegati ma vuoti)
+    pub xref_unloaded: std::collections::BTreeSet<String>,
 }
 
 impl State {
@@ -431,6 +433,7 @@ impl Engine {
                 pending_field: None,
                 fields_now: false,
                 pending_extract: None,
+                xref_unloaded: Default::default(),
             },
             active: None,
             last_cmd: None,
@@ -469,6 +472,7 @@ impl Engine {
         self.st.doc = doc;
         self.st.history.clear();
         self.st.sel.clear();
+        self.st.xref_unloaded.clear();
         self.update_fields();
         self.st.assoc_rev = self.st.doc.rev.0;
         self.st.modified = false;

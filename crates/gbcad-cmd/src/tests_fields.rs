@@ -175,3 +175,28 @@ fn estrazione_dati_tabella_collegata_e_csv() {
     assert_eq!(csv.lines().count(), 4, "{csv}");
     assert!(csv.starts_with("Conteggio;Nome;LARGHEZZA"));
 }
+
+#[test]
+fn riferimenti_scarica_ricarica_unisci() {
+    let mut e = eng();
+    let mut x = Document::new();
+    x.ensure_layer("MURI");
+    x.current_layer = "MURI".into();
+    x.add(Geom::Line { a: P2::new(0.0, 0.0), b: P2::new(120.0, 0.0) });
+    e.attach_xref("/disegni/pianta.dwg", &x);
+    type_all(&mut e, &["0,0", "", ""]);
+    assert_eq!(e.st.doc.blocks["pianta"].entities.len(), 1);
+    type_all(&mut e, &["-XREF", "C", "pianta"]);
+    assert!(e.st.doc.blocks["pianta"].entities.is_empty());
+    assert!(e.st.xref_unloaded.contains("pianta"));
+    // «Ricarica tutti» salta gli scaricati solo se non nominati: qui si ricarica per nome
+    assert_eq!(e.reload_xrefs(|_| Ok(x.clone())), 0);
+    assert_eq!(e.reload_xrefs_named(Some("pianta"), |_| Ok(x.clone())), 1);
+    assert_eq!(e.st.doc.blocks["pianta"].entities.len(), 1);
+    type_all(&mut e, &["-XREF", "U", "pianta"]);
+    let b = &e.st.doc.blocks["pianta"];
+    assert!(b.xref.is_none());
+    assert_eq!(b.entities[0].props.layer, "pianta$0$MURI");
+    assert!(e.st.doc.layer("pianta$0$MURI").is_some());
+    assert!(e.st.doc.layer("pianta|MURI").is_none());
+}

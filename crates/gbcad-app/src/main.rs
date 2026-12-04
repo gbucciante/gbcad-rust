@@ -20,6 +20,7 @@ mod settings;
 mod toolbars;
 mod vbaui;
 mod view3d;
+mod xrefui;
 
 /// Istante di avvio del programma (per misurare quanto ci mette ad aprirsi, GBCAD_BENCH).
 pub static AVVIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
