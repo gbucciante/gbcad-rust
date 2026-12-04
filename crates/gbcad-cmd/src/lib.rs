@@ -17,6 +17,7 @@ pub mod express;
 mod gc;
 mod xref;
 pub mod fields;
+pub mod dataextract;
 pub mod draw;
 mod form;
 mod tools;
@@ -307,6 +308,8 @@ pub struct State {
     pub pending_field: Option<String>,
     /// ricalcolare i campi a comando finito anche se il disegno non è cambiato
     pub fields_now: bool,
+    /// estrazione dati scelta nella finestra, in attesa del punto della tabella
+    pub pending_extract: Option<gbcad_core::dataext::Extract>,
 }
 
 impl State {
@@ -427,6 +430,7 @@ impl Engine {
                 field_info: Default::default(),
                 pending_field: None,
                 fields_now: false,
+                pending_extract: None,
             },
             active: None,
             last_cmd: None,
@@ -504,7 +508,7 @@ impl Engine {
             return;
         }
         self.st.msg(format!("Comando: {}", typed.trim().to_uppercase()));
-        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| fields::make(name)).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
+        let cmd: Option<Box<dyn Command>> = dynauthor::make(name).or_else(|| fields::make(name)).or_else(|| dataextract::make(name)).or_else(|| draw::make(name)).or_else(|| acadplus::make(name)).or_else(|| annot::make(name)).or_else(|| civil::make(name)).or_else(|| gc::make(name)).or_else(|| xref::make(name)).or_else(|| region::make(name)).or_else(|| solid3d::make(name)).or_else(|| ucs::make(name)).or_else(|| modify::make(name)).or_else(|| tools::make(name)).or_else(|| annotate::make(name)).or_else(|| textools::make(name)).or_else(|| blocks::make(name)).or_else(|| terrain::make(name)).or_else(|| files::make(name)).or_else(|| uicmds::make(name)).or_else(|| cadplus::make(name)).or_else(|| solidplus::make(name)).or_else(|| express::make(name)).or_else(|| vba::make(name)).or_else(|| misc::make(name));
         let Some(mut cmd) = cmd else {
             self.st.msg("Comando non ancora disponibile in questa versione.");
             return;

@@ -391,7 +391,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 8);
+    table(&mut body, "APPID", &t_appid, 9);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
@@ -408,7 +408,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_CON");
     body.p(70, 0);
-    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP", "GBCAD_FIELD"] {
+    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP", "GBCAD_FIELD", "GBCAD_DX"] {
         let h = body.h();
         rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
         body.p(2, app);
@@ -1075,6 +1075,16 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
     }
     if !matches!(e.geom, Geom::Insert { .. }) {
         field_xdata(b, ctx, e.id);
+    }
+    // tabella di estrazione dati: il suo numero e cosa estrae
+    if let (Some(x), Geom::Table { .. }) = (ctx.doc.data_links.get(&e.id), &e.geom) {
+        b.p(1001, "GBCAD_DX");
+        b.p(1071, e.id);
+        let cs: Vec<char> = x.encode().chars().collect();
+        for (k, c) in cs.chunks(240).enumerate() {
+            let t: String = c.iter().collect();
+            b.p(1000, if k == 0 { t } else { format!("+{t}") });
+        }
     }
 }
 

@@ -249,6 +249,8 @@ pub struct Document {
     pub fields: BTreeMap<(EntityId, u32), String>,
     /// Proprietà del disegno (PROPRIETADISEGNO).
     pub props: crate::field::DwgProps,
+    /// Tabelle di estrazione dati (ESTRAIDATI) collegate ai blocchi: id della tabella → cosa estrae.
+    pub data_links: BTreeMap<EntityId, crate::dataext::Extract>,
     next_id: EntityId,
     /// Indice dei livelli per nome (si rifà da solo quando i livelli cambiano).
     layer_ix: NameIndex,
@@ -389,6 +391,7 @@ impl Document {
             vp_clip: Default::default(),
             fields: Default::default(),
             props: Default::default(),
+            data_links: Default::default(),
             next_id: 1,
             layer_ix: NameIndex::default(),
         }

@@ -145,7 +145,8 @@ impl Engine {
         st.field_info.file = st.file_name.clone();
         let vars: Vec<(String, String)> = VARS.iter().map(|v| (v.to_string(), crate::express::getvar(st, v))).collect();
         st.field_info.vars = vars;
-        field::update(&mut st.doc, &st.field_info)
+        let n = gbcad_core::dataext::update(&mut st.doc);
+        n + field::update(&mut st.doc, &st.field_info)
     }
 
     /// Inserisce un campo scritto dalla finestra «Campo»: chiede punto e altezza.
