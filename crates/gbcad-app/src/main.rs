@@ -6,6 +6,7 @@ mod blockpanels;
 mod display;
 mod dwg;
 mod fieldsui;
+mod fogli;
 mod options;
 mod savedlg;
 mod prefs;

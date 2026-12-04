@@ -203,6 +203,8 @@ pub const COMMANDS: &[(&str, &str, &[&str])] = &[
     ("dxpick", "Sceglie i blocchi per l'estrazione dati", &["SCEGLIBLOCCHIDATI"]),
     ("dxplace", "Inserisce la tabella dell'estrazione dati", &["INSERISCITABELLADATI"]),
     ("dataextractionupdate", "Aggiorna le tabelle di estrazione dati", &["DATAEXTRACTIONUPDATE", "AGGIORNADATI", "DXUPDATE"]),
+    ("sheetset", "Gestione gruppo di fogli", &["SHEETSET", "SSM", "GESTIONEGRUPPOFOGLI", "GRUPPOFOGLI"]),
+    ("publish", "Pubblica: layout di più disegni in PDF", &["PUBLISH", "PUBBLICA", "STAMPAMULTIPLA", "BATCHPLOT"]),
     ("dwgprops", "Proprietà del disegno (titolo, autore, personalizzate)", &["DWGPROPS", "PROPRIETADISEGNO", "PROPDIS"]),
     ("-dwgprops", "Proprietà del disegno dalla riga di comando", &["-DWGPROPS", "-PROPRIETADISEGNO"]),
     ("revcloud", "Nuvola di revisione", &["REVCLOUD", "NUVOLA", "NUVOLAREV"]),

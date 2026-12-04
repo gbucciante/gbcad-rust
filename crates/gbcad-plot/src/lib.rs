@@ -12,7 +12,7 @@ mod pdf;
 mod svg;
 
 pub use ctb::{Pen, PenTable};
-pub use pdf::write_pdf;
+pub use pdf::{write_pdf, write_pdf_pages};
 pub use svg::write_svg;
 
 #[derive(Clone, Debug, PartialEq)]

@@ -160,6 +160,13 @@ pub struct App {
     xref_sel: Option<String>,
     xwatch: crate::xrefui::Watch,
     open_after: Option<PathBuf>,
+    /// layout da aprire dopo il caricamento (Apri foglio)
+    open_layout: Option<String>,
+    show_ssm: bool,
+    sheetset: Option<crate::fogli::SheetSet>,
+    ss_sel: Option<usize>,
+    ss_dirty: bool,
+    publish_dlg: Option<crate::fogli::PublishDlg>,
 }
 
 const CMD_ID: &str = "gbcad_cmdline";
@@ -292,6 +299,12 @@ impl App {
             xref_sel: None,
             xwatch: Default::default(),
             open_after: None,
+            open_layout: None,
+            show_ssm: false,
+            sheetset: None,
+            ss_sel: None,
+            ss_dirty: false,
+            publish_dlg: None,
         };
         app.eng.st.field_info.tz = crate::fieldsui::tz_offset();
         app.show_recover = !app.recover_list.is_empty();
@@ -725,6 +738,160 @@ impl App {
         }
     }
 
+    /// I campi dei cartigli con numero e titolo del foglio del gruppo di fogli aperto.
+    fn sync_sheet_fields(&mut self) {
+        let infos = match (&self.sheetset, &self.file) {
+            (Some(ss), Some(f)) => ss.infos_for(f, &self.eng.st.doc),
+            _ => vec![],
+        };
+        if infos != self.eng.st.field_info.sheets {
+            self.eng.st.field_info.sheets = infos;
+            self.eng.st.fields_now = true;
+            self.eng.sync_assoc();
+        }
+    }
+
+    fn sheets_ui(&mut self, ctx: &egui::Context) {
+        use crate::fogli::{PubAction, SetAction, SheetSet};
+        if self.show_ssm {
+            let mut open = true;
+            let act = crate::fogli::manager(ctx, &mut open, &mut self.sheetset, &mut self.ss_sel, self.ss_dirty);
+            self.show_ssm = open;
+            let filt = |d: rfd::FileDialog| d.add_filter("Gruppo di fogli GB-CAD", &[crate::fogli::EXT]);
+            let was_changed = matches!(act, Some(SetAction::Changed));
+            match act {
+                Some(SetAction::New) => {
+                    if let Some(p) = filt(rfd::FileDialog::new()).set_title("Nuovo gruppo di fogli").set_file_name(format!("Gruppo di fogli.{}", crate::fogli::EXT)).save_file() {
+                        let p = if p.extension().is_none() { p.with_extension(crate::fogli::EXT) } else { p };
+                        let name = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                        let mut ss = SheetSet { name, path: Some(p), ..Default::default() };
+                        if let Some(f) = self.file.clone() {
+                            ss.add_layouts(&f, &self.eng.st.doc);
+                        }
+                        match ss.save() {
+                            Ok(()) => self.eng.st.msg(format!("Gruppo di fogli creato: {} fogli.", ss.sheets.len())),
+                            Err(e) => self.eng.st.msg(format!("Impossibile salvare il gruppo di fogli: {e}")),
+                        }
+                        self.sheetset = Some(ss);
+                        self.ss_dirty = false;
+                    }
+                }
+                Some(SetAction::Open) => {
+                    if let Some(p) = filt(rfd::FileDialog::new()).set_title("Apri gruppo di fogli").pick_file() {
+                        match SheetSet::load(&p) {
+                            Ok(ss) => {
+                                self.eng.st.msg(format!("Gruppo di fogli «{}»: {} fogli.", ss.name, ss.sheets.len()));
+                                self.sheetset = Some(ss);
+                                self.ss_dirty = false;
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile aprire il gruppo di fogli: {e}")),
+                        }
+                    }
+                }
+                Some(SetAction::Save) => {
+                    if let Some(ss) = &self.sheetset {
+                        match ss.save() {
+                            Ok(()) => self.ss_dirty = false,
+                            Err(e) => self.eng.st.msg(format!("Impossibile salvare il gruppo di fogli: {e}")),
+                        }
+                    }
+                }
+                Some(SetAction::ImportFiles) => {
+                    if let Some(files) = rfd::FileDialog::new().add_filter("Disegni", &["dwg", "DWG", "dxf", "DXF"]).set_title("Importa layout come fogli").pick_files() {
+                        let mut n = 0;
+                        for f in files {
+                            match crate::xrefui::load_doc(&f) {
+                                Ok(d) => n += self.sheetset.as_mut().map(|ss| ss.add_layouts(&f, &d)).unwrap_or(0),
+                                Err(e) => self.eng.st.msg(format!("{}: {e}", f.display())),
+                            }
+                        }
+                        self.eng.st.msg(format!("{n} fogli aggiunti."));
+                        self.ss_dirty |= n > 0;
+                    }
+                }
+                Some(SetAction::AddCurrent) => match self.file.clone() {
+                    Some(f) => {
+                        let n = self.sheetset.as_mut().map(|ss| ss.add_layouts(&f, &self.eng.st.doc)).unwrap_or(0);
+                        self.eng.st.msg(format!("{n} fogli aggiunti."));
+                        self.ss_dirty |= n > 0;
+                    }
+                    None => self.eng.st.msg("Salvare prima il disegno: il foglio ricorda il suo file."),
+                },
+                Some(SetAction::OpenSheet(f, l)) => {
+                    if self.file.as_ref().is_some_and(|c| c == &f) {
+                        if let Some(i) = self.eng.st.doc.layouts.iter().position(|x| x.name.eq_ignore_ascii_case(&l)) {
+                            self.switch_space(Space::Layout(i));
+                        }
+                    } else {
+                        self.open_after = Some(f);
+                        self.open_layout = Some(l);
+                        self.request(ctx, Pending::OpenFile);
+                    }
+                }
+                Some(SetAction::Publish) => {
+                    if let Some(ss) = &self.sheetset {
+                        let items = ss.sheets.iter().map(|s| crate::fogli::PubItem { file: Some(s.file.clone()), layout: s.layout.clone(), name: format!("{} {}", s.number, s.title).trim().to_string(), on: true }).collect();
+                        self.publish_dlg = Some(crate::fogli::PublishDlg::new(items, true));
+                    }
+                }
+                Some(SetAction::Changed) => self.ss_dirty = true,
+                None => {}
+            }
+            // il gruppo di fogli si salva da solo dopo le modifiche, come in AutoCAD
+            if self.ss_dirty && !was_changed {
+                if let Some(ss) = &self.sheetset {
+                    if ss.save().is_ok() {
+                        self.ss_dirty = false;
+                    }
+                }
+            }
+        }
+        self.sync_sheet_fields();
+        if self.publish_dlg.is_some() && self.plot_tables.is_none() {
+            self.plot_tables = Some((crate::plotdlg::all_tables(), None));
+        }
+        let tables = self.plot_tables.as_ref().map(|t| t.0.clone()).unwrap_or_default();
+        if let Some(d) = &mut self.publish_dlg {
+            match d.show(ctx, &tables, self.file.as_deref()) {
+                Some(PubAction::AddFiles) => {
+                    if let Some(files) = rfd::FileDialog::new().add_filter("Disegni", &["dwg", "DWG", "dxf", "DXF"]).set_title("Aggiungi fogli").pick_files() {
+                        for f in files {
+                            match crate::xrefui::load_doc(&f) {
+                                Ok(doc) => d.items.extend(crate::fogli::items_of(Some(&f), &doc)),
+                                Err(e) => self.eng.st.msg(format!("{}: {e}", f.display())),
+                            }
+                        }
+                    }
+                }
+                Some(PubAction::Publish) => {
+                    let base = self.file.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Fogli".into());
+                    let base = if d.from_set { self.sheetset.as_ref().map(|s| s.name.clone()).unwrap_or(base) } else { base };
+                    let dest = if d.single {
+                        rfd::FileDialog::new().add_filter("PDF", &["pdf"]).set_file_name(format!("{base}.pdf")).set_title("Pubblica in PDF").save_file()
+                    } else {
+                        rfd::FileDialog::new().set_title("Cartella dei PDF").pick_folder()
+                    };
+                    if let Some(dest) = dest {
+                        let opt = crate::fogli::PubOptions { single: d.single, pens: if d.table == 0 { None } else { tables.get(d.table - 1).cloned() }, monochrome: d.mono };
+                        self.eng.st.field_info.plot_date = Some(gbcad_cmd::fields::now_secs());
+                        self.eng.update_fields();
+                        let (sheets, errs) = crate::fogli::publish(&d.items, &self.eng.st.doc, self.file.as_deref(), &self.eng.st.field_info, self.sheetset.as_ref(), &opt);
+                        for e in errs {
+                            self.eng.st.msg(format!("Pubblica: {e}"));
+                        }
+                        match crate::fogli::write(&sheets, &dest, d.single) {
+                            Ok(files) => self.eng.st.msg(format!("Pubblicati {} fogli in {} PDF ({}).", sheets.len(), files.len(), dest.display())),
+                            Err(e) => self.eng.st.msg(format!("Errore di pubblicazione: {e}")),
+                        }
+                        self.publish_dlg = None;
+                    }
+                }
+                Some(PubAction::Cancel) => self.publish_dlg = None,
+                None => {}
+            }
+        }
+    }
+
     /// I riferimenti con il file trovato (per l'avviso delle modifiche).
     fn xref_files(&self) -> Vec<(String, PathBuf)> {
         self.eng.st.doc.blocks.values().filter(|b| !self.eng.st.xref_unloaded.contains(&b.name)).filter_map(|b| b.xref.as_ref().map(|p| (b.name.clone(), self.resolve(p)))).collect()
@@ -896,6 +1063,11 @@ impl App {
             Pending::OpenFile => {
                 if let Some(p) = self.open_after.take() {
                     self.load(p);
+                    if let Some(l) = self.open_layout.take() {
+                        if let Some(i) = self.eng.st.doc.layouts.iter().position(|x| x.name.eq_ignore_ascii_case(&l)) {
+                            self.switch_space(Space::Layout(i));
+                        }
+                    }
                 }
             }
             Pending::Quit => {
@@ -1193,6 +1365,11 @@ impl App {
                     }
                 }
                 "xrefs" => self.show_xrefs = true,
+                "sheetset" => self.show_ssm = true,
+                "publish" => {
+                    let items = crate::fogli::items_of(self.file.as_deref(), &self.eng.st.doc);
+                    self.publish_dlg = Some(crate::fogli::PublishDlg::new(items, false));
+                }
                 "dwgprops" => self.props_dlg = Some(crate::fieldsui::PropsDlg::new(&self.eng)),
                 "recover" => {
                     self.recover_list = crate::recover::orphans();
@@ -2549,6 +2726,8 @@ impl App {
                         Tab::Output => {
                             rb::panel(ui, "Stampa", |ui| {
                                 b(ui, "plot", "Stampa", "Stampa in PDF (PLOT)");
+                                b(ui, "publish", "Pubblica", "Layout di più disegni in un PDF multipagina (PUBBLICA)");
+                                b(ui, "sheetset", "Gruppo\ndi fogli", "Gestione gruppo di fogli (GESTIONEGRUPPOFOGLI)");
                             });
                             rb::panel(ui, "Esporta", |ui| {
                                 b(ui, "pdf", "PDF", "Esporta in PDF vettoriale (EXPORTPDF)");
@@ -4547,6 +4726,7 @@ impl App {
         self.recover_window(ctx);
         self.fields_windows(ctx);
         self.xref_ui(ctx);
+        self.sheets_ui(ctx);
         if let Some(ps) = &mut self.page_setup {
             match ps.show(ctx, &self.eng.st.doc) {
                 Some(Some((w, h))) => {
