@@ -317,6 +317,9 @@ pub struct State {
     pub xref_unloaded: std::collections::BTreeSet<String>,
     /// confronto con un altro disegno in corso (CONFRONTADWG)
     pub compare: Option<compare::Compare>,
+    /// SAVETIME attuale (lo tiene aggiornato l'interfaccia) e quello nuovo chiesto dal comando
+    pub savetime: f32,
+    pub savetime_set: Option<f32>,
 }
 
 impl State {
@@ -440,6 +443,8 @@ impl Engine {
                 pending_extract: None,
                 xref_unloaded: Default::default(),
                 compare: None,
+                savetime: 10.0,
+                savetime_set: None,
             },
             active: None,
             last_cmd: None,

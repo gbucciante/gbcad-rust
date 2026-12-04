@@ -75,6 +75,12 @@ pub fn make(name: &str) -> Option<Box<dyn Command>> {
             st.sel = vec![a[0].id()];
             st.panel_request = Some("field");
         }),
+        "savetime" => form("savetime", vec![Step::Lazy(|st, _| Some(Step::Num("Minuti fra un salvataggio automatico e l'altro (0 = mai)".into(), st.savetime as f64)))], |st, a| {
+            let v = a[0].num().clamp(0.0, 600.0) as f32;
+            st.savetime = v;
+            st.savetime_set = Some(v);
+            st.msg(if v > 0.0 { format!("Salvataggio automatico ogni {v} minuti.") } else { "Salvataggio automatico spento.".to_string() });
+        }),
         "sheetset" => form("sheetset", vec![], |st, _| st.panel_request = Some("sheetset")),
         "publish" => form("publish", vec![], |st, _| st.panel_request = Some("publish")),
         "dwgprops" => form("dwgprops", vec![], |st, _| st.panel_request = Some("dwgprops")),

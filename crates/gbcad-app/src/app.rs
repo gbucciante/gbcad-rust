@@ -1044,6 +1044,9 @@ impl App {
         let s = if r12 { gbcad_dxf::write_dxf_r12(&self.eng.st.doc) } else { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) };
         // il DWG si scrive dal DXF 2000 anche se per il DXF è scelto R12
         let s = if ext == "dwg" && r12 { gbcad_dxf::write_dxf_2000(&self.eng.st.doc) } else { s };
+        if self.prefs.isavebak {
+            crate::recover::backup(&path);
+        }
         let res = if ext == "dwg" { crate::dwg::dxf_to_dwg(&s, &path, ver).map_err(std::io::Error::other) } else { std::fs::write(&path, s) };
         let dwg_fmt = format!("DWG {}", ver.year());
         let fmt = if ext == "dwg" { dwg_fmt.as_str() } else if r12 { "DXF R12" } else { "DXF 2000" };
@@ -4841,6 +4844,11 @@ impl App {
                 None => {}
             }
         }
+        if let Some(v) = self.eng.st.savetime_set.take() {
+            self.prefs.savetime = v;
+            let _ = self.prefs.save(&self.eng.st.modes);
+        }
+        self.eng.st.savetime = self.prefs.savetime;
         if let Some(m) = self.autosave.tick(&self.eng.st.doc, self.eng.st.modified, self.file.as_deref(), self.prefs.savetime) {
             self.eng.st.msg(m);
         }
@@ -5058,7 +5066,17 @@ impl eframe::App for App {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let t0 = Instant::now();
-        self.update_app(ctx, frame);
+        // un errore interno non deve far perdere il disegno: copia di sicurezza subito, poi si continua
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.update_app(ctx, frame)));
+        if r.is_err() {
+            self.eng.cancel();
+            let msg = match self.autosave.write_now(&self.eng.st.doc, self.file.as_deref()) {
+                Ok(p) => format!("Errore interno: il comando è stato interrotto. Copia di sicurezza del disegno in {} (si ritrova con RECUPERODISEGNI).", p.display()),
+                Err(e) => format!("Errore interno: il comando è stato interrotto (copia di sicurezza non riuscita: {e}). Salvare il disegno con un altro nome."),
+            };
+            self.eng.st.msg(msg.clone());
+            self.eng.st.alert = Some(msg);
+        }
         if let Some(b) = &mut self.bench {
             b.3.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
@@ -5245,6 +5263,16 @@ impl App {
                     crate::recover::remove(&e.sv);
                     self.recover_list.retain(|x| x.sv != e.sv);
                     self.eng.st.msg(format!("Recuperato «{}»: salvalo per tenerlo{}.", e.name(), if e.orig.is_some() { " (Salva sostituisce l'originale)" } else { "" }));
+                }
+            }
+            Some(crate::recover::Action::OpenBak(b)) => {
+                // il .bak è un DXF o un DWG: si apre come copia, senza sovrascrivere l'originale
+                let tmp = std::env::temp_dir().join(format!("{}-recuperato.{}", b.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), if std::fs::read(&b).map(|x| x.starts_with(b"AC10")).unwrap_or(false) { "dwg" } else { "dxf" }));
+                if std::fs::copy(&b, &tmp).is_ok() {
+                    self.load(tmp);
+                    self.file = None;
+                    self.eng.st.modified = true;
+                    self.eng.st.msg(format!("Aperta la copia {}: salvarla con un nome per tenerla.", b.display()));
                 }
             }
             Some(crate::recover::Action::Delete(e)) => {
