@@ -738,6 +738,48 @@ impl App {
         }
     }
 
+    /// La barra del confronto sopra il disegno, come quella di AutoCAD.
+    fn compare_bar(&mut self, ctx: &egui::Context) {
+        let Some(c) = &mut self.eng.st.compare else { return };
+        let mut cmd: Option<&str> = None;
+        let pos = egui::pos2(self.canvas.center().x, self.canvas.top() + 8.0);
+        egui::Area::new(egui::Id::new("barra_confronto")).order(egui::Order::Foreground).pivot(egui::Align2::CENTER_TOP).fixed_pos(pos).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(format!("Confronto con {}", c.name));
+                    ui.separator();
+                    ui.checkbox(&mut c.show_a, egui::RichText::new(format!("■ Solo qui: {}", c.diff.only_a.len())).color(Color32::from_rgb(60, 200, 90)));
+                    ui.checkbox(&mut c.show_b, egui::RichText::new(format!("■ Solo in {}: {}", c.name, c.diff.only_b.len())).color(Color32::from_rgb(235, 70, 60)));
+                    ui.label(format!("Uguali: {}", c.diff.common));
+                    ui.checkbox(&mut c.show_clouds, "Nuvole");
+                    ui.separator();
+                    let n = c.diff.zones.len();
+                    let at = c.cur.map(|i| format!("{}/{n}", i + 1)).unwrap_or_else(|| format!("{n}"));
+                    if ui.add_enabled(n > 0, egui::Button::new("◀")).on_hover_text("Differenza precedente").clicked() {
+                        cmd = Some("compareprev");
+                    }
+                    ui.label(at);
+                    if ui.add_enabled(n > 0, egui::Button::new("▶")).on_hover_text("Differenza successiva").clicked() {
+                        cmd = Some("comparenext");
+                    }
+                    ui.separator();
+                    if ui.add_enabled(!c.diff.only_b.is_empty(), egui::Button::new("Importa")).on_hover_text("Copia qui gli oggetti che ci sono solo nell'altro disegno").clicked() {
+                        cmd = Some("compareimport");
+                    }
+                    if ui.button("Esporta").on_hover_text("Salva un DXF con il confronto colorato").clicked() {
+                        cmd = Some("compareexport");
+                    }
+                    if ui.button("✕ Chiudi").clicked() {
+                        cmd = Some("compareexit");
+                    }
+                });
+            });
+        });
+        if let Some(c) = cmd {
+            self.run(c);
+        }
+    }
+
     /// I campi dei cartigli con numero e titolo del foglio del gruppo di fogli aperto.
     fn sync_sheet_fields(&mut self) {
         let infos = match (&self.sheetset, &self.file) {
@@ -1136,6 +1178,20 @@ impl App {
                     }
                 }
                 FileRequest::XrefReload => self.reload_xrefs(),
+                FileRequest::CompareOpen => {
+                    if let Some(path) = crate::pick_file(rfd::FileDialog::new().add_filter("Disegno (DWG, DXF)", &["dwg", "DWG", "dxf", "DXF"]).set_title("Confronta con il disegno")) {
+                        match crate::xrefui::load_doc(&path) {
+                            Ok(d) => {
+                                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+                                if self.eng.st.doc.space != Space::Model {
+                                    self.switch_space(Space::Model);
+                                }
+                                self.eng.start_compare(&name, d);
+                            }
+                            Err(e) => self.eng.st.msg(format!("Impossibile aprire il disegno da confrontare: {e}")),
+                        }
+                    }
+                }
                 FileRequest::Revert => match &self.file {
                     None => self.eng.st.msg("Il disegno non è mai stato salvato: non c'è una versione a cui tornare."),
                     Some(_) if !self.eng.st.modified => self.eng.st.msg("Nessuna modifica dall'ultimo salvataggio."),
@@ -2190,6 +2246,22 @@ impl App {
                                 b(ui, "pdfimport", "Importa\nPDF", "Le linee di una pagina PDF diventano oggetti (PDFIMPORT)");
                                 b(ui, "open", "Apri", "Apri DXF/DWG (Ctrl+O)");
                             });
+                            let mut g4: Option<&'static str> = None;
+                            rb::panel(ui, "Dati", |ui| {
+                                b(ui, "field", "Campo", "Inserisce un campo che si aggiorna da solo: data, nome file, scala, area… (CAMPO)");
+                                b(ui, "dataextraction", "Estrazione\ndati", "Blocchi e attributi in una tabella collegata o in CSV (ESTRAIDATI)");
+                                rb::column(ui, |ui| {
+                                    sm(ui, &mut g4, "updatefield", "Aggiorna campi", "Ricalcola i campi (AGGIORNACAMPO)");
+                                    sm(ui, &mut g4, "dataextractionupdate", "Aggiorna dati", "Aggiorna le tabelle di estrazione dati (AGGIORNADATI)");
+                                    sm(ui, &mut g4, "dwgprops", "Proprietà disegno", "Titolo, autore e proprietà personalizzate (PROPRIETADISEGNO)");
+                                });
+                            });
+                            rb::panel(ui, "Confronta", |ui| {
+                                b(ui, "compare", "Confronta\nDWG", "Confronta con un altro disegno: differenze colorate e nuvole (CONFRONTADWG)");
+                            });
+                            if g4.is_some() {
+                                go.set(g4);
+                            }
                         }
                         Tab::Annotate => {
                             let mut g2: Option<&'static str> = None;
@@ -3996,6 +4068,30 @@ impl App {
             let hover_id = if inside && matches!(want, Want::Idle | Want::Selection | Want::Entity) && self.grip.is_none() { gbcad_core::snap::pick(doc, &cand, raw, picktol) } else { None };
             drop(cand);
 
+            // confronto (CONFRONTADWG): il resto sbiadito, solo qui in verde, solo nell'altro in rosso, nuvole
+            if let (Some(c), false) = (&self.eng.st.compare, paper) {
+                let bg = if self.prefs.light { Color32::from_rgba_unmultiplied(255, 255, 255, 170) } else { Color32::from_rgba_unmultiplied(33, 40, 48, 170) };
+                painter.rect_filled(rect, 0.0, bg);
+                if c.show_a {
+                    let set: std::collections::HashSet<gbcad_core::EntityId> = c.diff.only_a.iter().copied().collect();
+                    for e in disp_ents.iter().filter(|e| set.contains(&e.id)) {
+                        render::draw_entity(&painter, doc, e, &m, &style, Some((Color32::from_rgb(60, 200, 90), 2.0)));
+                    }
+                }
+                if c.show_b {
+                    for e in &c.diff.only_b {
+                        render::draw_entity(&painter, &c.other, e, &m, &style, Some((Color32::from_rgb(235, 70, 60), 2.0)));
+                    }
+                }
+                if c.show_clouds {
+                    for (i, z) in c.diff.zones.iter().enumerate() {
+                        let cl = Entity::new(Geom::Polyline { verts: gbcad_core::compare::cloud(z), closed: true, width: 0.0 });
+                        let col = if c.cur == Some(i) { Color32::from_rgb(255, 220, 60) } else { Color32::from_rgb(220, 90, 220) };
+                        render::draw_entity(&painter, doc, &cl, &m, &style, Some((col, if c.cur == Some(i) { 2.5 } else { 1.5 })));
+                    }
+                }
+            }
+
             // campi: sfondo grigio come in AutoCAD (FIELDDISPLAY), solo a video
             if !doc.fields.is_empty() {
                 let mut last = 0;
@@ -4726,6 +4822,7 @@ impl App {
         self.recover_window(ctx);
         self.fields_windows(ctx);
         self.xref_ui(ctx);
+        self.compare_bar(ctx);
         self.sheets_ui(ctx);
         if let Some(ps) = &mut self.page_setup {
             match ps.show(ctx, &self.eng.st.doc) {

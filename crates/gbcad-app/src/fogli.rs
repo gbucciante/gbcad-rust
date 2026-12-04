@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use gbcad_core::field::SheetInfo;
-use gbcad_core::{Document, Space};
+use gbcad_core::Document;
 use std::path::{Path, PathBuf};
 
 pub const EXT: &str = "gbfogli";
@@ -462,6 +462,7 @@ pub fn manager(ctx: &egui::Context, open: &mut bool, set: &mut Option<SheetSet>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gbcad_core::Space;
 
     fn drawing(dir: &Path, name: &str, layouts: &[&str]) -> PathBuf {
         let mut d = Document::new();

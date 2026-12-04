@@ -200,3 +200,39 @@ fn riferimenti_scarica_ricarica_unisci() {
     assert!(e.st.doc.layer("pianta$0$MURI").is_some());
     assert!(e.st.doc.layer("pianta|MURI").is_none());
 }
+
+#[test]
+fn confronta_disegni() {
+    let mut e = eng();
+    type_all(&mut e, &["L", "0,0", "100,0", ""]);
+    type_all(&mut e, &["CERCHIO", "50,50", "10"]);
+    let mut other = e.st.doc.clone();
+    // l'altro disegno: il cerchio più grande e una linea in più
+    other.model[1].geom = Geom::Circle { c: P2::new(50.0, 50.0), r: 12.0 };
+    other.add(Geom::Line { a: P2::new(0.0, 200.0), b: P2::new(100.0, 200.0) });
+    e.run("CONFRONTADWG");
+    assert_eq!(e.st.file_request, Some(FileRequest::CompareOpen));
+    e.st.file_request = None;
+    e.start_compare("Rev B.dwg", other);
+    let c = e.st.compare.as_ref().unwrap();
+    assert_eq!((c.diff.common, c.diff.only_a.len(), c.diff.only_b.len()), (1, 1, 2));
+    assert_eq!(c.diff.zones.len(), 2);
+    type_all(&mut e, &["CONFRONTASUCC"]);
+    assert!(matches!(e.st.view_request, Some(ViewRequest::Window(bb)) if bb.max.y > 150.0), "prima la zona più in alto");
+    // si corregge il cerchio: il confronto si rifà da solo
+    let cid = e.st.doc.model[1].id;
+    e.st.sel = vec![cid];
+    type_all(&mut e, &["SCALA", "50,50", "1.2"]);
+    let c = e.st.compare.as_ref().unwrap();
+    assert_eq!((c.diff.common, c.diff.only_a.len(), c.diff.only_b.len()), (2, 0, 1));
+    // istantanea e importazione
+    type_all(&mut e, &["CONFRONTAESPORTA"]);
+    let (n, dxf) = e.st.export_text.clone().unwrap();
+    assert_eq!(n, "confronto-Rev B.dxf");
+    assert!(dxf.contains("CONFRONTO_NUVOLE"));
+    type_all(&mut e, &["CONFRONTAIMPORTA"]);
+    assert_eq!(e.st.doc.model.len(), 3);
+    assert!(e.st.compare.as_ref().unwrap().diff.is_same());
+    type_all(&mut e, &["CONFRONTAESCI"]);
+    assert!(e.st.compare.is_none());
+}

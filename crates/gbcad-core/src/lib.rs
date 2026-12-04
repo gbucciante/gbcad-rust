@@ -16,6 +16,7 @@ pub mod geom;
 pub mod grips;
 pub mod boolean;
 pub mod civil;
+pub mod compare;
 pub mod constraint;
 pub mod corner;
 pub mod hatch;
