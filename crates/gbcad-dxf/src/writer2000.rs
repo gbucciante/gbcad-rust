@@ -391,7 +391,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     body.p(0, "ENDTAB");
 
     // APPID
-    table(&mut body, "APPID", &t_appid, 4);
+    table(&mut body, "APPID", &t_appid, 8);
     let h = body.h();
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "ACAD");
@@ -408,7 +408,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
     body.p(2, "GBCAD_CON");
     body.p(70, 0);
-    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP"] {
+    for app in ["GBCAD_HAS", "GBCAD_ID", "GBCAD_VPCLIP", "GBCAD_FIELD"] {
         let h = body.h();
         rec(&mut body, "APPID", &h, &t_appid, "AcDbRegAppTableRecord");
         body.p(2, app);
@@ -557,6 +557,7 @@ pub fn write_dxf_2000(doc: &Document) -> String {
     /* ---------- OBJECTS ---------- */
     body.p(0, "SECTION");
     body.p(2, "OBJECTS");
+    let props_h = (!doc.props.is_empty()).then(|| body.h());
     let dict = |b: &mut W, h: &str, owner: &str, items: &[(String, String)]| {
         b.p(0, "DICTIONARY");
         b.p(5, h);
@@ -582,8 +583,35 @@ pub fn write_dxf_2000(doc: &Document) -> String {
         .into_iter()
         .chain((!d_images.is_empty()).then(|| ("ACAD_IMAGE_DICT".to_string(), d_images.clone())))
         .chain((!raster_vars.is_empty()).then(|| ("ACAD_IMAGE_VARS".to_string(), raster_vars.clone())))
+        .chain(props_h.clone().map(|h| ("DWGPROPS".to_string(), h)))
         .collect::<Vec<_>>(),
     );
+    // proprietà del disegno (PROPRIETADISEGNO): l'XRECORD "DWGPROPS COOKIE" di AutoCAD
+    if let Some(h) = &props_h {
+        let pr = &doc.props;
+        body.p(0, "XRECORD");
+        body.p(5, h);
+        body.p(102, "{ACAD_REACTORS");
+        body.p(330, &d_root);
+        body.p(102, "}");
+        body.p(330, &d_root);
+        body.p(100, "AcDbXrecord");
+        body.p(280, 1);
+        body.p(1, "DWGPROPS COOKIE");
+        body.text(2, &pr.title);
+        body.text(3, &pr.subject);
+        body.text(4, &pr.author);
+        body.text(6, &pr.comments);
+        body.text(7, &pr.keywords);
+        body.text(8, &pr.last_saved_by);
+        body.text(9, &pr.revision);
+        for (i, (k, v)) in pr.custom.iter().take(10).enumerate() {
+            body.text(300 + i as i32, &format!("{k}={v}"));
+        }
+        body.f(40, 0.0);
+        body.f(41, 0.0);
+        body.f(42, 0.0);
+    }
     if !d_images.is_empty() {
         // un nome per ogni file (il nome del file senza estensione, reso unico)
         let mut names: Vec<(String, String)> = vec![];
@@ -1045,6 +1073,30 @@ fn write_entity(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
         b.p(1001, "GBCAD_ID");
         b.p(1071, e.id);
     }
+    if !matches!(e.geom, Geom::Insert { .. }) {
+        field_xdata(b, ctx, e.id);
+    }
+}
+
+/// Campi (CAMPO): il codice di ogni testo con un campo, a pezzi da 240 caratteri (il testo
+/// dell'oggetto ha il valore calcolato, che vedono anche gli altri programmi).
+fn field_xdata(b: &mut W, ctx: &Ctx, id: EntityId) {
+    if id == 0 {
+        return;
+    }
+    let t = gbcad_core::field::templates_for(ctx.doc, id);
+    if t.is_empty() {
+        return;
+    }
+    b.p(1001, "GBCAD_FIELD");
+    for (slot, tpl) in t {
+        b.p(1070, slot as i32);
+        let cs: Vec<char> = tpl.chars().collect();
+        for (k, c) in cs.chunks(240).enumerate() {
+            let t: String = c.iter().collect();
+            b.p(1000, if k == 0 { t } else { format!("+{t}") });
+        }
+    }
 }
 
 fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool) {
@@ -1230,6 +1282,7 @@ fn write_entity_body(b: &mut W, ctx: &Ctx, e: &Entity, owner: &str, paper: bool)
                     b.p(1000, if k == 0 { t } else { format!("+{t}") });
                 }
             }
+            field_xdata(b, ctx, e.id);
             if !atts.is_empty() {
                 for (tag, t) in &atts {
                     let Geom::Text { p, height, rot, value, style, .. } = t else { continue };

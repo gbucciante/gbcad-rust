@@ -10,6 +10,7 @@ pub mod dim;
 pub mod dynblock;
 pub mod document;
 pub mod entity;
+pub mod field;
 pub mod geom;
 pub mod grips;
 pub mod boolean;

@@ -161,6 +161,7 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
         i += 1;
     }
     resolve_imagedefs(&pairs, &mut doc);
+    read_dwgprops(&pairs, &mut doc);
     purge_anonymous(&mut doc);
     leader_sizes(&mut doc);
     if doc.layer("0").is_none() {
@@ -230,6 +231,48 @@ pub fn read_dxf(text: &str) -> Result<(Document, ReadReport), DxfError> {
 }
 
 /// IMAGE → IMAGEDEF: il nome del file dell'immagine dal suo oggetto di definizione.
+/// Proprietà del disegno: l'XRECORD "DWGPROPS COOKIE" (come lo scrive AutoCAD).
+fn read_dwgprops(p: &Pairs, doc: &mut Document) {
+    let n = p.len();
+    let mut i = 0;
+    while i < n {
+        if p.codes[i] == 0 && p.vals[i].trim() == "XRECORD" {
+            let mut j = i + 1;
+            let mut is_props = false;
+            let mut pr = gbcad_core::field::DwgProps::default();
+            while j < n && p.codes[j] != 0 {
+                let v = decode_dxf_text(p.vals[j].trim_end_matches('\r'));
+                match p.codes[j] {
+                    1 if v.trim() == "DWGPROPS COOKIE" => is_props = true,
+                    2 => pr.title = v,
+                    3 => pr.subject = v,
+                    4 => pr.author = v,
+                    6 => pr.comments = v,
+                    7 => pr.keywords = v,
+                    8 => pr.last_saved_by = v,
+                    9 => pr.revision = v,
+                    300..=309 => {
+                        if let Some((k, x)) = v.split_once('=') {
+                            if !k.trim().is_empty() {
+                                pr.custom.push((k.trim().to_string(), x.to_string()));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if is_props {
+                doc.props = pr;
+                return;
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+}
+
 fn resolve_imagedefs(p: &Pairs, doc: &mut Document) {
     let mut defs = std::collections::HashMap::new();
     let n = p.len();
@@ -922,6 +965,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                         push(Geom::Insert { name, p: r.p(10), sx: r.fd(41, 1.0), sy: r.fd(42, 1.0), rot: rad(r.fd(50, 0.0)), attrs, dynv }, props)
                     }
                 }
+                apply_fields(&r, &mut out, n_before);
                 k = j;
                 continue;
             }
@@ -1076,6 +1120,7 @@ fn read_entities(p: &Pairs, s: usize, e: usize, rep: &mut ReadReport) -> Vec<(En
                 *rep.skipped.entry(other.to_string()).or_default() += 1;
             }
         }
+        apply_fields(&r, &mut out, n_before);
         k += 1;
     }
     // gli oggetti vincolati riprendono per ora il numero che avevano nel file
@@ -1402,6 +1447,41 @@ fn gbcad_annot(r: &Rec) -> Option<Geom> {
         }
         _ => None,
     }
+}
+
+/// Campi (GBCAD_FIELD): il codice torna nel testo dell'oggetto, e il motore ne fa di nuovo un
+/// campo (gbcad_core::field::update) calcolandone il valore.
+fn apply_fields(r: &Rec, out: &mut [(Entity, bool)], index: usize) {
+    let Some(start) = r.codes.iter().zip(r.vals.iter()).position(|(c, v)| *c == 1001 && v.trim() == "GBCAD_FIELD") else { return };
+    let Some((e, _)) = out.get_mut(index) else { return };
+    let mut slot: Option<u32> = None;
+    let mut acc = String::new();
+    let put = |slot: Option<u32>, acc: &mut String, e: &mut Entity| {
+        if let Some(k) = slot {
+            if let Some(s) = gbcad_core::field::slot_mut(&mut e.geom, k) {
+                *s = std::mem::take(acc);
+            }
+        }
+        acc.clear();
+    };
+    for (c, v) in r.codes[start + 1..].iter().zip(r.vals[start + 1..].iter()) {
+        match *c {
+            1001 => break,
+            1070 => {
+                put(slot, &mut acc, e);
+                slot = v.trim().parse().ok();
+            }
+            1000 => {
+                let v: &str = v;
+                match v.strip_prefix('+') {
+                    Some(t) if !acc.is_empty() => acc.push_str(t),
+                    _ => acc.push_str(v),
+                }
+            }
+            _ => {}
+        }
+    }
+    put(slot, &mut acc, e);
 }
 
 /// Finestre sagomate: GBCAD_VPCLIP con il numero della finestra e i punti del contorno.

@@ -1779,7 +1779,7 @@ impl Command for TextEditCmd {
                     let (r, c) = gbcad_core::annot::table_cell_at(g, at).unwrap_or((0, 0));
                     let k = r * cols.len() + c;
                     self.cell = Some(k);
-                    st.text_default = Some(cells.get(k).cloned().unwrap_or_default());
+                    st.text_default = Some(crate::fields::edit_text(st, id, k as u32 + 1, cells.get(k).cloned().unwrap_or_default()));
                     self.id = Some(id);
                     st.ask(Want::Text, &format!("Testo della cella (riga {}, colonna {}):", r + 1, c + 1));
                     return Flow::Continue;
@@ -1793,6 +1793,10 @@ impl Command for TextEditCmd {
                 match cur {
                     Some(v) => {
                         self.id = Some(id);
+                        let v = match crate::fields::template(st, id, 0) {
+                            Some(t) => t.replace("\\P", "\n"),
+                            None => v,
+                        };
                         st.text_default = Some(v);
                         st.ask(Want::Text, "Nuovo testo:");
                     }
@@ -1802,13 +1806,15 @@ impl Command for TextEditCmd {
             Input::Text(t) if self.id.is_some() => {
                 st.text_default = None;
                 st.checkpoint("Modifica testo");
+                // il testo nuovo sostituisce il campo (se ne ha uno, lo riprende dal testo)
+                st.doc.fields.remove(&(self.id.unwrap(), self.cell.map(|k| k as u32 + 1).unwrap_or(0)));
                 if let Some(e) = st.doc.get_mut(self.id.unwrap()) {
                     match &mut e.geom {
                         Geom::Text { value, .. } => *value = t.replace('\n', " "),
                         Geom::MText { value, .. } | Geom::Leader { text: value, .. } => *value = t.trim_end_matches('\n').replace('\n', "\\P"),
                         Geom::Table { cells, .. } => {
                             if let Some(c) = self.cell.and_then(|k| cells.get_mut(k)) {
-                                *c = t.trim_end_matches('\n').replace('\n', " ");
+                                *c = gbcad_core::field::cell_input(&t.trim_end_matches('\n').replace('\n', " "));
                             }
                         }
                         Geom::Dim { text, .. } => *text = if t.trim() == "<>" { String::new() } else { t.trim().to_string() },

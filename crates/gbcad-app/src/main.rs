@@ -5,6 +5,7 @@ mod app;
 mod blockpanels;
 mod display;
 mod dwg;
+mod fieldsui;
 mod options;
 mod savedlg;
 mod prefs;

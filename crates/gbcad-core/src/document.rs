@@ -245,6 +245,10 @@ pub struct Document {
     /// Finestre di layout sagomate (VPCLIP): il contorno, con i punti in unità di larghezza e
     /// altezza della finestra attorno al suo centro (così segue spostamenti e ridimensionamenti).
     pub vp_clip: BTreeMap<EntityId, Vec<P2>>,
+    /// Campi (CAMPO): (oggetto, posizione del testo) → codice; il testo dell'oggetto ha il valore.
+    pub fields: BTreeMap<(EntityId, u32), String>,
+    /// Proprietà del disegno (PROPRIETADISEGNO).
+    pub props: crate::field::DwgProps,
     next_id: EntityId,
     /// Indice dei livelli per nome (si rifà da solo quando i livelli cambiano).
     layer_ix: NameIndex,
@@ -383,6 +387,8 @@ impl Document {
             hidden: Default::default(),
             hatch_assoc: Default::default(),
             vp_clip: Default::default(),
+            fields: Default::default(),
+            props: Default::default(),
             next_id: 1,
             layer_ix: NameIndex::default(),
         }
